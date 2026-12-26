@@ -899,6 +899,20 @@ pub const UNNECESSARY_NLS_TAG: MessageKey = ecj("W4969", "Unnecessary $NON-NLS$ 
 pub const TASK: MessageKey = ecj("W4970", "{0}{1}");
 pub const REDUNDANT_TYPE_ARGUMENTS: MessageKey =
     ecj("W4971", "Redundant specification of type arguments <{0}>");
+pub const UNUSED_PARAMETER: MessageKey = ecj("W4972", "The value of the parameter {0} is not used");
+pub const UNUSED_EXCEPTION_PARAMETER: MessageKey = ecj(
+    "W4973",
+    "The value of the exception parameter {0} is not used",
+);
+pub const UNUSED_TYPE_PARAMETER: MessageKey = ecj("W4974", "Unused type parameter {0}");
+pub const UNUSED_METHOD_THROWN_EXCEPTION: MessageKey = ecj(
+    "W4975",
+    "The declared exception {3} is not actually thrown by the method {1}({2}) from type {0}",
+);
+pub const UNUSED_CONSTRUCTOR_THROWN_EXCEPTION: MessageKey = ecj(
+    "W4976",
+    "The declared exception {2} is not actually thrown by the constructor {0}({1})",
+);
 pub const UNSTABLE_AUTOMATIC_MODULE: MessageKey = ecj(
     "W4850",
     "Name of automatic module '{0}' is unstable, it is derived from the module's file name.",

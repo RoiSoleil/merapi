@@ -1,0 +1,539 @@
+true
+----------
+1. INFO in Throwing.java (at line 3)
+	void a() throws IOException { } void b() throws IOException { throw new IOException(); } void c() throws Exception { } void d() throws RuntimeException { } void e() throws IOException, InterruptedException { new FileReader("x"); } void f() throws Throwable { }
+	                ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method a() from type Throwing
+----------
+2. INFO in Throwing.java (at line 3)
+	void a() throws IOException { } void b() throws IOException { throw new IOException(); } void c() throws Exception { } void d() throws RuntimeException { } void e() throws IOException, InterruptedException { new FileReader("x"); } void f() throws Throwable { }
+	                                                                                                         ^^^^^^^^^
+The declared exception Exception is not actually thrown by the method c() from type Throwing
+----------
+3. INFO in Throwing.java (at line 3)
+	void a() throws IOException { } void b() throws IOException { throw new IOException(); } void c() throws Exception { } void d() throws RuntimeException { } void e() throws IOException, InterruptedException { new FileReader("x"); } void f() throws Throwable { }
+	                                                                                                                                                                                         ^^^^^^^^^^^^^^^^^^^^
+The declared exception InterruptedException is not actually thrown by the method e() from type Throwing
+----------
+4. WARNING in Throwing.java (at line 3)
+	void a() throws IOException { } void b() throws IOException { throw new IOException(); } void c() throws Exception { } void d() throws RuntimeException { } void e() throws IOException, InterruptedException { new FileReader("x"); } void f() throws Throwable { }
+	                                                                                                                                                                                                                ^^^^^^^^^^^^^^^^^^^
+Resource leak: '<unassigned Closeable value>' is never closed
+----------
+5. INFO in Throwing.java (at line 3)
+	void a() throws IOException { } void b() throws IOException { throw new IOException(); } void c() throws Exception { } void d() throws RuntimeException { } void e() throws IOException, InterruptedException { new FileReader("x"); } void f() throws Throwable { }
+	                                                                                                                                                                                                                                                       ^^^^^^^^^
+The declared exception Throwable is not actually thrown by the method f() from type Throwing
+----------
+6. WARNING in Throwing.java (at line 4)
+	void g() throws FileNotFoundException, IOException { new FileReader("x"); } void h() throws FileNotFoundException, IOException { b(); } void i() throws IOException { try { b(); } catch (IOException x) { } } void j() throws IOException { try { b(); } catch (FileNotFoundException x) { } }
+	                                                     ^^^^^^^^^^^^^^^^^^^
+Resource leak: '<unassigned Closeable value>' is never closed
+----------
+7. INFO in Throwing.java (at line 4)
+	void g() throws FileNotFoundException, IOException { new FileReader("x"); } void h() throws FileNotFoundException, IOException { b(); } void i() throws IOException { try { b(); } catch (IOException x) { } } void j() throws IOException { try { b(); } catch (FileNotFoundException x) { } }
+	                                                                                                                                                        ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method i() from type Throwing
+----------
+8. INFO in Throwing.java (at line 5)
+	void k() throws IOException { try { b(); } finally { return; } } void l() throws IOException { try { b(); } catch (Exception x) { throw x; } } void m() throws IOException { try { b(); } catch (Exception x) { x = null; } } void n() throws IOException, SQLException { try { b(); } catch (IOException x) { throw new SQLException(x); } }
+	                ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method k() from type Throwing
+----------
+9. WARNING in Throwing.java (at line 5)
+	void k() throws IOException { try { b(); } finally { return; } } void l() throws IOException { try { b(); } catch (Exception x) { throw x; } } void m() throws IOException { try { b(); } catch (Exception x) { x = null; } } void n() throws IOException, SQLException { try { b(); } catch (IOException x) { throw new SQLException(x); } }
+	                                                   ^^^^^^^^^^^
+finally block does not complete normally
+----------
+10. INFO in Throwing.java (at line 5)
+	void k() throws IOException { try { b(); } finally { return; } } void l() throws IOException { try { b(); } catch (Exception x) { throw x; } } void m() throws IOException { try { b(); } catch (Exception x) { x = null; } } void n() throws IOException, SQLException { try { b(); } catch (IOException x) { throw new SQLException(x); } }
+	                                                                                                                                                               ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method m() from type Throwing
+----------
+11. INFO in Throwing.java (at line 5)
+	void k() throws IOException { try { b(); } finally { return; } } void l() throws IOException { try { b(); } catch (Exception x) { throw x; } } void m() throws IOException { try { b(); } catch (Exception x) { x = null; } } void n() throws IOException, SQLException { try { b(); } catch (IOException x) { throw new SQLException(x); } }
+	                                                                                                                                                                                                                                              ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method n() from type Throwing
+----------
+12. INFO in Throwing.java (at line 6)
+	void o() throws IOException { Callable<String> q = () -> { throw new IOException(); }; new Object() { void z() throws IOException { b(); } }; } void p() throws IOException { try (Reader r = null) { } } void q() throws Exception { try (AutoCloseable r = null) { } } void r() throws IOException { if (false) b(); } void s() throws IOException { while (true) { b(); } }
+	                ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method o() from type Throwing
+----------
+13. WARNING in Throwing.java (at line 6)
+	void o() throws IOException { Callable<String> q = () -> { throw new IOException(); }; new Object() { void z() throws IOException { b(); } }; } void p() throws IOException { try (Reader r = null) { } } void q() throws Exception { try (AutoCloseable r = null) { } } void r() throws IOException { if (false) b(); } void s() throws IOException { while (true) { b(); } }
+	                                               ^
+The value of the local variable q is not used
+----------
+14. WARNING in Throwing.java (at line 6)
+	void o() throws IOException { Callable<String> q = () -> { throw new IOException(); }; new Object() { void z() throws IOException { b(); } }; } void p() throws IOException { try (Reader r = null) { } } void q() throws Exception { try (AutoCloseable r = null) { } } void r() throws IOException { if (false) b(); } void s() throws IOException { while (true) { b(); } }
+	                                                                                                           ^^^^^^^^^^^^^^^^^^^^^^
+The method z() from the type new Object(){} is never used locally
+----------
+15. WARNING in Throwing.java (at line 6)
+	void o() throws IOException { Callable<String> q = () -> { throw new IOException(); }; new Object() { void z() throws IOException { b(); } }; } void p() throws IOException { try (Reader r = null) { } } void q() throws Exception { try (AutoCloseable r = null) { } } void r() throws IOException { if (false) b(); } void s() throws IOException { while (true) { b(); } }
+	                                                                                                                                                                                                                                                                                                                  ^^^
+Dead code
+----------
+16. INFO in Throwing.java (at line 7)
+	<X extends Exception> void t() throws X { } <X extends Exception> void u(X x) throws X { throw x; } void v() throws CloneNotSupportedException { this.clone(); } void w() throws java.io.IOException { int y = switch (1) { default -> { b(); yield 1; } }; } void x() throws SQLException { throw null; } void y() throws Exception { throw new Exception(); } void z() throws SQLException { Exception q = new SQLException(); throw (SQLException) q; }
+	                                      ^
+The declared exception X is not actually thrown by the method t() from type Throwing
+----------
+17. WARNING in Throwing.java (at line 7)
+	<X extends Exception> void t() throws X { } <X extends Exception> void u(X x) throws X { throw x; } void v() throws CloneNotSupportedException { this.clone(); } void w() throws java.io.IOException { int y = switch (1) { default -> { b(); yield 1; } }; } void x() throws SQLException { throw null; } void y() throws Exception { throw new Exception(); } void z() throws SQLException { Exception q = new SQLException(); throw (SQLException) q; }
+	                                                                                                                                                                                                           ^
+The value of the local variable y is not used
+----------
+18. INFO in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                  ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the constructor Throwing()
+----------
+19. WARNING in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                               ^
+The value of the parameter a is not used
+----------
+20. WARNING in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                                                                               ^
+The value of the parameter a is not used
+----------
+21. INFO in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                                                                                                      ^^^^^^^^^^^^
+The declared exception SQLException is not actually thrown by the constructor Throwing(long)
+----------
+22. INFO in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                                                                                                                                            ^^^^^^^^^^^^
+The declared exception SQLException is not actually thrown by the method ff() from type Throwing
+----------
+23. WARNING in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                                                                                                                                                                                     ^
+The value of the parameter c is not used
+----------
+24. INFO in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                                                                                                                                                                                               ^^^^^^^^^^^^
+The declared exception SQLException is not actually thrown by the constructor Throwing(char)
+----------
+25. INFO in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                                                                                                                                                                                                             ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the constructor Throwing(char)
+----------
+26. INFO in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                                                                                                                                                                                                                                                                                                              ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method n() from type Throwing.Ab
+----------
+27. INFO in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                                                                                                                                                                                                                                                                                                                                                                            ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method m() from type Throwing.S
+----------
+28. INFO in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                            ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method n() from type Throwing.S
+----------
+29. INFO in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                            ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method o() from type Throwing.S
+----------
+30. INFO in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method m() from type Throwing.I
+----------
+31. INFO in Throwing.java (at line 8)
+	Throwing() throws IOException { } Throwing(int a) throws IOException { this(); } Throwing(long a) throws IOException, SQLException { b(); } int ff() throws SQLException { return 1; } Throwing(char c) throws SQLException, IOException { } abstract static class Ab { abstract void m() throws IOException; void n() throws IOException { } } static class S extends Ab { void m() throws IOException { } void n() throws IOException { } void o() throws IOException { } } interface I { default void m() throws IOException { } void q() throws IOException; static void u() throws IOException { } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method u() from type Throwing.I
+----------
+32. INFO in Throwing.java (at line 10)
+	* @exception java.sql.SQLException */ void doc() throws IOException, SQLException, InterruptedException { } native void nat() throws IOException; private void pr() throws IOException { } static void st() throws IOException { synchronized (Throwing.class) { new FileInputStream("x").close(); } } void dead() throws IOException { return; }
+	                                                                                   ^^^^^^^^^^^^^^^^^^^^
+The declared exception InterruptedException is not actually thrown by the method doc() from type Throwing
+----------
+33. INFO in Throwing.java (at line 10)
+	* @exception java.sql.SQLException */ void doc() throws IOException, SQLException, InterruptedException { } native void nat() throws IOException; private void pr() throws IOException { } static void st() throws IOException { synchronized (Throwing.class) { new FileInputStream("x").close(); } } void dead() throws IOException { return; }
+	                                                                                                                                                                           ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method pr() from type Throwing
+----------
+34. INFO in Throwing.java (at line 10)
+	* @exception java.sql.SQLException */ void doc() throws IOException, SQLException, InterruptedException { } native void nat() throws IOException; private void pr() throws IOException { } static void st() throws IOException { synchronized (Throwing.class) { new FileInputStream("x").close(); } } void dead() throws IOException { return; }
+	                                                                                                                                                                                                                                                                                                                          ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method dead() from type Throwing
+----------
+35. INFO in Throwing.java (at line 11)
+	void nest() throws IOException, SQLException { try { try { b(); } catch (IOException x) { throw new SQLException(); } } catch (SQLException y) { } } void multi() throws IOException { try { b(); st(); } catch (FileNotFoundException | UncheckedIOException x) { throw x; } } record R(int a) { R { } R() throws IOException { this(1); } }
+	                   ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method nest() from type Throwing
+----------
+36. INFO in Throwing.java (at line 11)
+	void nest() throws IOException, SQLException { try { try { b(); } catch (IOException x) { throw new SQLException(); } } catch (SQLException y) { } } void multi() throws IOException { try { b(); st(); } catch (FileNotFoundException | UncheckedIOException x) { throw x; } } record R(int a) { R { } R() throws IOException { this(1); } }
+	                                ^^^^^^^^^^^^
+The declared exception SQLException is not actually thrown by the method nest() from type Throwing
+----------
+37. INFO in Throwing.java (at line 11)
+	void nest() throws IOException, SQLException { try { try { b(); } catch (IOException x) { throw new SQLException(); } } catch (SQLException y) { } } void multi() throws IOException { try { b(); st(); } catch (FileNotFoundException | UncheckedIOException x) { throw x; } } record R(int a) { R { } R() throws IOException { this(1); } }
+	                                                                                                                                                                                                                                                                                                                   ^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the constructor Throwing.R()
+----------
+----------
+38. WARNING in Unused.java (at line 1)
+	import java.io.*; import java.util.*; import java.util.function.*;
+	       ^^^^^^^
+The import java.io is never used
+----------
+39. WARNING in Unused.java (at line 2)
+	class Unused<A, B extends Comparable<B>, C> {
+	             ^
+Unused type parameter A
+----------
+40. WARNING in Unused.java (at line 3)
+	Unused(int a) { } Unused(int a, String b) { this(a); } Unused(long c) { c++; } Unused(char d) { d = 'x'; System.out.println(); } private Unused(byte e, int f) { this.fld = f; } C fld0; int fld;
+	           ^
+The value of the parameter a is not used
+----------
+41. WARNING in Unused.java (at line 3)
+	Unused(int a) { } Unused(int a, String b) { this(a); } Unused(long c) { c++; } Unused(char d) { d = 'x'; System.out.println(); } private Unused(byte e, int f) { this.fld = f; } C fld0; int fld;
+	                                       ^
+The value of the parameter b is not used
+----------
+42. WARNING in Unused.java (at line 3)
+	Unused(int a) { } Unused(int a, String b) { this(a); } Unused(long c) { c++; } Unused(char d) { d = 'x'; System.out.println(); } private Unused(byte e, int f) { this.fld = f; } C fld0; int fld;
+	                                                                   ^
+The value of the parameter c is not used
+----------
+43. WARNING in Unused.java (at line 3)
+	Unused(int a) { } Unused(int a, String b) { this(a); } Unused(long c) { c++; } Unused(char d) { d = 'x'; System.out.println(); } private Unused(byte e, int f) { this.fld = f; } C fld0; int fld;
+	                                                                                           ^
+The value of the parameter d is not used
+----------
+44. WARNING in Unused.java (at line 3)
+	Unused(int a) { } Unused(int a, String b) { this(a); } Unused(long c) { c++; } Unused(char d) { d = 'x'; System.out.println(); } private Unused(byte e, int f) { this.fld = f; } C fld0; int fld;
+	                                                                                                                                                     ^
+The value of the parameter e is not used
+----------
+45. WARNING in Unused.java (at line 4)
+	void m1(int a, int... b) { } void m2(int a) { a = 1; } void m3(int a) { a++; } void m4(int a) { a += 2; } int m5(int a) { return a = 3; } void m6(int a) { int q = a++; } void m7(int a) { if (false) { a = a + 1; } } void m8(int a) { Runnable r = () -> { int z = a; }; } void m9(int a) { new Object() { int k = a; }; }
+	            ^
+The value of the parameter a is not used
+----------
+46. WARNING in Unused.java (at line 4)
+	void m1(int a, int... b) { } void m2(int a) { a = 1; } void m3(int a) { a++; } void m4(int a) { a += 2; } int m5(int a) { return a = 3; } void m6(int a) { int q = a++; } void m7(int a) { if (false) { a = a + 1; } } void m8(int a) { Runnable r = () -> { int z = a; }; } void m9(int a) { new Object() { int k = a; }; }
+	                      ^
+The value of the parameter b is not used
+----------
+47. WARNING in Unused.java (at line 4)
+	void m1(int a, int... b) { } void m2(int a) { a = 1; } void m3(int a) { a++; } void m4(int a) { a += 2; } int m5(int a) { return a = 3; } void m6(int a) { int q = a++; } void m7(int a) { if (false) { a = a + 1; } } void m8(int a) { Runnable r = () -> { int z = a; }; } void m9(int a) { new Object() { int k = a; }; }
+	                                         ^
+The value of the parameter a is not used
+----------
+48. WARNING in Unused.java (at line 4)
+	void m1(int a, int... b) { } void m2(int a) { a = 1; } void m3(int a) { a++; } void m4(int a) { a += 2; } int m5(int a) { return a = 3; } void m6(int a) { int q = a++; } void m7(int a) { if (false) { a = a + 1; } } void m8(int a) { Runnable r = () -> { int z = a; }; } void m9(int a) { new Object() { int k = a; }; }
+	                                                                   ^
+The value of the parameter a is not used
+----------
+49. WARNING in Unused.java (at line 4)
+	void m1(int a, int... b) { } void m2(int a) { a = 1; } void m3(int a) { a++; } void m4(int a) { a += 2; } int m5(int a) { return a = 3; } void m6(int a) { int q = a++; } void m7(int a) { if (false) { a = a + 1; } } void m8(int a) { Runnable r = () -> { int z = a; }; } void m9(int a) { new Object() { int k = a; }; }
+	                                                                                           ^
+The value of the parameter a is not used
+----------
+50. WARNING in Unused.java (at line 4)
+	void m1(int a, int... b) { } void m2(int a) { a = 1; } void m3(int a) { a++; } void m4(int a) { a += 2; } int m5(int a) { return a = 3; } void m6(int a) { int q = a++; } void m7(int a) { if (false) { a = a + 1; } } void m8(int a) { Runnable r = () -> { int z = a; }; } void m9(int a) { new Object() { int k = a; }; }
+	                                                                                                                     ^
+The value of the parameter a is not used
+----------
+51. WARNING in Unused.java (at line 4)
+	void m1(int a, int... b) { } void m2(int a) { a = 1; } void m3(int a) { a++; } void m4(int a) { a += 2; } int m5(int a) { return a = 3; } void m6(int a) { int q = a++; } void m7(int a) { if (false) { a = a + 1; } } void m8(int a) { Runnable r = () -> { int z = a; }; } void m9(int a) { new Object() { int k = a; }; }
+	                                                                                                                                                               ^
+The value of the local variable q is not used
+----------
+52. WARNING in Unused.java (at line 4)
+	void m1(int a, int... b) { } void m2(int a) { a = 1; } void m3(int a) { a++; } void m4(int a) { a += 2; } int m5(int a) { return a = 3; } void m6(int a) { int q = a++; } void m7(int a) { if (false) { a = a + 1; } } void m8(int a) { Runnable r = () -> { int z = a; }; } void m9(int a) { new Object() { int k = a; }; }
+	                                                                                                                                                                                                      ^^^^^^^^^^^^^^
+Dead code
+----------
+53. WARNING in Unused.java (at line 4)
+	void m1(int a, int... b) { } void m2(int a) { a = 1; } void m3(int a) { a++; } void m4(int a) { a += 2; } int m5(int a) { return a = 3; } void m6(int a) { int q = a++; } void m7(int a) { if (false) { a = a + 1; } } void m8(int a) { Runnable r = () -> { int z = a; }; } void m9(int a) { new Object() { int k = a; }; }
+	                                                                                                                                                                                                                                                 ^
+The value of the local variable r is not used
+----------
+54. WARNING in Unused.java (at line 4)
+	void m1(int a, int... b) { } void m2(int a) { a = 1; } void m3(int a) { a++; } void m4(int a) { a += 2; } int m5(int a) { return a = 3; } void m6(int a) { int q = a++; } void m7(int a) { if (false) { a = a + 1; } } void m8(int a) { Runnable r = () -> { int z = a; }; } void m9(int a) { new Object() { int k = a; }; }
+	                                                                                                                                                                                                                                                                 ^
+The value of the local variable z is not used
+----------
+55. WARNING in Unused.java (at line 4)
+	void m1(int a, int... b) { } void m2(int a) { a = 1; } void m3(int a) { a++; } void m4(int a) { a += 2; } int m5(int a) { return a = 3; } void m6(int a) { int q = a++; } void m7(int a) { if (false) { a = a + 1; } } void m8(int a) { Runnable r = () -> { int z = a; }; } void m9(int a) { new Object() { int k = a; }; }
+	                                                                                                                                                                                                                                                                                                                 ^
+The value of the field new Object(){}.k is not used
+----------
+56. WARNING in Unused.java (at line 5)
+	static void main(String[] args) { } public static void main(String args) { } static void s(int a) { throw new Error(); } native void nat(int a); synchronized final void fi(final int a) { }
+	                                                                   ^^^^
+The value of the parameter args is not used
+----------
+57. WARNING in Unused.java (at line 5)
+	static void main(String[] args) { } public static void main(String args) { } static void s(int a) { throw new Error(); } native void nat(int a); synchronized final void fi(final int a) { }
+	                                                                                               ^
+The value of the parameter a is not used
+----------
+58. WARNING in Unused.java (at line 5)
+	static void main(String[] args) { } public static void main(String args) { } static void s(int a) { throw new Error(); } native void nat(int a); synchronized final void fi(final int a) { }
+	                                                                                                                                                                                      ^
+The value of the parameter a is not used
+----------
+59. WARNING in Unused.java (at line 6)
+	/** @param a x */ void doc(int a, int b) { } void m10(int a) { return; } private void priv(int a) { } int m11(boolean a) { return a ? 1 : 0; } void m12(Integer a) { a++; } void m13(int a) { class L { int z = a; void n(int b) { } } }
+	                               ^
+The value of the parameter a is not used
+----------
+60. WARNING in Unused.java (at line 6)
+	/** @param a x */ void doc(int a, int b) { } void m10(int a) { return; } private void priv(int a) { } int m11(boolean a) { return a ? 1 : 0; } void m12(Integer a) { a++; } void m13(int a) { class L { int z = a; void n(int b) { } } }
+	                                      ^
+The value of the parameter b is not used
+----------
+61. WARNING in Unused.java (at line 6)
+	/** @param a x */ void doc(int a, int b) { } void m10(int a) { return; } private void priv(int a) { } int m11(boolean a) { return a ? 1 : 0; } void m12(Integer a) { a++; } void m13(int a) { class L { int z = a; void n(int b) { } } }
+	                                                          ^
+The value of the parameter a is not used
+----------
+62. WARNING in Unused.java (at line 6)
+	/** @param a x */ void doc(int a, int b) { } void m10(int a) { return; } private void priv(int a) { } int m11(boolean a) { return a ? 1 : 0; } void m12(Integer a) { a++; } void m13(int a) { class L { int z = a; void n(int b) { } } }
+	                                                                                               ^
+The value of the parameter a is not used
+----------
+63. WARNING in Unused.java (at line 6)
+	/** @param a x */ void doc(int a, int b) { } void m10(int a) { return; } private void priv(int a) { } int m11(boolean a) { return a ? 1 : 0; } void m12(Integer a) { a++; } void m13(int a) { class L { int z = a; void n(int b) { } } }
+	                                                                                                                                                                                                    ^
+The type L is never used locally
+----------
+64. WARNING in Unused.java (at line 6)
+	/** @param a x */ void doc(int a, int b) { } void m10(int a) { return; } private void priv(int a) { } int m11(boolean a) { return a ? 1 : 0; } void m12(Integer a) { a++; } void m13(int a) { class L { int z = a; void n(int b) { } } }
+	                                                                                                                                                                                                            ^
+The value of the field L.z is not used
+----------
+65. WARNING in Unused.java (at line 6)
+	/** @param a x */ void doc(int a, int b) { } void m10(int a) { return; } private void priv(int a) { } int m11(boolean a) { return a ? 1 : 0; } void m12(Integer a) { a++; } void m13(int a) { class L { int z = a; void n(int b) { } } }
+	                                                                                                                                                                                                                        ^^^^^^^^
+The method n(int) from the type L is never used locally
+----------
+66. WARNING in Unused.java (at line 6)
+	/** @param a x */ void doc(int a, int b) { } void m10(int a) { return; } private void priv(int a) { } int m11(boolean a) { return a ? 1 : 0; } void m12(Integer a) { a++; } void m13(int a) { class L { int z = a; void n(int b) { } } }
+	                                                                                                                                                                                                                              ^
+The value of the parameter b is not used
+----------
+67. WARNING in Unused.java (at line 7)
+	static class Sub extends Unused<String, String, String> implements Cmp { Sub() { super(1); } void m1(int a, int... b) { } public int cmp(int a, int b) { return 0; } void other(int a) { } @Override public boolean equals(Object o) { return true; } }
+	                                                                                                         ^
+The value of the parameter a is not used
+----------
+68. WARNING in Unused.java (at line 7)
+	static class Sub extends Unused<String, String, String> implements Cmp { Sub() { super(1); } void m1(int a, int... b) { } public int cmp(int a, int b) { return 0; } void other(int a) { } @Override public boolean equals(Object o) { return true; } }
+	                                                                                                                   ^
+The value of the parameter b is not used
+----------
+69. WARNING in Unused.java (at line 7)
+	static class Sub extends Unused<String, String, String> implements Cmp { Sub() { super(1); } void m1(int a, int... b) { } public int cmp(int a, int b) { return 0; } void other(int a) { } @Override public boolean equals(Object o) { return true; } }
+	                                                                                                                                                                                    ^
+The value of the parameter a is not used
+----------
+70. WARNING in Unused.java (at line 7)
+	static class Sub extends Unused<String, String, String> implements Cmp { Sub() { super(1); } void m1(int a, int... b) { } public int cmp(int a, int b) { return 0; } void other(int a) { } @Override public boolean equals(Object o) { return true; } }
+	                                                                                                                                                                                                                                  ^
+The value of the parameter o is not used
+----------
+71. WARNING in Unused.java (at line 8)
+	interface Cmp { int cmp(int a, int b); default void d(int a) { } static void st(int a) { } private void pv(int a) { } } static abstract class Ab { abstract void x(int a); void y(int a) { } } record R(int a, String b) { R { a = 1; } R(int z) { this(1, ""); } void rr(int a) { } } record R2(int a) { R2(int a) { this.a = 1; } }
+	                                                          ^
+The value of the parameter a is not used
+----------
+72. WARNING in Unused.java (at line 8)
+	interface Cmp { int cmp(int a, int b); default void d(int a) { } static void st(int a) { } private void pv(int a) { } } static abstract class Ab { abstract void x(int a); void y(int a) { } } record R(int a, String b) { R { a = 1; } R(int z) { this(1, ""); } void rr(int a) { } } record R2(int a) { R2(int a) { this.a = 1; } }
+	                                                                                    ^
+The value of the parameter a is not used
+----------
+73. WARNING in Unused.java (at line 8)
+	interface Cmp { int cmp(int a, int b); default void d(int a) { } static void st(int a) { } private void pv(int a) { } } static abstract class Ab { abstract void x(int a); void y(int a) { } } record R(int a, String b) { R { a = 1; } R(int z) { this(1, ""); } void rr(int a) { } } record R2(int a) { R2(int a) { this.a = 1; } }
+	                                                                                                        ^^^^^^^^^
+The method pv(int) from the type Unused.Cmp is never used locally
+----------
+74. WARNING in Unused.java (at line 8)
+	interface Cmp { int cmp(int a, int b); default void d(int a) { } static void st(int a) { } private void pv(int a) { } } static abstract class Ab { abstract void x(int a); void y(int a) { } } record R(int a, String b) { R { a = 1; } R(int z) { this(1, ""); } void rr(int a) { } } record R2(int a) { R2(int a) { this.a = 1; } }
+	                                                                                                               ^
+The value of the parameter a is not used
+----------
+75. WARNING in Unused.java (at line 8)
+	interface Cmp { int cmp(int a, int b); default void d(int a) { } static void st(int a) { } private void pv(int a) { } } static abstract class Ab { abstract void x(int a); void y(int a) { } } record R(int a, String b) { R { a = 1; } R(int z) { this(1, ""); } void rr(int a) { } } record R2(int a) { R2(int a) { this.a = 1; } }
+	                                                                                                                                                                                      ^
+The value of the parameter a is not used
+----------
+76. WARNING in Unused.java (at line 8)
+	interface Cmp { int cmp(int a, int b); default void d(int a) { } static void st(int a) { } private void pv(int a) { } } static abstract class Ab { abstract void x(int a); void y(int a) { } } record R(int a, String b) { R { a = 1; } R(int z) { this(1, ""); } void rr(int a) { } } record R2(int a) { R2(int a) { this.a = 1; } }
+	                                                                                                                                                                                                                                              ^
+The value of the parameter z is not used
+----------
+77. WARNING in Unused.java (at line 8)
+	interface Cmp { int cmp(int a, int b); default void d(int a) { } static void st(int a) { } private void pv(int a) { } } static abstract class Ab { abstract void x(int a); void y(int a) { } } record R(int a, String b) { R { a = 1; } R(int z) { this(1, ""); } void rr(int a) { } } record R2(int a) { R2(int a) { this.a = 1; } }
+	                                                                                                                                                                                                                                                                              ^
+The value of the parameter a is not used
+----------
+78. WARNING in Unused.java (at line 8)
+	interface Cmp { int cmp(int a, int b); default void d(int a) { } static void st(int a) { } private void pv(int a) { } } static abstract class Ab { abstract void x(int a); void y(int a) { } } record R(int a, String b) { R { a = 1; } R(int z) { this(1, ""); } void rr(int a) { } } record R2(int a) { R2(int a) { this.a = 1; } }
+	                                                                                                                                                                                                                                                                                                                 ^
+The value of the parameter a is not used
+----------
+79. WARNING in Unused.java (at line 9)
+	enum E { X(1) { void e(int a) { } }; E(int a) { } void e(int a) { } }
+	                           ^
+The value of the parameter a is not used
+----------
+80. WARNING in Unused.java (at line 9)
+	enum E { X(1) { void e(int a) { } }; E(int a) { } void e(int a) { } }
+	                                           ^
+The value of the parameter a is not used
+----------
+81. WARNING in Unused.java (at line 9)
+	enum E { X(1) { void e(int a) { } }; E(int a) { } void e(int a) { } }
+	                                                             ^
+The value of the parameter a is not used
+----------
+82. WARNING in Unused.java (at line 10)
+	void c1() { try { fld++; } catch (RuntimeException e) { } catch (Error e) { throw e; } try { fld++; } catch (IllegalStateException | IllegalArgumentException e) { } try { fld++; } catch (Exception e) { e = null; } try { fld++; } catch (Exception e) { Runnable r = () -> e.toString(); } }
+	                                                                                                                                                                                                                                                                    ^
+The value of the local variable r is not used
+----------
+83. WARNING in Unused.java (at line 11)
+	void l1() { BiFunction<String, String, String> g = (a, b) -> a; Consumer<String> h = c -> { }; Consumer<String> i = (String c) -> { c = ""; }; Consumer<String> j = c -> { c.length(); Consumer<String> k = d -> { }; }; Function<Integer, Integer> f = x -> { x++; return 1; }; }
+	                                               ^
+The value of the local variable g is not used
+----------
+84. WARNING in Unused.java (at line 11)
+	void l1() { BiFunction<String, String, String> g = (a, b) -> a; Consumer<String> h = c -> { }; Consumer<String> i = (String c) -> { c = ""; }; Consumer<String> j = c -> { c.length(); Consumer<String> k = d -> { }; }; Function<Integer, Integer> f = x -> { x++; return 1; }; }
+	                                                                                 ^
+The value of the local variable h is not used
+----------
+85. WARNING in Unused.java (at line 11)
+	void l1() { BiFunction<String, String, String> g = (a, b) -> a; Consumer<String> h = c -> { }; Consumer<String> i = (String c) -> { c = ""; }; Consumer<String> j = c -> { c.length(); Consumer<String> k = d -> { }; }; Function<Integer, Integer> f = x -> { x++; return 1; }; }
+	                                                                                                                ^
+The value of the local variable i is not used
+----------
+86. WARNING in Unused.java (at line 11)
+	void l1() { BiFunction<String, String, String> g = (a, b) -> a; Consumer<String> h = c -> { }; Consumer<String> i = (String c) -> { c = ""; }; Consumer<String> j = c -> { c.length(); Consumer<String> k = d -> { }; }; Function<Integer, Integer> f = x -> { x++; return 1; }; }
+	                                                                                                                                                                ^
+The value of the local variable j is not used
+----------
+87. WARNING in Unused.java (at line 11)
+	void l1() { BiFunction<String, String, String> g = (a, b) -> a; Consumer<String> h = c -> { }; Consumer<String> i = (String c) -> { c = ""; }; Consumer<String> j = c -> { c.length(); Consumer<String> k = d -> { }; }; Function<Integer, Integer> f = x -> { x++; return 1; }; }
+	                                                                                                                                                                                                        ^
+The value of the local variable k is not used
+----------
+88. WARNING in Unused.java (at line 11)
+	void l1() { BiFunction<String, String, String> g = (a, b) -> a; Consumer<String> h = c -> { }; Consumer<String> i = (String c) -> { c = ""; }; Consumer<String> j = c -> { c.length(); Consumer<String> k = d -> { }; }; Function<Integer, Integer> f = x -> { x++; return 1; }; }
+	                                                                                                                                                                                                                                                    ^
+The value of the local variable f is not used
+----------
+89. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	 ^
+Unused type parameter X
+----------
+90. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                    ^
+Unused type parameter Y
+----------
+91. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                       ^
+The value of the local variable x is not used
+----------
+92. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                             ^
+Unused type parameter X
+----------
+93. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                                                            ^
+The type parameter X is hiding the type X
+----------
+94. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                                                                 ^^^
+The method n() from the type new Object(){} is never used locally
+----------
+95. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                                                                                                        ^
+The value of the parameter a is not used
+----------
+96. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                                                                                                             ^
+The value of the parameter b is not used
+----------
+97. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                                                                                                                              ^
+Unused type parameter X
+----------
+98. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                                                                                                                                                                     ^
+Unused type parameter X
+----------
+99. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                                                                                                                                                                                                                                            ^
+Unused type parameter X
+----------
+100. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                  ^
+The nested type X is hiding the type parameter X of the generic method t10() of type Unused<A,B,C>
+----------
+101. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                  ^
+The type X is never used locally
+----------
+102. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                        ^
+The value of the field X.q is not used
+----------
+103. INFO in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                       ^
+The declared exception X is not actually thrown by the method t11() from type Unused<A,B,C>
+----------
+104. WARNING in Unused.java (at line 12)
+	<X> void t1() { } <X> X t2() { return null; } <X extends List<X>> void t3() { } <X, Y extends X> void t4() { } <X> void t5(List<X> a) { a.clear(); } <X> void t6() { X x; } <X> void t7() { new Object() { <X> X n() { return null; } }; } <X> Unused(X a, X b) { this(1); } <X> Unused() { } /** @param <X> doc */ <X> void t8() { } abstract static class AA { abstract <X> void t9(); } <X> void t10() { class X { X q; } } <X extends Throwable> void t11() throws X { } <X> void t12() { Object o = (X) null; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ^
+The value of the local variable o is not used
+----------
+105. WARNING in Unused.java (at line 13)
+	static class G1<P> { static <P> P g() { return null; } } interface G2<P> { } record G3<P>(int a) { } static class G4<P> extends G1<P> { } class G5<P extends G5<P>> { } static class G6<P> { class In { P p; } }
+	                ^
+Unused type parameter P
+----------
+106. WARNING in Unused.java (at line 13)
+	static class G1<P> { static <P> P g() { return null; } } interface G2<P> { } record G3<P>(int a) { } static class G4<P> extends G1<P> { } class G5<P extends G5<P>> { } static class G6<P> { class In { P p; } }
+	                                                                      ^
+Unused type parameter P
+----------
+107. WARNING in Unused.java (at line 13)
+	static class G1<P> { static <P> P g() { return null; } } interface G2<P> { } record G3<P>(int a) { } static class G4<P> extends G1<P> { } class G5<P extends G5<P>> { } static class G6<P> { class In { P p; } }
+	                                                                                       ^
+Unused type parameter P
+----------
+107 problems (0 errors, 79 warnings, 28 infos)

@@ -1,0 +1,33 @@
+true
+----------
+1. WARNING in A.java (at line 6)
+	void m(Object used, Object unused, @SuppressWarnings("unused") Object quiet) { used.hashCode(); }
+	                           ^^^^^^
+The value of the parameter unused is not used
+----------
+2. WARNING in A.java (at line 10)
+	A(long l) { }
+	       ^
+The value of the parameter l is not used
+----------
+3. INFO in A.java (at line 12)
+	@SuppressWarnings("unused") void needless() { }
+	                  ^^^^^^^^
+At least one of the problems in category 'unused' is not analysed due to a compiler option being ignored
+----------
+4. WARNING in A.java (at line 21)
+	void f(Object p, Object q) { }
+	                        ^
+The value of the parameter q is not used
+----------
+5. WARNING in A.java (at line 23)
+	void g(int n, int k) { n++; Runnable r = () -> System.out.println(k); r.run(); }
+	           ^
+The value of the parameter n is not used
+----------
+6. WARNING in A.java (at line 25)
+	static void s(Object p) { }
+	                     ^
+The value of the parameter p is not used
+----------
+6 problems (0 errors, 5 warnings, 1 info)

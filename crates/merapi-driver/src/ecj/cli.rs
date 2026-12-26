@@ -1,7 +1,9 @@
 use merapi_model::{AccessKind, AccessRules};
 use std::path::{Path, PathBuf};
 
-use super::{DISABLED, ENABLED, ERROR, IGNORE, INFO, Settings, WARNING, bind, default_settings};
+use super::{
+    DISABLED, ENABLED, ERROR, IGNORE, INFO, Settings, WARNING, bind, default_settings, tables,
+};
 
 const P: &str = "org.eclipse.jdt.core.compiler.problem.";
 const C: &str = "org.eclipse.jdt.core.compiler.";
@@ -1403,6 +1405,22 @@ fn find_java_files(dir: &Path, out: &mut Vec<String>) {
     }
 }
 
+fn recognized<'v>(key: &str, value: &'v str) -> &'v str {
+    let Ok(index) = tables::DEFAULT_OPTIONS.binary_search_by(|(k, _)| k.cmp(&key)) else {
+        return value;
+    };
+    let default = tables::DEFAULT_OPTIONS[index].1;
+    let accepted: &[&str] = match default {
+        ENABLED | DISABLED => &[ENABLED, DISABLED],
+        ERROR | WARNING | INFO | IGNORE => &[ERROR, WARNING, INFO, IGNORE],
+        _ => return value,
+    };
+    match accepted.contains(&value) {
+        true => value,
+        false => default,
+    }
+}
+
 fn initialize_warnings(config: &mut Config, file: &str) -> Result<(), String> {
     let path = Path::new(file);
     if !path.exists() {
@@ -1413,7 +1431,7 @@ fn initialize_warnings(config: &mut Config, file: &str) -> Result<(), String> {
     let properties = parse_properties(&String::from_utf8_lossy(&bytes));
     for (key, value) in &properties {
         if key.starts_with(C) {
-            config.put(key, value);
+            config.put(key, recognized(key, value));
         }
     }
     let has = |key: &str| properties.iter().any(|(k, _)| k == key);

@@ -1980,6 +1980,10 @@ fn attempt(
                 "unusedLocal",
                 "unusedParameter",
                 "unusedImport",
+                "unusedLambdaParameter",
+                "unusedExceptionParameter",
+                "unusedTypeParameter",
+                "unusedDeclaredThrownException",
             ]
             .iter()
             .any(|k| c.enabled(&format!("org.eclipse.jdt.core.compiler.problem.{k}")))
@@ -2860,6 +2864,24 @@ fn attempt(
                     .map(|l| (l.span.file, l.span.range.start())),
             );
         }
+        let signature_checks = options.ecj.as_ref().map_or_else(Default::default, |c| {
+            let key = |k: &str| format!("org.eclipse.jdt.core.compiler.problem.{k}");
+            let flag = |k: &str| c.get(&key(k)) == "enabled";
+            let docs = c.get("org.eclipse.jdt.core.compiler.doc.comment.support") == "enabled";
+            merapi_check::unused::SignatureChecks {
+                parameters: c.enabled(&key("unusedParameter")),
+                implementing_parameters: flag("unusedParameterWhenImplementingAbstract"),
+                overriding_parameters: flag("unusedParameterWhenOverridingConcrete"),
+                documented_parameters: docs && flag("unusedParameterIncludeDocCommentReference"),
+                exception_parameters: c.enabled(&key("unusedExceptionParameter")),
+                type_parameters: c.enabled(&key("unusedTypeParameter")),
+                thrown: c.enabled(&key("unusedDeclaredThrownException")),
+                overriding_thrown: flag("unusedDeclaredThrownExceptionWhenOverriding"),
+                documented_thrown: docs
+                    && flag("unusedDeclaredThrownExceptionIncludeDocCommentReference"),
+                exempt_thrown: flag("unusedDeclaredThrownExceptionExemptExceptionAndThrowable"),
+            }
+        });
         let mut ecj_warnings: Vec<Vec<Diagnostic>> = attributed
             .par_iter()
             .map(|(_, a)| match &use_index {
@@ -2872,6 +2894,8 @@ fn attempt(
                         tainted,
                         &a.units,
                         &null_annotations,
+                        &types,
+                        signature_checks,
                     )
                 }
                 _ => Vec::new(),

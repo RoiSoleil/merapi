@@ -44,6 +44,7 @@ pub mod ecj_analyses;
 mod ecj_deprecation;
 pub mod ecj_messages;
 pub mod ecj_spans;
+mod ecj_thrown;
 mod ecj_verify;
 mod ecjcast;
 pub mod ecjflow;

@@ -1,0 +1,28 @@
+true
+----------
+1. WARNING in Options.java (at line 1)
+	import java.util.List;
+	       ^^^^^^^^^^^^^^
+The import java.util.List is never used
+----------
+2. WARNING in Options.java (at line 2)
+	class Options implements Runnable { void a() throws Exception { } void b() throws java.io.IOException { } public void run() { } public String toString() { return ""; } /** @throws java.io.IOException x */ void c() throws java.io.IOException { } void w() { ; } void d() throws Throwable { } }
+	                                                                                  ^^^^^^^^^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method b() from type Options
+----------
+3. WARNING in Options.java (at line 2)
+	class Options implements Runnable { void a() throws Exception { } void b() throws java.io.IOException { } public void run() { } public String toString() { return ""; } /** @throws java.io.IOException x */ void c() throws java.io.IOException { } void w() { ; } void d() throws Throwable { } }
+	                                                                                                                      ^^^^^
+The method run() of type Options should be tagged with @Override since it actually overrides a superinterface method
+----------
+4. WARNING in Options.java (at line 2)
+	class Options implements Runnable { void a() throws Exception { } void b() throws java.io.IOException { } public void run() { } public String toString() { return ""; } /** @throws java.io.IOException x */ void c() throws java.io.IOException { } void w() { ; } void d() throws Throwable { } }
+	                                                                                                                                              ^^^^^^^^^^
+The method toString() of type Options should be tagged with @Override since it actually overrides a superclass method
+----------
+5. WARNING in Options.java (at line 3)
+	class Overriding extends Options { void b() throws java.io.IOException { } }
+	                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The method b() of type Overriding should be tagged with @Override since it actually overrides a superclass method
+----------
+5 problems (5 warnings)

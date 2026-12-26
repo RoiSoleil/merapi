@@ -1189,6 +1189,8 @@ pub(crate) fn declares_lambda_parameter(node: &SyntaxNode) -> bool {
 
 struct Unused<'a> {
     null_annotations: &'a [String],
+    types: &'a crate::types::Types<'a>,
+    checks: SignatureChecks,
     model: &'a Model,
     mtypes: &'a merapi_types::Types<'a>,
     sources: &'a Sources,
@@ -1199,6 +1201,21 @@ struct Unused<'a> {
     out: Vec<Diagnostic>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct SignatureChecks {
+    pub parameters: bool,
+    pub implementing_parameters: bool,
+    pub overriding_parameters: bool,
+    pub documented_parameters: bool,
+    pub exception_parameters: bool,
+    pub type_parameters: bool,
+    pub thrown: bool,
+    pub overriding_thrown: bool,
+    pub documented_thrown: bool,
+    pub exempt_thrown: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn unused_declarations(
     model: &Model,
     mtypes: &merapi_types::Types<'_>,
@@ -1207,9 +1224,13 @@ pub fn unused_declarations(
     tainted: &Tainted,
     units: &[ClassUnit],
     null_annotations: &[String],
+    types: &crate::types::Types<'_>,
+    checks: SignatureChecks,
 ) -> Vec<Diagnostic> {
     let mut u = Unused {
         null_annotations,
+        types,
+        checks,
         model,
         mtypes,
         sources,
@@ -1224,6 +1245,16 @@ pub fn unused_declarations(
     }
     for unit in units {
         u.locals(unit);
+    }
+    if checks.thrown {
+        for unit in units {
+            u.thrown(unit);
+        }
+    }
+    if checks.type_parameters {
+        for unit in units {
+            u.type_parameters(unit);
+        }
     }
     let mut classes: Vec<usize> = units
         .iter()
@@ -1270,6 +1301,9 @@ impl Unused<'_> {
         for m in &unit.methods {
             if m.body.is_some() {
                 groups.push((&m.locals, m.body_pos));
+                if self.checks.parameters {
+                    self.parameters(unit, m, file_index, &root);
+                }
             }
         }
         for init in &unit.initializers {
@@ -1289,7 +1323,9 @@ impl Unused<'_> {
                     VarKind::Resource => unnamed_vars,
                     VarKind::Param => unnamed_vars && var.pos > start,
                     VarKind::Binding | VarKind::PreservedBinding => true,
-                    _ => false,
+                    VarKind::CatchParam | VarKind::MultiCatchParam => {
+                        self.checks.exception_parameters
+                    }
                 };
                 if var.synthetic || !checked || var.name.as_str() == "_" {
                     continue;
@@ -1297,7 +1333,10 @@ impl Unused<'_> {
                 let Some(token) = root.token_at_offset(var.pos).right_biased() else {
                     continue;
                 };
-                if token.text_range().start() != var.pos {
+                let caught = matches!(var.kind, VarKind::CatchParam | VarKind::MultiCatchParam);
+                if token.text_range().start() != var.pos
+                    || caught && token.text() != var.name.as_str()
+                {
                     continue;
                 }
                 let Some(parent) = token.parent() else {
@@ -1339,10 +1378,334 @@ impl Unused<'_> {
                 self.out.push(
                     Diagnostic::warning(match parameter {
                         true => em::UNUSED_LAMBDA_PARAMETER,
+                        false if caught => em::UNUSED_EXCEPTION_PARAMETER,
                         false => em::UNUSED_LOCAL,
                     })
                     .arg(var.name.as_str())
                     .at(Span::new(file, token.text_range())),
+                );
+            }
+        }
+    }
+
+    fn declaration(&self, unit: &ClassUnit, m: &crate::ir::MethodUnit) -> Option<SyntaxNode> {
+        use merapi_syntax::SyntaxKind::*;
+        let index = self.sources.class_index(unit.class)?;
+        let root = self.sources.class_node(index)?.ancestors().last()?;
+        let token = root.token_at_offset(m.pos).right_biased()?;
+        token
+            .parent_ancestors()
+            .find(|n| matches!(n.kind(), METHOD_DECL | CONSTRUCTOR_DECL))
+    }
+
+    fn method_id(&self, unit: &ClassUnit, m: &crate::ir::MethodUnit) -> Option<MethodId> {
+        let info = self.model.complete(unit.class).ok()?;
+        let index = info
+            .methods
+            .iter()
+            .position(|i| i.name == m.name && i.descriptor == m.descriptor)?;
+        Some(MethodId {
+            class: unit.class,
+            index: index as u32,
+        })
+    }
+
+    fn overridden(&self, id: MethodId) -> (bool, bool) {
+        let Some(m) = self.model.method(id) else {
+            return (false, false);
+        };
+        if m.is_constructor()
+            || m.flags
+                .intersects(Flags(Flags::STATIC.0 | Flags::PRIVATE.0))
+        {
+            return (false, false);
+        }
+        let mut inherited: Vec<(ClassId, Flags)> = Vec::new();
+        for sup in self
+            .mtypes
+            .closure(&self.mtypes.declared_type(id.class))
+            .iter()
+        {
+            let Some(class) = sup.class_id().filter(|c| *c != id.class) else {
+                continue;
+            };
+            let Ok(info) = self.model.complete(class) else {
+                continue;
+            };
+            for (j, other) in info.methods.iter().enumerate() {
+                let other_id = MethodId {
+                    class,
+                    index: j as u32,
+                };
+                if other.name == m.name
+                    && other.params.len() == m.params.len()
+                    && !other
+                        .flags
+                        .intersects(Flags(Flags::PRIVATE.0 | Flags::STATIC.0))
+                    && self.mtypes.overrides(id, other_id, id.class, false)
+                {
+                    inherited.push((class, other.flags));
+                }
+            }
+        }
+        let replaced = |class: ClassId| {
+            inherited
+                .iter()
+                .any(|&(other, _)| other != class && self.mtypes.is_subclass(other, class))
+        };
+        let mut found = (false, false);
+        for &(class, flags) in &inherited {
+            if replaced(class) {
+                continue;
+            }
+            let interface = self
+                .model
+                .complete(class)
+                .is_ok_and(|info| info.flags.contains(Flags::INTERFACE));
+            match interface || flags.contains(Flags::ABSTRACT) {
+                true => found.0 = true,
+                false => found.1 = true,
+            }
+        }
+        found
+    }
+
+    fn parameters(
+        &mut self,
+        unit: &ClassUnit,
+        m: &crate::ir::MethodUnit,
+        file_index: usize,
+        root: &SyntaxNode,
+    ) {
+        let file = unit.file;
+        let string = |t: &Type| t.class_id() == Some(self.types.syms.string);
+        let main = m.name.as_str() == "main"
+            && m.flags.intersects(Flags(Flags::PUBLIC.0 | Flags::STATIC.0))
+            && matches!(m.ret, Type::Void)
+            && matches!(&m.params[..], [p] if matches!(&m.locals[p.index()].ty, Type::Array(e) if string(e)));
+        if main {
+            return;
+        }
+        let Some(decl) = self.declaration(unit, m) else {
+            return;
+        };
+        let mut unused = Vec::new();
+        for p in &m.params {
+            let Some(var) = m.locals.get(p.index()).filter(|v| !v.synthetic) else {
+                continue;
+            };
+            let token = root.token_at_offset(var.pos).right_biased();
+            let Some(token) = token.filter(|t| {
+                t.text_range().start() == var.pos
+                    && t.text() == var.name.as_str()
+                    && t.parent_ancestors().any(|n| n == decl)
+            }) else {
+                continue;
+            };
+            let read = self.index.used_outside(
+                Used::Local(file, var.pos),
+                file,
+                TextRange::empty(var.pos),
+                &self.writes,
+            );
+            if !read && var.name.as_str() != "_" {
+                unused.push((var.name, token.text_range()));
+            }
+        }
+        if unused.is_empty()
+            || self.tainted.covers(file, &decl)
+            || self.suppressed_at(file_index, decl.text_range().start())
+        {
+            return;
+        }
+        let (implementing, overriding) = self
+            .method_id(unit, m)
+            .map_or((false, false), |id| self.overridden(id));
+        if implementing && !self.checks.implementing_parameters
+            || overriding && !implementing && !self.checks.overriding_parameters
+        {
+            return;
+        }
+        let documented = match self.checks.documented_parameters {
+            true => documented(&decl, &["param"]),
+            false => Vec::new(),
+        };
+        for (name, range) in unused {
+            if documented.iter().any(|d| d == name.as_str()) {
+                continue;
+            }
+            self.out.push(
+                Diagnostic::warning(em::UNUSED_PARAMETER)
+                    .arg(name.as_str())
+                    .at(Span::new(file, range)),
+            );
+        }
+    }
+
+    fn thrown(&mut self, unit: &ClassUnit) {
+        let file = unit.file;
+        for m in &unit.methods {
+            let (Some(body), false) = (&m.body, m.throws.is_empty()) else {
+                continue;
+            };
+            let Some(decl) = self.declaration(unit, m) else {
+                continue;
+            };
+            let clause = decl.children().find_map(ast::ThrowsClause::cast);
+            let nodes: Vec<ast::Type> = clause.map(|c| c.types().collect()).unwrap_or_default();
+            if nodes.len() != m.throws.len() || self.tainted.covers(file, &decl) {
+                continue;
+            }
+            let assigned = |pos: TextSize| {
+                self.index
+                    .sites
+                    .get(&Used::Local(file, pos))
+                    .is_some_and(|sites| {
+                        sites
+                            .iter()
+                            .any(|s| self.assigned.contains(s) || self.writes.contains(s))
+                    })
+            };
+            let mut thrown = crate::ecj_thrown::Thrown {
+                types: self.types,
+                file,
+                locals: &m.locals,
+                assigned: &assigned,
+                caught: FxHashMap::default(),
+                raised: Vec::new(),
+            };
+            thrown.block(body);
+            let mut raised = std::mem::take(&mut thrown.raised);
+            let creates = matches!(
+                m.kind,
+                crate::ir::MethodKind::Constructor {
+                    calls_this: false,
+                    ..
+                }
+            );
+            for init in unit
+                .initializers
+                .iter()
+                .filter(|i| creates && !i.is_static())
+            {
+                let (Initializer::Field { locals, .. } | Initializer::Block { locals, .. }) = init;
+                let mut inner = crate::ecj_thrown::Thrown {
+                    types: self.types,
+                    file,
+                    locals,
+                    assigned: &assigned,
+                    caught: FxHashMap::default(),
+                    raised: Vec::new(),
+                };
+                match init {
+                    Initializer::Field { value, .. } => inner.expr(value),
+                    Initializer::Block { body, .. } => inner.block(body),
+                }
+                raised.append(&mut inner.raised);
+            }
+            let syms = self.types.syms;
+            let exempt = |t: &Type| {
+                let general = t
+                    .class_id()
+                    .is_some_and(|c| c == syms.exception || c == syms.throwable);
+                match general {
+                    true => self.checks.exempt_thrown,
+                    false => [syms.runtime_exception, syms.error]
+                        .iter()
+                        .any(|c| self.types.is_subtype(t, &Type::class(*c))),
+                }
+            };
+            let unused: Vec<usize> = (0..nodes.len())
+                .filter(|&i| {
+                    let declared = &m.throws[i];
+                    !matches!(declared, Type::Error)
+                        && !exempt(declared)
+                        && !raised.iter().any(|r| {
+                            self.types.is_subtype(r, declared) || self.types.is_subtype(declared, r)
+                        })
+                })
+                .collect();
+            if unused.is_empty() {
+                continue;
+            }
+            let Some(id) = self.method_id(unit, m) else {
+                continue;
+            };
+            if !self.checks.overriding_thrown && self.overridden(id) != (false, false) {
+                continue;
+            }
+            let documented = match self.checks.documented_thrown {
+                true => documented(&decl, &["throws", "exception"]),
+                false => Vec::new(),
+            };
+            let short = Short(self.model);
+            for i in unused {
+                let shown = short.short_type(&m.throws[i]);
+                let simple = |name: &str| name.rsplit('.').next().map(str::to_string);
+                if documented.iter().any(|d| simple(d) == simple(&shown)) {
+                    continue;
+                }
+                let owner = short.short_class(unit.class);
+                let d = match m.name.as_str() {
+                    "<init>" => Diagnostic::warning(em::UNUSED_CONSTRUCTOR_THROWN_EXCEPTION)
+                        .arg(owner)
+                        .arg(short.params(id)),
+                    name => Diagnostic::warning(em::UNUSED_METHOD_THROWN_EXCEPTION)
+                        .arg(owner)
+                        .arg(name)
+                        .arg(short.params(id)),
+                };
+                let range = trimmed_range(nodes[i].syntax());
+                self.out.push(d.arg(shown).at(Span::new(file, range)));
+            }
+        }
+    }
+
+    fn type_parameters(&mut self, unit: &ClassUnit) {
+        use merapi_syntax::SyntaxKind::*;
+        let Some(node) = self
+            .sources
+            .class_index(unit.class)
+            .and_then(|i| self.sources.class_node(i))
+        else {
+            return;
+        };
+        let file = unit.file;
+        if self.tainted.unparsed.contains(&file) || self.tainted.covers(file, &node) {
+            return;
+        }
+        let body = node
+            .children()
+            .filter(|n| matches!(n.kind(), CLASS_BODY | ENUM_BODY));
+        let methods = body.flat_map(|b| b.children()).filter(|n| {
+            matches!(n.kind(), METHOD_DECL | CONSTRUCTOR_DECL)
+                && n.children().any(|c| c.kind() == BLOCK)
+        });
+        let decls: Vec<SyntaxNode> = std::iter::once(node.clone()).chain(methods).collect();
+        for decl in decls {
+            let Some(list) = decl.children().find(|n| n.kind() == TYPE_PARAMETERS) else {
+                continue;
+            };
+            if self.tainted.covers(file, &decl) {
+                continue;
+            }
+            let documented = match self.checks.documented_parameters {
+                true => documented(&decl, &["param"]),
+                false => Vec::new(),
+            };
+            for parameter in list.children().filter(|n| n.kind() == TYPE_PARAMETER) {
+                let Some(name) = ast::TypeParameter::cast(parameter).and_then(|p| p.name()) else {
+                    continue;
+                };
+                let shown = ast::token_name(&name).to_string();
+                let tagged = format!("<{shown}>");
+                if documented.contains(&tagged) || mentions_type(&decl, &name, &shown) {
+                    continue;
+                }
+                self.out.push(
+                    Diagnostic::warning(em::UNUSED_TYPE_PARAMETER)
+                        .arg(shown)
+                        .at(Span::new(file, name.text_range())),
                 );
             }
         }
@@ -1847,6 +2210,71 @@ impl Unused<'_> {
         }
         false
     }
+}
+
+fn mentions_type(decl: &SyntaxNode, declared: &merapi_syntax::SyntaxToken, name: &str) -> bool {
+    use merapi_syntax::SyntaxKind::*;
+    let hides = |n: &SyntaxNode| {
+        let own = ast::TypeDecl::cast(n.clone()).and_then(|d| crate::enter::decl_name(&d));
+        if own.is_some_and(|t| t.text() == name) {
+            return true;
+        }
+        let parameters = n.children().filter(|c| c.kind() == TYPE_PARAMETERS);
+        parameters.flat_map(|p| p.children()).any(|p| {
+            ast::TypeParameter::cast(p)
+                .and_then(|p| p.name())
+                .is_some_and(|t| t.text() == name)
+        })
+    };
+    let tokens = decl
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token());
+    tokens
+        .filter(|t| t.kind() == IDENT && t.text() == name && t != declared)
+        .any(|t| {
+            let first = std::iter::successors(t.prev_token(), |t| t.prev_token())
+                .find(|t| !t.kind().is_trivia())
+                .is_none_or(|t| t.kind() != DOT);
+            let type_use = t
+                .parent()
+                .is_some_and(|p| ast::Type::can_cast(p.kind()) || p.kind() == NAME);
+            first
+                && type_use
+                && !t
+                    .parent_ancestors()
+                    .take_while(|n| n != decl)
+                    .any(|n| hides(&n))
+        })
+}
+
+fn documented(decl: &SyntaxNode, tags: &[&str]) -> Vec<String> {
+    let first = decl
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| !t.kind().is_trivia());
+    let comment = first.and_then(|t| {
+        std::iter::successors(t.prev_token(), |t| t.prev_token())
+            .take_while(|t| t.kind().is_trivia())
+            .find(|t| t.kind() == merapi_syntax::SyntaxKind::DOC_COMMENT)
+    });
+    let Some(comment) = comment else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in comment.text().lines() {
+        let line = line.trim_start_matches(|c: char| c.is_whitespace() || c == '*' || c == '/');
+        let Some((tag, rest)) = line
+            .strip_prefix('@')
+            .and_then(|l| l.split_once(char::is_whitespace))
+        else {
+            continue;
+        };
+        if tags.contains(&tag) {
+            let name = rest.split_whitespace().next().unwrap_or_default();
+            out.push(name.trim_end_matches("*/").to_string());
+        }
+    }
+    out
 }
 
 pub(crate) struct Short<'a>(pub(crate) &'a Model);
