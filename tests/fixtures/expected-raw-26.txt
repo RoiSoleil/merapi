@@ -1287,6 +1287,7 @@ errors/switch-enum-type-variable
 errors/switch-expr-attr
 errors/switch-expression-jumps
 errors/switch-expression-poly-arg
+errors/switch-expression-suffix
 errors/switch-labels
 errors/switch-lambda-result-errors
 errors/switch-lambda-thrown

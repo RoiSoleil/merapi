@@ -888,6 +888,7 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
             }
             par_expr(p);
             switch_block(p, true);
+            p.term_done = !p.ecj;
             m.complete(p, SWITCH_EXPR)
         }
         _ => {
