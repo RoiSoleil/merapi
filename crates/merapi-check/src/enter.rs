@@ -11065,10 +11065,9 @@ impl TypeScope<'_> {
         }
         let stable = !self.sources.options.record_uses
             && !name.contains('$')
-            && !scope.static_by_name.contains_key(&sym)
-            && !tracked;
+            && !scope.static_by_name.contains_key(&sym);
         let remember = |c: ClassId| {
-            if stable {
+            if stable && !self.model.completion_reads_tracked() {
                 scope.found.write().insert(sym, (definitions, c));
             }
             Lookup::Found(c)

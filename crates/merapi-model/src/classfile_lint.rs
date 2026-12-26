@@ -1,16 +1,18 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use merapi_classfile::{
-    Annotation, Annotations, Attribute, ConstantPool, ElementValue, MethodDescriptor,
+    Annotation, Annotations, Attribute, ClassFile, ConstantPool, ElementValue, MethodDescriptor,
     MethodSignature,
 };
 
 use crate::error::BadClassDetail;
 use crate::flags::Flags;
 use crate::ids::{ClassId, ModuleId};
-use crate::model::Model;
+use crate::model::{Model, Peeked};
 use crate::symbols::Nesting;
 use merapi_span::Symbol;
+use rustc_hash::FxHashMap;
 
 const VERSIONED: &[(&str, u16, bool, bool)] = &[
     ("EnclosingMethod", 49, true, false),
@@ -76,6 +78,15 @@ struct ParamAnnotations {
     method_parameters: Option<Vec<u16>>,
     count: Option<usize>,
     mismatches: usize,
+}
+
+impl ParamAnnotations {
+    fn may_mismatch(&self, member_inner: bool) -> bool {
+        let adjusted = usize::from(self.init && member_inner);
+        let descriptor = self.descriptor.saturating_sub(adjusted);
+        let count = self.signature.unwrap_or(descriptor);
+        self.mismatches > 0 || self.count.is_some_and(|len| len != count)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -985,8 +996,301 @@ impl Model {
         class: ClassId,
         file: PathBuf,
         notes: ClassfileNotes,
+        member_inner: bool,
     ) {
-        self.classfile_notes.lock().push((class, file, notes));
+        let found = self.search_notes(class, &notes, member_inner);
+        if !found.clean && self.shows_classfile_lint() {
+            self.track_completion_reads();
+        }
+        let inert = found.clean && !found.open;
+        if !inert {
+            self.mark_noted(class);
+            self.cited_enums.lock().push(CitedEnums {
+                class,
+                clean: found.clean,
+                undeclared: found.undeclared,
+                touched: found.touched,
+            });
+        }
+        self.classfile_notes
+            .lock()
+            .push((class, file, notes, inert));
+    }
+
+    pub fn ambiguous_enum_reads(&self) -> bool {
+        if !self.shows_classfile_lint() {
+            return false;
+        }
+        let cited = self.cited_enums.lock();
+        let read = |class: ClassId| self.first_read(class);
+        cited.iter().filter(|c| c.undeclared).any(|undeclared| {
+            let mut clean = cited.iter().filter(|c| c.clean);
+            clean.any(|c| {
+                read(c.class) > read(undeclared.class)
+                    && c.touched.iter().any(|t| undeclared.touched.contains(t))
+            })
+        })
+    }
+
+    fn search_notes(&self, class: ClassId, notes: &ClassfileNotes, member_inner: bool) -> Found {
+        let _peek = crate::reads::Peek::start();
+        let mut known = self.cited_classes.lock();
+        let mut search = Search {
+            known: &mut known,
+            walked: Vec::new(),
+            sources: Vec::new(),
+            open: false,
+            undeclared: false,
+            touched: Vec::new(),
+        };
+        let clean = self.clean_notes(notes, member_inner, &mut search);
+        let Search {
+            walked,
+            sources,
+            open,
+            undeclared,
+            touched,
+            ..
+        } = search;
+        if clean && !open {
+            for class in walked {
+                if let Some(Cited::Read(shape)) = known.get_mut(&class) {
+                    shape.settled = true;
+                }
+            }
+        }
+        drop(known);
+        if !sources.is_empty() {
+            self.cite_sources(class, sources);
+        }
+        Found {
+            clean,
+            open,
+            undeclared,
+            touched,
+        }
+    }
+
+    fn clean_notes(
+        &self,
+        notes: &ClassfileNotes,
+        member_inner: bool,
+        search: &mut Search<'_>,
+    ) -> bool {
+        let mut clean = true;
+        if notes.full {
+            let drops = !self.rejects_param_annotations()
+                && notes.params.iter().any(|p| p.may_mismatch(member_inner));
+            let inner = || {
+                let class = |entry: &InnerEntry| self.enter_class(ModuleId::UNNAMED, &entry.member);
+                let defined = |id| matches!(self.peek_source(id).0, Peeked::Source);
+                notes.inner.iter().map(class).any(defined)
+            };
+            clean = !drops && notes.future.is_empty() && !inner();
+        }
+        for a in notes.annotations.iter().flat_map(|(_, list)| list) {
+            if a.ty.is_empty() {
+                for (_, values) in &a.pairs {
+                    clean &= self.clean_values(values, notes.full, search);
+                }
+            } else {
+                clean &= self.clean_annotation(a, notes.full, search);
+            }
+        }
+        clean
+    }
+
+    fn clean_annotation(&self, a: &AnnotationProxy, full: bool, search: &mut Search<'_>) -> bool {
+        if !a.elements && a.pairs.is_empty() {
+            return true;
+        }
+        let id = self.enter_class(ModuleId::UNNAMED, &a.ty);
+        search.touch(id);
+        self.search_source(id, search);
+        let mut clean = match self.cited(id, search) {
+            Cited::Missing => !full || self.ignores_missing_annotations(),
+            Cited::Unreadable | Cited::Source => false,
+            Cited::Read(shape) => {
+                !full
+                    || a.pairs
+                        .iter()
+                        .all(|(name, _)| shape.elements.iter().any(|e| **e == **name))
+            }
+        };
+        clean &= self.clean_class(id, search);
+        for (_, values) in &a.pairs {
+            clean &= self.clean_values(values, full, search);
+        }
+        clean
+    }
+
+    fn clean_values(&self, values: &[ValueProxy], full: bool, search: &mut Search<'_>) -> bool {
+        let mut clean = true;
+        for value in values {
+            clean &= match value {
+                ValueProxy::Annotation(a) => self.clean_annotation(a, full, search),
+                ValueProxy::Enum(ty, name) => {
+                    let id = self.enter_class(ModuleId::UNNAMED, ty);
+                    self.search_source(id, search);
+                    let declared = match self.cited(id, search) {
+                        Cited::Read(shape) => shape.fields.iter().any(|f| **f == **name),
+                        _ => false,
+                    };
+                    search.touch(id);
+                    search.undeclared |= !declared;
+                    self.search_element(ty, search);
+                    self.clean_class(id, search) && declared
+                }
+            };
+        }
+        clean
+    }
+
+    fn search_element(&self, name: &str, search: &mut Search<'_>) {
+        const COMPLETE: [&str; 3] = [
+            "java/lang/String",
+            "java/lang/Class",
+            "java/lang/annotation/RetentionPolicy",
+        ];
+        if COMPLETE.contains(&name) {
+            return;
+        }
+        let id = self.enter_class(ModuleId::UNNAMED, name);
+        let targets = name == "java/lang/annotation/ElementType";
+        let complete = match self.cited(id, search) {
+            Cited::Read(shape) if targets => {
+                shape.fields.iter().any(|f| &**f == "RECORD_COMPONENT")
+            }
+            Cited::Read(shape) => shape.annotation && !shape.enumerates,
+            _ => false,
+        };
+        search.open |= !complete;
+    }
+
+    fn clean_class(&self, class: ClassId, search: &mut Search<'_>) -> bool {
+        let Cited::Read(shape) = self.cited(class, search) else {
+            return true;
+        };
+        let (settled, notes, results) = (shape.settled, shape.notes.clone(), shape.results.clone());
+        if settled || search.walked.contains(&class) {
+            return true;
+        }
+        search.walked.push(class);
+        let mut clean = self.clean_enclosing(class, search);
+        for result in results.iter() {
+            self.search_element(result, search);
+        }
+        if let Some(notes) = notes {
+            clean &= self.clean_notes(&notes, false, search);
+        }
+        clean
+    }
+
+    fn clean_enclosing(&self, class: ClassId, search: &mut Search<'_>) -> bool {
+        let name = self.class_name(class).as_str();
+        let short = name.rfind('/').map_or(0, |i| i + 1);
+        let module = self.class_module(class);
+        let mut clean = true;
+        for (cut, _) in name[short..].match_indices('$').filter(|(cut, _)| *cut > 0) {
+            let outer = self.enter_class(module, &name[..short + cut]);
+            clean &= match self.cited(outer, search) {
+                Cited::Missing => true,
+                Cited::Unreadable | Cited::Source => false,
+                Cited::Read(_) => self.clean_class(outer, search),
+            };
+        }
+        clean
+    }
+
+    fn search_source(&self, class: ClassId, search: &mut Search<'_>) {
+        if matches!(self.cited(class, search), Cited::Source) && !search.sources.contains(&class) {
+            search.sources.push(class);
+        }
+    }
+
+    fn cited<'a>(&self, class: ClassId, search: &'a mut Search<'_>) -> &'a Cited {
+        search
+            .known
+            .entry(class)
+            .or_insert_with(|| self.read_cited(class))
+    }
+
+    fn read_cited(&self, class: ClassId) -> Cited {
+        let (source, pending) = self.peek_source(class);
+        match source {
+            Peeked::Missing if pending.is_some() => return Cited::Source,
+            Peeked::Missing => return Cited::Missing,
+            _ => {}
+        }
+        let bytes = self.cited_bytes(class, source);
+        let shape = bytes.and_then(|(bytes, notes)| self.cited_shape(class, &bytes, notes));
+        shape.map_or(Cited::Unreadable, Cited::Read)
+    }
+
+    fn cited_shape(&self, class: ClassId, bytes: &[u8], noted: bool) -> Option<CitedShape> {
+        let cf = ClassFile::parse(bytes).ok()?;
+        let cp = &cf.constant_pool;
+        let name = self.class_name(class);
+        let readable = cf.name().is_ok_and(|this| this == name.as_str());
+        if !readable || noted && !self.plain_class_version(cf.major_version, cf.minor_version) {
+            return None;
+        }
+        let mut shape = CitedShape {
+            annotation: cf.access_flags & 0x2000 != 0,
+            ..CitedShape::default()
+        };
+        let mut results: Vec<Box<str>> = Vec::new();
+        let (full, reject) = (
+            self.classfile_lint_given(),
+            self.rejects_param_annotations(),
+        );
+        let mut notes = Collector::new(cf.major_version, cf.minor_version, cf.access_flags, full);
+        if reject {
+            notes.reject_param_annotations(name.as_str());
+        }
+        if noted {
+            for raw in cf.attributes.iter() {
+                notes.attribute(cp, &raw.decode(cp).ok()?, Place::Class);
+            }
+        }
+        for field in cf.fields.iter() {
+            shape
+                .fields
+                .push(field.name(cp).ok()?.to_str_lossy().into());
+            if noted {
+                for raw in field.attributes.iter() {
+                    notes.attribute(cp, &raw.decode(cp).ok()?, Place::Field);
+                }
+            }
+        }
+        for method in cf.methods.iter() {
+            let name = method.name(cp).ok()?.to_str_lossy();
+            let descriptor = method.descriptor(cp).ok()?.to_str_lossy();
+            if let Some(result) = descriptor.strip_prefix("()") {
+                shape.elements.push(name.as_ref().into());
+                if shape.annotation
+                    && let Some(result) = descriptor_class(result.trim_start_matches('['))
+                {
+                    results.push(result.into());
+                }
+            }
+            if noted {
+                let interned = (Symbol::intern(&name), Symbol::intern(&descriptor));
+                notes.begin_method(interned.0, interned.1, method.access_flags);
+                for raw in method.attributes.iter() {
+                    notes.attribute(cp, &raw.decode(cp).ok()?, Place::Method);
+                }
+                notes.end_method(cp, name.as_bytes(), &descriptor);
+            }
+        }
+        if notes.error.is_some() {
+            return None;
+        }
+        let simple = ["java/lang/String", "java/lang/Class"];
+        shape.enumerates = !results.iter().all(|r| simple.contains(&&**r));
+        shape.results = results.into();
+        shape.notes = notes.finish(cp).map(Arc::new);
+        Some(shape)
     }
 
     fn directly_or_indirectly_local(&self, class: ClassId) -> bool {
@@ -1074,12 +1378,12 @@ impl Model {
 
     fn read_findings(
         &self,
-        record: &(ClassId, PathBuf, ClassfileNotes),
+        record: &Record,
         options: ClassfileLintOptions,
         key: u64,
         out: &mut Vec<(u64, ClassfileFinding)>,
     ) -> Vec<bool> {
-        let (class, file, notes) = record;
+        let (class, file, notes, _) = record;
         let mut found = Vec::new();
         let mut warned: Vec<&'static str> = Vec::new();
         for &(name, major) in &notes.future {
@@ -1137,10 +1441,14 @@ impl Model {
 
     fn take_records(&self, walk: &mut Walk, out: &mut Vec<(u64, ClassfileFinding)>) {
         let mut notes = self.classfile_notes.lock();
-        let read = notes.extract_if(.., |record| !self.only_probed(record.0));
+        let read = notes.extract_if(.., |record| record.3 || !self.only_probed(record.0));
         let mut records: Vec<(u64, Record)> = read.map(|r| (self.first_read(r.0), r)).collect();
         drop(notes);
-        records.sort_by(|a, b| (a.0, &a.1.1, a.1.0).cmp(&(b.0, &b.1.1, b.1.0)));
+        records.sort_by(|a, b| {
+            let position =
+                |(key, record): &(u64, Record)| (!record.3, if record.3 { 0 } else { *key });
+            (position(a), &a.1.1, a.1.0).cmp(&(position(b), &b.1.1, b.1.0))
+        });
         for (key, record) in records {
             let key = if key == u64::MAX { walk.key } else { key };
             let keeps = self.read_findings(&record, walk.options, key, out);
@@ -1163,7 +1471,7 @@ impl Model {
         };
         let mut out = Vec::new();
         self.take_records(&mut walk, &mut out);
-        while let Some(((_, file, notes), keeps, key)) = walk.queue.pop_front() {
+        while let Some(((_, file, notes, _), keeps, key)) = walk.queue.pop_front() {
             walk.key = if key >> 32 == 0 { 0xffff_ffff } else { key };
             for (group, list) in &notes.annotations {
                 if group.is_some_and(|g| !keeps.get(g).copied().unwrap_or(true)) {
@@ -1294,7 +1602,58 @@ impl Model {
     }
 }
 
-type Record = (ClassId, PathBuf, ClassfileNotes);
+pub(crate) type Record = (ClassId, PathBuf, ClassfileNotes, bool);
+
+pub(crate) type CitedClasses = FxHashMap<ClassId, Cited>;
+
+struct Search<'a> {
+    known: &'a mut CitedClasses,
+    walked: Vec<ClassId>,
+    sources: Vec<ClassId>,
+    open: bool,
+    undeclared: bool,
+    touched: Vec<ClassId>,
+}
+
+impl Search<'_> {
+    fn touch(&mut self, class: ClassId) {
+        if !self.touched.contains(&class) {
+            self.touched.push(class);
+        }
+    }
+}
+
+struct Found {
+    clean: bool,
+    open: bool,
+    undeclared: bool,
+    touched: Vec<ClassId>,
+}
+
+pub(crate) struct CitedEnums {
+    class: ClassId,
+    clean: bool,
+    undeclared: bool,
+    touched: Vec<ClassId>,
+}
+
+pub(crate) enum Cited {
+    Missing,
+    Source,
+    Unreadable,
+    Read(CitedShape),
+}
+
+#[derive(Default)]
+pub(crate) struct CitedShape {
+    annotation: bool,
+    enumerates: bool,
+    fields: Vec<Box<str>>,
+    elements: Vec<Box<str>>,
+    results: Arc<[Box<str>]>,
+    notes: Option<Arc<ClassfileNotes>>,
+    settled: bool,
+}
 
 #[derive(Default)]
 pub struct ClassfileWalkState {

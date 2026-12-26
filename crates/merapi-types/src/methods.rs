@@ -179,7 +179,8 @@ impl Types<'_> {
                 }
             }
         };
-        if !tracked && merapi_model::transient_failures() == failures {
+        if !self.model.completion_reads_tracked() && merapi_model::transient_failures() == failures
+        {
             if let Some(key) = plain_key {
                 self.method_type_plain_cache
                     .write()

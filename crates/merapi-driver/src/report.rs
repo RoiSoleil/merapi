@@ -312,7 +312,7 @@ pub struct Reporter<'e, 'o, 'w> {
     pub emitter: &'e mut Emitter,
     pub out: &'o mut Output<'w>,
     sources: &'e SourceMap,
-    emit_warnings: bool,
+    pub(crate) emit_warnings: bool,
     suppress_notes: bool,
     pub lint: LintConfig,
     limits: Limits,

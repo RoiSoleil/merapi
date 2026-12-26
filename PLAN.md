@@ -62,6 +62,7 @@ Level 3: a real `javac` competitor.
 - Query memoization (salsa) gives incremental recompilation and a daemon mode for free.
 - One process, no JVM started unless annotation processors or plugins are present.
 - Benchmarks run in CI from milestone M1; a performance regression is a bug.
+- **Repeated analysis**: when class files with sound and unknown enum constants share an enum and several threads leave their read order unknown, the driver analyses the whole program again with every read noted (`exact_reads` in `pipeline.rs`). This costs about 55 % more instructions on commons-lang with 16 threads, only when it happens. Follow-up: only analyse again the classes that decide the order.
 
 ### 3.3 Pipeline
 

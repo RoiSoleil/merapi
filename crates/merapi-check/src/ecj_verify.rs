@@ -1536,7 +1536,9 @@ impl Verifier<'_, '_> {
             self.cx.model.source(class),
             merapi_model::ClassSource::Source(_)
         ) && !self.class_collisions(class).is_empty();
-        if !tracked && merapi_model::transient_failures() == failures {
+        if !self.cx.model.completion_reads_tracked()
+            && merapi_model::transient_failures() == failures
+        {
             self.cx
                 .sources
                 .ecj_cache
@@ -1627,7 +1629,7 @@ impl Verifier<'_, '_> {
             methods: std::sync::Arc::from(methods.into_boxed_slice()),
             plain,
         });
-        if tracked {
+        if self.cx.model.completion_reads_tracked() {
             return Some(graph);
         }
         let mut map = self.cx.sources.ecj_cache.graph.write();

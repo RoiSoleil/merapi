@@ -27,7 +27,7 @@ struct M {
 }
 
 type Shared<V> = merapi_model::ReadCache<ClassId, Arc<V>>;
-type Reads = Option<Arc<merapi_model::Reads>>;
+type Reads = Option<merapi_model::Reads>;
 
 type Computed = Arc<Vec<(M, M)>>;
 type ComputedMap = FxHashMap<ClassId, Computed>;
@@ -105,7 +105,7 @@ impl BridgeCache {
             .ok()
             .filter(|info| !info.is_interface() && derived_raw(model, types, origin))
             .and_then(ClassInfo::superclass_id);
-        if !tracked && merapi_model::transient_failures() == failures {
+        if !model.completion_reads_tracked() && merapi_model::transient_failures() == failures {
             self.raw_superclasses.write().insert(origin, superclass);
         }
         superclass

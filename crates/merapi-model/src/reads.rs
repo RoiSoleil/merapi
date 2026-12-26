@@ -15,17 +15,21 @@ thread_local! {
     static LOGGING: Cell<u32> = const { Cell::new(0) };
     static OWN: Cell<Option<u32>> = const { Cell::new(None) };
     static PROBES: Cell<u32> = const { Cell::new(0) };
+    static PEEKING: Cell<bool> = const { Cell::new(false) };
     static LOGS: RefCell<Vec<(u32, Vec<ClassId>)>> = const { RefCell::new(Vec::new()) };
 }
 
-pub struct Reads {
+#[derive(Clone)]
+pub struct Reads(Option<Arc<ReadSet>>);
+
+struct ReadSet {
     classes: Box<[ClassId]>,
     noted: AtomicU64,
 }
 
 struct Entry<V> {
     value: V,
-    reads: Option<Arc<Reads>>,
+    reads: Option<Reads>,
 }
 
 pub struct ReadCache<K, V>(RwLock<FxHashMap<K, Entry<V>>>);
@@ -77,9 +81,6 @@ pub(crate) fn noting(speculating: bool) -> bool {
 
 impl Model {
     pub fn probe<R>(&self, look: impl FnOnce() -> R) -> R {
-        if !self.completion_reads_tracked() {
-            return look();
-        }
         PROBES.with(|probes| probes.set(probes.get() + 1));
         let _probe = Probe;
         look()
@@ -106,16 +107,34 @@ fn log_read_slow(class: ClassId) {
     });
 }
 
-struct Log;
+pub(crate) struct Log;
+
+pub(crate) struct Peek(bool);
+
+impl Peek {
+    pub(crate) fn start() -> Peek {
+        Peek(PEEKING.replace(true))
+    }
+}
+
+impl Drop for Peek {
+    fn drop(&mut self) {
+        PEEKING.set(self.0);
+    }
+}
+
+pub(crate) fn peeking() -> bool {
+    PEEKING.get()
+}
 
 impl Log {
-    fn start() -> Log {
+    pub(crate) fn start() -> Log {
         LOGS.with(|logs| logs.borrow_mut().push((PROBES.with(Cell::get), Vec::new())));
         LOGGING.with(|logging| logging.set(logging.get() + 1));
         Log
     }
 
-    fn finish(self) -> Vec<ClassId> {
+    pub(crate) fn finish(self) -> Vec<ClassId> {
         let log = LOGS.with(|logs| {
             let mut logs = logs.borrow_mut();
             logs.last_mut().map(|(_, log)| std::mem::take(log))
@@ -149,7 +168,7 @@ impl Drop for Log {
     }
 }
 
-pub(crate) fn logged<R>(compute: impl FnOnce() -> R) -> (R, Vec<ClassId>) {
+fn logged<R>(compute: impl FnOnce() -> R) -> (R, Vec<ClassId>) {
     let log = Log::start();
     let result = compute();
     (result, log.finish())
@@ -157,7 +176,7 @@ pub(crate) fn logged<R>(compute: impl FnOnce() -> R) -> (R, Vec<ClassId>) {
 
 impl Model {
     #[inline(never)]
-    fn replay(&self, reads: &Reads) {
+    fn replay(&self, reads: &ReadSet) {
         let at = self.noting_key();
         let noted = reads.noted.load(Ordering::Relaxed);
         match at.filter(|&at| at < noted) {
@@ -185,8 +204,11 @@ impl<K: Eq + Hash, V: Clone> ReadCache<K, V> {
         if !model.completion_reads_tracked() {
             return Some(take(&entry.value));
         }
-        let reads = entry.reads.as_ref()?;
+        let reads = &entry.reads.as_ref()?.0;
         let value = take(&entry.value);
+        let Some(reads) = reads else {
+            return Some(value);
+        };
         if reads.noted.load(Ordering::Relaxed) <= model.current_read_key()
             && LOGGING.with(Cell::get) == 0
         {
@@ -210,13 +232,13 @@ impl<K: Eq + Hash, V: Clone> ReadCache<K, V> {
         value
     }
 
-    pub fn insert(&self, key: K, value: V, reads: Option<Arc<Reads>>) {
+    pub fn insert(&self, key: K, value: V, reads: Option<Reads>) {
         self.0.write().insert(key, Entry { value, reads });
     }
 }
 
 impl Model {
-    pub fn logged_reads<R>(&self, compute: impl FnOnce() -> R) -> (R, Option<Arc<Reads>>) {
+    pub fn logged_reads<R>(&self, compute: impl FnOnce() -> R) -> (R, Option<Reads>) {
         if !self.completion_reads_tracked() {
             return (compute(), None);
         }
@@ -224,12 +246,15 @@ impl Model {
         (result, Some(self.cached_reads(classes)))
     }
 
-    fn cached_reads(&self, classes: Vec<ClassId>) -> Arc<Reads> {
+    fn cached_reads(&self, classes: Vec<ClassId>) -> Reads {
+        if classes.is_empty() {
+            return Reads(None);
+        }
         for &class in &classes {
             log_read(class);
         }
         let classes = classes.into_boxed_slice();
         let noted = AtomicU64::new(self.noting_key().unwrap_or(u64::MAX));
-        Arc::new(Reads { classes, noted })
+        Reads(Some(Arc::new(ReadSet { classes, noted })))
     }
 }

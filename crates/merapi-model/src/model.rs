@@ -198,6 +198,27 @@ impl ClassSet {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Peeked {
+    Missing,
+    Platform,
+    ClassPath(u32),
+    Bytes,
+    Source,
+}
+
+impl Peeked {
+    fn of(source: &ClassSource) -> Peeked {
+        match source {
+            ClassSource::Missing => Peeked::Missing,
+            ClassSource::Platform => Peeked::Platform,
+            ClassSource::ClassPath(i) => Peeked::ClassPath(*i),
+            ClassSource::Bytes(_) => Peeked::Bytes,
+            ClassSource::Source(_) => Peeked::Source,
+        }
+    }
+}
+
 struct ClassEntry {
     name: Symbol,
     module: ModuleId,
@@ -211,6 +232,7 @@ struct ClassEntry {
     declared: OnceLock<Type>,
     first_read: std::sync::atomic::AtomicU64,
     newer: std::sync::atomic::AtomicU8,
+    noted: std::sync::atomic::AtomicBool,
     replay_outer: std::sync::atomic::AtomicU8,
 }
 
@@ -229,6 +251,7 @@ impl ClassEntry {
             declared: OnceLock::new(),
             first_read: std::sync::atomic::AtomicU64::new(u64::MAX),
             newer: std::sync::atomic::AtomicU8::new(0),
+            noted: std::sync::atomic::AtomicBool::new(false),
             replay_outer: std::sync::atomic::AtomicU8::new(0),
         }
     }
@@ -324,13 +347,15 @@ pub struct Model {
     track_reads: std::sync::atomic::AtomicBool,
     reads_tracked: std::sync::atomic::AtomicBool,
     nested_reads: RwLock<FxHashMap<ClassId, Arc<[ClassId]>>>,
+    cited_sources: RwLock<FxHashMap<ClassId, Arc<[ClassId]>>>,
     fail_complete: Vec<String>,
     member_annotations: bool,
     type_annotations: bool,
     unnamed_reads_module_path: bool,
     ecj_class_reader: bool,
-    pub(crate) classfile_notes:
-        parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
+    pub(crate) classfile_notes: parking_lot::Mutex<Vec<crate::classfile_lint::Record>>,
+    pub(crate) cited_classes: parking_lot::Mutex<crate::classfile_lint::CitedClasses>,
+    pub(crate) cited_enums: parking_lot::Mutex<Vec<crate::classfile_lint::CitedEnums>>,
     preview_classfiles: parking_lot::Mutex<Vec<(ClassId, PathBuf, u16)>>,
     recovered_modules: parking_lot::Mutex<FxHashSet<ModuleId>>,
 }
@@ -665,12 +690,15 @@ impl Model {
             track_reads: std::sync::atomic::AtomicBool::new(false),
             reads_tracked: std::sync::atomic::AtomicBool::new(false),
             nested_reads: RwLock::new(FxHashMap::default()),
+            cited_sources: RwLock::new(FxHashMap::default()),
             fail_complete: Vec::new(),
             member_annotations: options.member_annotations,
             type_annotations: options.type_annotations,
             unnamed_reads_module_path: options.unnamed_reads_module_path,
             ecj_class_reader: options.ecj_class_reader,
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
+            cited_classes: Default::default(),
+            cited_enums: Default::default(),
             preview_classfiles: parking_lot::Mutex::new(Vec::new()),
             recovered_modules: parking_lot::Mutex::new(FxHashSet::default()),
         })
@@ -1132,7 +1160,6 @@ impl Model {
     #[cold]
     #[inline(never)]
     fn record_read(&self, class: ClassId, entry: &ClassEntry) {
-        crate::reads::log_read(class);
         let flags = entry.newer.load(Ordering::Relaxed);
         if flags != 0 {
             self.link_readers(class, flags);
@@ -1189,7 +1216,7 @@ impl Model {
     }
 
     pub(crate) fn completes_headers(&self) -> bool {
-        self.completion_reads_tracked() && self.read_phase.load(Ordering::Relaxed) != u64::MAX
+        self.orders_reads() && self.read_phase.load(Ordering::Relaxed) != u64::MAX
     }
 
     pub(crate) fn noting_key(&self) -> Option<u64> {
@@ -1493,12 +1520,74 @@ impl Model {
             .store(u64::MAX, std::sync::atomic::Ordering::Relaxed);
     }
 
-    pub fn enable_classfile_lint(&self, full: bool, reject_param_annotations: bool) {
+    pub fn enable_classfile_lint(&self, full: bool, javac: u32, shown: bool) {
         self.classfile_lint.store(
-            1 + u8::from(full) + 4 * u8::from(reject_param_annotations),
+            1 + u8::from(full)
+                + 4 * u8::from(javac < 24)
+                + 8 * u8::from(javac >= 27)
+                + 16 * u8::from(!shown),
             Ordering::Relaxed,
         );
+    }
+
+    pub(crate) fn shows_classfile_lint(&self) -> bool {
+        self.classfile_lint.load(Ordering::Relaxed) & 16 == 0
+    }
+
+    pub(crate) fn rejects_param_annotations(&self) -> bool {
+        self.classfile_lint.load(Ordering::Relaxed) & 4 != 0
+    }
+
+    pub(crate) fn ignores_missing_annotations(&self) -> bool {
+        self.classfile_lint.load(Ordering::Relaxed) & 8 != 0
+    }
+
+    pub fn track_completion_reads(&self) {
         self.reads_tracked.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn plain_class_version(&self, major: u16, minor: u16) -> bool {
+        let max = self.max_class_major.load(Ordering::Relaxed);
+        minor != 0xFFFF
+            && (max == 0 || major <= max && u32::from(major) * 1000 + u32::from(minor) >= 45_003)
+    }
+
+    pub(crate) fn peek_source(&self, class: ClassId) -> (Peeked, Option<PathBuf>) {
+        let entry = self.class_entry(class);
+        let known = entry.defined.get().or_else(|| entry.located.get());
+        match known {
+            Some(source) => (Peeked::of(source), None),
+            None => {
+                let (source, pending) = self.locate_name(entry.module, entry.name);
+                (Peeked::of(&source), pending)
+            }
+        }
+    }
+
+    pub(crate) fn cited_bytes(&self, class: ClassId, source: Peeked) -> Option<(Arc<[u8]>, bool)> {
+        let entry = self.class_entry(class);
+        let name = entry.name.as_str();
+        match source {
+            Peeked::Platform => {
+                let module = self.module_entry(entry.module).name;
+                let platform = self.platform.as_ref()?;
+                let bytes = platform.class(module.as_str(), name).ok()??;
+                Some((bytes[..].into(), false))
+            }
+            Peeked::ClassPath(i) => {
+                let bytes = self.class_path[i as usize].read(name).ok()??;
+                Some((bytes[..].into(), true))
+            }
+            _ => None,
+        }
+    }
+
+    fn note_preview_classfile(&self, class: ClassId, file: PathBuf, major: u16) {
+        if self.classfile_lint.load(Ordering::Relaxed) != 0 {
+            self.track_completion_reads();
+            self.mark_noted(class);
+        }
+        self.preview_classfiles.lock().push((class, file, major));
     }
 
     pub fn bad_class_path(&self) -> &[(PathBuf, Error)] {
@@ -4227,7 +4316,7 @@ impl Model {
             if self.class_entry(id).defined.get().is_some() {
                 return true;
             }
-            if !matches!(self.source(id), ClassSource::Missing) {
+            if !crate::reads::peeking() && !matches!(self.source(id), ClassSource::Missing) {
                 return true;
             }
         }
@@ -4236,17 +4325,17 @@ impl Model {
     }
 
     pub fn record_read_if_needed(&self, class: ClassId) {
+        if !self.completion_reads_tracked() {
+            return;
+        }
         let entry = self.class_entry(class);
         if self.classfile_lint.load(Ordering::Relaxed) != 0 {
             self.note_first_read(class, entry);
         }
-        if !self.has_newer.load(Ordering::Acquire) {
-            return;
+        let newer = entry.newer.load(Ordering::Relaxed) & (NEWER_CLASS | READS_NEWER) != 0;
+        if newer || entry.noted.load(Ordering::Relaxed) {
+            self.record_visible_read(class, entry);
         }
-        if entry.newer.load(Ordering::Relaxed) & (NEWER_CLASS | READS_NEWER) == 0 {
-            return;
-        }
-        self.record_read(class, entry);
     }
 
     #[inline]
@@ -4256,8 +4345,8 @@ impl Model {
             self.note_first_read(class, entry);
         }
         if let Some(done) = entry.info_cell().get() {
-            if self.has_newer.load(Ordering::Acquire) {
-                self.record_read(class, entry);
+            if self.completion_reads_tracked() {
+                self.record_visible_read(class, entry);
             }
             return match done {
                 Ok(info) => Ok(info),
@@ -4269,7 +4358,6 @@ impl Model {
 
     #[inline(never)]
     fn note_first_read(&self, class: ClassId, entry: &ClassEntry) {
-        crate::reads::log_read(class);
         if self.current_read_key() < entry.first_read.load(Ordering::Relaxed) {
             self.note_earlier_read(class, entry);
         }
@@ -4284,9 +4372,14 @@ impl Model {
     }
 
     fn lower_read(&self, class: ClassId, entry: &ClassEntry, at: u64) {
-        if at < entry.first_read.load(Ordering::Relaxed)
-            && at < entry.first_read.fetch_min(at, Ordering::SeqCst)
-        {
+        if at >= entry.first_read.load(Ordering::Relaxed) {
+            return;
+        }
+        let before = entry.first_read.fetch_min(at, Ordering::SeqCst);
+        if before >= SPECULATED_READ && at < SPECULATED_READ {
+            self.request_cited_sources(class);
+        }
+        if at < before {
             let nested = self.nested_reads.read().get(&class).cloned();
             for &read in nested.iter().flat_map(|reads| reads.iter()) {
                 self.lower_read(read, self.class_entry(read), at);
@@ -4297,27 +4390,52 @@ impl Model {
     #[cold]
     #[inline(never)]
     fn complete_miss<'a>(&'a self, class: ClassId, entry: &'a ClassEntry) -> Result<&'a ClassInfo> {
-        let nests = self.classfile_lint.load(Ordering::Relaxed) != 0
-            && !matches!(self.source(class), ClassSource::Source(_));
-        let result = match nests {
-            false => self.complete_entry(class, entry),
-            true => {
-                let (result, reads) = crate::reads::logged(|| self.complete_entry(class, entry));
-                if !reads.is_empty() {
-                    let reads: Arc<[ClassId]> = reads.into();
-                    self.nested_reads.write().insert(class, reads.clone());
-                    let at = entry.first_read.load(Ordering::SeqCst);
-                    for &read in reads.iter() {
-                        self.lower_read(read, self.class_entry(read), at);
-                    }
-                }
-                result
-            }
-        };
+        let result = self.complete_entry(class, entry);
+        if self.completion_reads_tracked() {
+            self.record_visible_read(class, entry);
+        }
+        result
+    }
+
+    #[inline(never)]
+    fn record_visible_read(&self, class: ClassId, entry: &ClassEntry) {
+        if entry.noted.load(Ordering::Relaxed) || entry.newer.load(Ordering::Relaxed) != 0 {
+            crate::reads::log_read(class);
+        }
         if self.has_newer.load(Ordering::Acquire) {
             self.record_read(class, entry);
         }
-        result
+    }
+
+    fn complete_nested(&self, class: ClassId, reads: Vec<ClassId>) {
+        let entry = self.class_entry(class);
+        entry.noted.store(true, Ordering::Relaxed);
+        let reads: Arc<[ClassId]> = reads.into();
+        self.nested_reads.write().insert(class, reads.clone());
+        let at = entry.first_read.load(Ordering::SeqCst);
+        for &read in reads.iter() {
+            self.lower_read(read, self.class_entry(read), at);
+        }
+    }
+
+    pub(crate) fn mark_noted(&self, class: ClassId) {
+        self.class_entry(class).noted.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn cite_sources(&self, class: ClassId, sources: Vec<ClassId>) {
+        self.mark_noted(class);
+        self.track_completion_reads();
+        self.cited_sources.write().insert(class, sources.into());
+        if !self.only_probed(class) {
+            self.request_cited_sources(class);
+        }
+    }
+
+    fn request_cited_sources(&self, class: ClassId) {
+        let sources = self.cited_sources.read().get(&class).cloned();
+        for &cited in sources.iter().flat_map(|sources| sources.iter()) {
+            let _ = self.source(cited);
+        }
     }
 
     #[inline]
@@ -4336,8 +4454,8 @@ impl Model {
             self.note_first_read(class, entry);
         }
         if let Some(done) = entry.info_cell().get() {
-            if self.has_newer.load(Ordering::Acquire) {
-                self.record_read(class, entry);
+            if self.completion_reads_tracked() {
+                self.record_visible_read(class, entry);
             }
             return done.as_ref().ok();
         }
@@ -4385,9 +4503,7 @@ impl Model {
             if self.classfile_lint.load(Ordering::Relaxed) != 0 {
                 self.note_first_read(class, entry);
             }
-            if self.has_newer.load(Ordering::Acquire) {
-                self.record_read(class, entry);
-            }
+            self.record_visible_read(class, entry);
             match entry.replay_outer.load(Ordering::Acquire) {
                 1 => return,
                 2 => {}
@@ -4539,6 +4655,9 @@ impl Model {
         }
         COMPLETING.with(|c| c.borrow_mut().push(key));
         let guard = CompletionGuard { key };
+        let nests = self.classfile_lint.load(Ordering::Relaxed) != 0
+            && !matches!(self.source(class), ClassSource::Source(_));
+        let nested = nests.then(crate::reads::Log::start);
         let enclosing = match self.source(class) {
             ClassSource::ClassPath(_) | ClassSource::Platform => {
                 self.complete_enclosing(class, entry.name.as_str()).err()
@@ -4557,10 +4676,14 @@ impl Model {
             Some(e) => Err(e),
             None => self.do_complete(class, entry),
         };
+        let reads = nested.map(crate::reads::Log::finish).unwrap_or_default();
         if BUSY.with(|b| b.get()) != before {
             drop(lock);
             drop(guard);
             return busy();
+        }
+        if !reads.is_empty() {
+            self.complete_nested(class, reads);
         }
         let done = cell.get_or_init(|| result);
         if let Ok(info) = done {
@@ -4611,9 +4734,7 @@ impl Model {
                 if bytes.get(4..6) == Some(&[0xFF, 0xFF][..]) {
                     let major = u16::from_be_bytes([bytes[6], bytes[7]]);
                     let file = platform.class_file_name(module.as_str(), name);
-                    self.preview_classfiles
-                        .lock()
-                        .push((class, PathBuf::from(file), major));
+                    self.note_preview_classfile(class, PathBuf::from(file), major);
                 }
                 Ok(info)
             }
@@ -4623,11 +4744,7 @@ impl Model {
                 self.check_class_version(class, entry, name, &bytes)?;
                 if bytes.get(4..6) == Some(&[0xFF, 0xFF][..]) {
                     let major = u16::from_be_bytes([bytes[6], bytes[7]]);
-                    self.preview_classfiles.lock().push((
-                        class,
-                        entry_class_file(entry, name),
-                        major,
-                    ));
+                    self.note_preview_classfile(class, entry_class_file(entry, name), major);
                 }
                 let mode = self.classfile_lint.load(Ordering::Relaxed);
                 if mode == 0 {
@@ -4641,7 +4758,11 @@ impl Model {
                     mode & 4 != 0,
                 )?;
                 if let Some(notes) = notes {
-                    self.record_classfile_notes(class, entry_class_file(entry, name), notes);
+                    let no_outer = Flags::STATIC | Flags::INTERFACE | Flags::ENUM | Flags::RECORD;
+                    let member_inner = matches!(info.nesting, crate::Nesting::Member { .. })
+                        && !info.flags.intersects(no_outer);
+                    let file = entry_class_file(entry, name);
+                    self.record_classfile_notes(class, file, notes, member_inner);
                 }
                 Ok(info)
             }

@@ -1241,6 +1241,7 @@ fn attempt(
     let mut bad_sources: FxHashMap<(merapi_model::ModuleId, merapi_span::Symbol), PathBuf> =
         FxHashMap::default();
     let mut discovery: Option<FxHashSet<FileId>> = None;
+    let mut exact_reads = false;
     let text_blocks = reporter
         .lint
         .is_enabled(merapi_check::lint::category_bit("text-blocks"));
@@ -1779,7 +1780,10 @@ fn attempt(
             .is_enabled(merapi_check::lint::category_bit("classfile"));
         let classfile_notes = classfile_lint || lint_javac < 27;
         if classfile_notes {
-            model.enable_classfile_lint(classfile_lint, lint_javac < 24);
+            model.enable_classfile_lint(classfile_lint, lint_javac, reporter.emit_warnings);
+            if exact_reads {
+                model.track_completion_reads();
+            }
         }
         if options.mode != merapi_diag::Mode::Ecj {
             model.set_max_class_major((44 + jdk) as u16);
@@ -1883,7 +1887,8 @@ fn attempt(
                 .is_some_and(|entered| crate::processing::host_warning(d, entered))
         };
         let structure_warned = structure.iter().any(host_warning);
-        structure.retain(|d| !crate::processing::reported_by_host(d, &mut host_warnings));
+        let mut reported = host_warnings.clone();
+        structure.retain(|d| !crate::processing::reported_by_host(d, &mut reported));
         if defers_lints {
             let (held, now): (Vec<Diagnostic>, Vec<Diagnostic>) = structure
                 .iter()
@@ -2061,7 +2066,7 @@ fn attempt(
         );
         let sources_db = entered.sources.clone();
         sources_db.set_dangling(std::mem::take(&mut dangling_lints));
-        sources_db.set_entered_times(std::mem::take(&mut entered_times));
+        sources_db.set_entered_times(entered_times.clone());
         if sources_db.syms.names {
             reporter.emitter.resolve_names(Some(std::sync::Arc::new(
                 merapi_check::types::NameTable::new(model.clone(), sources_db.clone()),
@@ -2279,6 +2284,10 @@ fn attempt(
         let bad_sources_changed = fresh_bad_sources != bad_sources;
         bad_sources = fresh_bad_sources;
         if discovery.take().is_some() || bad_sources_changed {
+            continue;
+        }
+        if !exact_reads && rayon::current_num_threads() > 1 && model.ambiguous_enum_reads() {
+            exact_reads = true;
             continue;
         }
         let mut recovered_clashes = crate::modules::recovered_module_clash_diagnostics(

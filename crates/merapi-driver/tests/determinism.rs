@@ -1227,7 +1227,7 @@ fn first_reads_behind_type_caches_ignore_thread_count_and_file_size() {
             };
             library.push((
                 format!("{kind}{i}"),
-                format!("@Missing(x = {i}) public class {kind}{i}<T>{sup} {{ }}"),
+                format!("@Missing(x = {i}) @N.Tag(x = {i}) public class {kind}{i}<T>{sup} {{ }}"),
             ));
         }
         makers.push_str(&format!(
@@ -1249,15 +1249,23 @@ fn first_reads_behind_type_caches_ignore_thread_count_and_file_size() {
     }
     let constant = "@Missing(x = 1) public class K { public static final int V = 3; }";
     library.push(("K".into(), constant.into()));
+    let nested = "@Missing(x = 1) public class N { public @interface Tag { int x(); } }";
+    library.push(("N".into(), nested.into()));
     library.push(("Make".into(), format!("public class Make {{ {makers} }}")));
     let jdks = jdk::discover();
-    for jdk in jdks.iter().filter(|jdk| (17..27).contains(&jdk.feature)) {
+    let jdks = jdks.iter().filter(|jdk| (17..27).contains(&jdk.feature));
+    for (jdk, roots_only) in jdks.flat_map(|jdk| [(jdk, false), (jdk, true)]) {
         let work = tempfile::tempdir().unwrap();
         let root = work.path();
         let mut javac = Command::new(jdk.javac());
         javac.current_dir(root).args(["-d", "lib"]);
         for (name, text) in &library {
             let file = format!("{name}.java");
+            let marked = !roots_only || name.ends_with('0') || ["K", "N"].contains(&name.as_str());
+            let text = match text.strip_prefix("@Missing") {
+                Some(plain) if !marked => plain.split_once(')').unwrap().1,
+                _ => text,
+            };
             std::fs::write(root.join(&file), text).unwrap();
             javac.arg(file);
         }
@@ -1313,7 +1321,18 @@ fn compile_library(jdk: &jdk::Jdk, root: &Path, library: &[(&str, &str)]) {
 }
 
 fn compare_reads(jdk: &jdk::Jdk, root: &Path, sources: &[(&str, &str)], runs: usize) {
+    compare_reads_with(jdk, root, &[], sources, runs);
+}
+
+fn compare_reads_with(
+    jdk: &jdk::Jdk,
+    root: &Path,
+    extra: &[&str],
+    sources: &[(&str, &str)],
+    runs: usize,
+) {
     let mut args = vec!["-Xlint:all", "-XDrawDiagnostics", "-cp", "lib", "-d", "out"];
+    args.extend(extra);
     for (file, text) in sources {
         std::fs::write(root.join(file), text).unwrap();
         args.push(file);
@@ -1322,10 +1341,15 @@ fn compare_reads(jdk: &jdk::Jdk, root: &Path, sources: &[(&str, &str)], runs: us
         let text = String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n");
         (output.status.success(), text)
     };
+    let clean = || {
+        let _ = std::fs::remove_dir_all(root.join("out"));
+    };
+    clean();
     let mut javac = Command::new(jdk.javac());
     let expected = shown(javac.current_dir(root).args(&args).output().unwrap());
     for run in 0..runs {
         let jobs = ["--jobs=1", "--jobs=16", "--jobs=4"][run % 3];
+        clean();
         let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
             .current_dir(root)
             .env("JAVA_HOME", &jdk.home)
@@ -1334,6 +1358,136 @@ fn compare_reads(jdk: &jdk::Jdk, root: &Path, sources: &[(&str, &str)], runs: us
             .output()
             .unwrap();
         assert_eq!(shown(output), expected, "{} {jobs} {run}", jdk.feature);
+    }
+}
+
+#[test]
+fn sources_cited_by_class_files_are_requested_by_their_first_read() {
+    let library = [
+        (
+            "An",
+            "package l; public @interface An { int x() default 0; }",
+        ),
+        ("I", "package l; @An(x = 1) public interface I<T> { }"),
+        ("P", "package l; public class P<T> { }"),
+        (
+            "C",
+            "package l; public class C<T> extends P<T> implements I<T> { public P<T> f; }",
+        ),
+    ];
+    let broken = "package l; @Absent public @interface An { int x() default 0; }";
+    let probed = "class U { void m() { l.C<String> v = null; Object o = v.f; } }";
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 17) {
+        let work = tempfile::tempdir().unwrap();
+        let root = work.path();
+        compile_library(jdk, root, &library);
+        std::fs::remove_file(root.join("lib/l/An.class")).unwrap();
+        std::fs::write(root.join("lib/l/An.java"), broken).unwrap();
+        compare_reads(jdk, root, &[("U.java", probed)], 2);
+        let read = "class U { l.I<String> i; }";
+        std::fs::write(root.join("U.java"), read).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=javac", "-Xlint:all", "-cp", "lib", "-d", "out"])
+            .arg("U.java")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{} {output:?}", jdk.feature);
+    }
+}
+
+#[test]
+fn missing_enum_constants_name_the_class_file_read_last() {
+    let library = [
+        ("E", "package l; public enum E { P, Q }"),
+        ("A", "package l; public @interface A { E e(); }"),
+        ("Clean", "package l; @A(e = E.P) public class Clean { }"),
+        ("Dirty", "package l; @A(e = E.Q) public class Dirty { }"),
+    ];
+    let first = "class U0 { void m() { l.Dirty a = null; Object o = a; } }";
+    let second = "class U1 { void m() { l.Clean a = null; Object o = a; } }";
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 17) {
+        let work = tempfile::tempdir().unwrap();
+        let root = work.path();
+        compile_library(jdk, root, &library);
+        compile_library(jdk, root, &[("E", "package l; public enum E { P }")]);
+        compare_reads(jdk, root, &[("U0.java", first), ("U1.java", second)], 6);
+        let swapped = [
+            ("U0.java", second.replace("U1", "U0")),
+            ("U1.java", first.replace("U0", "U1")),
+        ];
+        let swapped = swapped
+            .each_ref()
+            .map(|(file, text)| (*file, text.as_str()));
+        compare_reads(jdk, root, &swapped, 6);
+    }
+}
+
+#[test]
+fn analyses_repeated_after_annotation_processing_keep_their_warnings() {
+    let processor = r#"package l;
+import java.io.*;
+import java.util.*;
+import javax.annotation.processing.*;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
+@SupportedAnnotationTypes("*")
+public class Proc extends AbstractProcessor {
+    int round;
+    public SourceVersion getSupportedSourceVersion() { return SourceVersion.latest(); }
+    public boolean process(Set<? extends TypeElement> types, RoundEnvironment env) {
+        if (++round > 2) return false;
+        try (Writer w = processingEnv.getFiler().createSourceFile("p.G" + round).openWriter()) {
+            w.write("package p; class G" + round + " { }");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return false;
+    }
+}
+"#;
+    let library = [
+        ("E", "package l; public enum E { P, Q }"),
+        ("A", "package l; public @interface A { E e(); }"),
+        ("Clean", "package l; @A(e = E.P) public class Clean { }"),
+        ("Dirty", "package l; @A(e = E.Q) public class Dirty { }"),
+        (
+            "Old",
+            "package l; @Deprecated(forRemoval = true) public class Old { public interface I { } }",
+        ),
+        ("Proc", processor),
+    ];
+    let first = "package p; class U0 { void m() { l.Dirty a = null; Object o = a; } }";
+    let second = "package p; class U1 { void m() { l.Clean a = null; Object o = a; } }";
+    let header = "package p; class H extends l.Old implements l.Old.I { l.Old f; l.Old g(l.Old p) { return p; } }";
+    let sources = [("U0.java", first), ("U1.java", second), ("H.java", header)];
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        let root = work.path();
+        compile_library(jdk, root, &library);
+        compile_library(jdk, root, &[("E", "package l; public enum E { P }")]);
+        let extra = [
+            "-processor",
+            "l.Proc",
+            "--add-exports",
+            "nosuch/p=ALL-UNNAMED",
+        ];
+        compare_reads_with(jdk, root, &extra, &sources, 6);
+        std::fs::create_dir_all(root.join("src/p")).unwrap();
+        std::fs::write(root.join("src/p/Imp.java"), "package p; class Imp { }").unwrap();
+        let extra = [
+            "-processor",
+            "l.Proc",
+            "-sourcepath",
+            "src",
+            "-implicit:class",
+        ];
+        let implicit = [
+            ("H.java", header),
+            ("U2.java", "package p; class U2 { Imp i; }"),
+        ];
+        compare_reads_with(jdk, root, &extra, &implicit, 2);
     }
 }
 
