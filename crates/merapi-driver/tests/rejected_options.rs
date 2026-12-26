@@ -38,6 +38,10 @@ fn run(mode: &str, args: &[&str]) -> Option<(Option<i32>, String)> {
         .flat_map(u16::to_le_bytes)
         .collect();
     write("Marked.java", &marked);
+    write(
+        "Kana.java",
+        b"class Kana {\n    char c = '\x81\x60';\n    char d = '\x87\x40';\n}\n",
+    );
     let services = "META-INF/services/javax.annotation.processing.Processor";
     std::fs::create_dir_all(work.path().join("svc/META-INF/services")).unwrap();
     write(&format!("svc/{services}"), b"p.Missing\n");
@@ -292,4 +296,26 @@ fn ecj_finds_a_cycle_through_added_reads() {
         text.contains("Cycle exists in module dependencies"),
         "{text}"
     );
+}
+
+#[test]
+fn reads_the_other_charsets_of_java() {
+    let cases = [
+        ("windows-31j", "Kana.java"),
+        ("MS932", "Kana.java"),
+        ("Cp437", "Dos.java"),
+        ("windows-1256", "Dos.java"),
+    ];
+    for (charset, file) in cases {
+        for mode in ["ecj", "javac"] {
+            let Some((code, text)) = run(mode, &["-encoding", charset, file]) else {
+                return;
+            };
+            assert_eq!(code, Some(0), "{mode} {charset}\n{text}");
+        }
+    }
+    let (code, text) = run("javac", &["-encoding", "windows-1255", "L.java"]).unwrap();
+    assert_eq!(code, Some(0), "{text}");
+    let (code, _) = run("javac", &["-encoding", "Foo", "A.java"]).unwrap();
+    assert_ne!(code, Some(0));
 }

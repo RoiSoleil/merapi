@@ -9,6 +9,8 @@ pub enum Charset {
     Ibm850,
     MacRoman,
     Other(&'static encoding_rs::Encoding),
+    Named(&'static str, &'static encoding_rs::Encoding),
+    Table(Table),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +21,14 @@ pub enum Utf32 {
     BigWithBom,
     LittleWithBom,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Table {
+    name: &'static str,
+    codes: &'static str,
+}
+
+const TABLES: &str = include_str!("charsets.txt");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unmappable {
@@ -203,6 +213,26 @@ impl Charset {
             .iter()
             .find(|(java, _)| *java == lowered)
             .map(|(_, charset)| *charset)
+            .or_else(|| Self::in_tables(&lowered))
+    }
+
+    fn in_tables(lowered: &str) -> Option<Charset> {
+        TABLES.lines().find_map(|line| {
+            let (name, rest) = line.split_once('\t')?;
+            let (names, codes) = rest.split_once('\t')?;
+            if !names.split(',').any(|known| known == lowered) {
+                return None;
+            }
+            match codes.strip_prefix('=') {
+                Some(same) => match Self::for_java_name(same)? {
+                    Charset::Other(encoding) if !encoding.name().eq_ignore_ascii_case(name) => {
+                        Some(Charset::Named(name, encoding))
+                    }
+                    charset => Some(charset),
+                },
+                None => Some(Charset::Table(Table { name, codes })),
+            }
+        })
     }
 
     pub(crate) fn decode_ecj(self, bytes: &[u8]) -> std::sync::Arc<str> {
@@ -235,7 +265,10 @@ impl Charset {
             Charset::Utf32(form) => decode_utf32(form, bytes).0,
             Charset::Ibm850 => decode_table(IBM850, bytes),
             Charset::MacRoman => decode_table(MAC_ROMAN, bytes),
-            Charset::Other(encoding) => encoding.decode_without_bom_handling(bytes).0.into_owned(),
+            Charset::Other(encoding) | Charset::Named(_, encoding) => {
+                encoding.decode_without_bom_handling(bytes).0.into_owned()
+            }
+            Charset::Table(table) => table.decode(bytes),
         }
     }
 
@@ -254,6 +287,8 @@ impl Charset {
             Charset::Ibm850 => "IBM850",
             Charset::MacRoman => "x-MacRoman",
             Charset::Other(encoding) => encoding.name(),
+            Charset::Named(name, _) => name,
+            Charset::Table(table) => table.name,
         }
     }
 
@@ -305,7 +340,18 @@ impl Charset {
                 (_, Some(error)) => Err(error),
             },
             Charset::Ibm850 | Charset::MacRoman => Ok(self.decode_lossy(bytes)),
-            Charset::Other(encoding) => {
+            Charset::Table(table) => {
+                let text = table.decode(bytes);
+                let unmapped = text.chars().position(|c| c == char::REPLACEMENT_CHARACTER);
+                match unmapped {
+                    Some(offset) => Err(Unmappable {
+                        byte: u32::from(bytes[offset]),
+                        offset,
+                    }),
+                    None => Ok(text),
+                }
+            }
+            Charset::Other(encoding) | Charset::Named(_, encoding) => {
                 let mut decoder = encoding.new_decoder_without_bom_handling();
                 let mut text = String::with_capacity(
                     decoder
@@ -315,7 +361,12 @@ impl Charset {
                 let (result, read) =
                     decoder.decode_to_string_without_replacement(bytes, &mut text, true);
                 match result {
-                    encoding_rs::DecoderResult::InputEmpty => Ok(text),
+                    encoding_rs::DecoderResult::InputEmpty => {
+                        match lone_shift_jis_control(encoding, bytes) {
+                            Some(offset) => Err(Unmappable { byte: 0x80, offset }),
+                            None => Ok(text),
+                        }
+                    }
                     encoding_rs::DecoderResult::Malformed(length, extra) => {
                         let offset = read - usize::from(length) - usize::from(extra);
                         Err(Unmappable {
@@ -330,6 +381,43 @@ impl Charset {
                 }
             }
         }
+    }
+}
+
+impl Table {
+    fn decode(self, bytes: &[u8]) -> String {
+        let codes = self.codes.as_bytes().as_chunks::<4>().0;
+        let first = 0x100 - codes.len();
+        let high: Vec<char> = codes
+            .iter()
+            .map(|code| {
+                let code = std::str::from_utf8(code).unwrap_or_default();
+                let code = u32::from_str_radix(code, 16).ok();
+                code.and_then(char::from_u32)
+                    .unwrap_or(char::REPLACEMENT_CHARACTER)
+            })
+            .collect();
+        bytes
+            .iter()
+            .map(|&byte| match usize::from(byte).checked_sub(first) {
+                Some(index) => high[index],
+                None => char::from(byte),
+            })
+            .collect()
+    }
+}
+
+fn lone_shift_jis_control(encoding: &encoding_rs::Encoding, bytes: &[u8]) -> Option<usize> {
+    if encoding != encoding_rs::SHIFT_JIS {
+        return None;
+    }
+    let mut offset = 0;
+    loop {
+        offset += match bytes.get(offset)? {
+            0x80 => return Some(offset),
+            0x81..=0x9F | 0xE0..=0xFC => 2,
+            _ => 1,
+        };
     }
 }
 
@@ -381,6 +469,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tables_of_single_byte_charsets() {
+        for line in TABLES.lines() {
+            let [name, names, codes] = line.split('\t').collect::<Vec<_>>()[..] else {
+                panic!("{line}");
+            };
+            assert!(!names.is_empty() && !codes.is_empty(), "{name}");
+            for known in names.split(',') {
+                let charset = Charset::for_java_name(known).expect(known);
+                if let Charset::Table(table) = charset {
+                    assert_eq!(table.name, name);
+                    assert!(matches!(codes.len(), 512 | 1024), "{name}");
+                }
+            }
+        }
+        let charset = Charset::for_java_name("Cp437").unwrap();
+        assert_eq!(charset.name(), "IBM437");
+        assert_eq!(charset.decode(b"a\x82"), Ok("a\u{e9}".to_string()));
+        let hebrew = Charset::for_java_name("windows-1255").unwrap();
+        let unmapped = Unmappable {
+            byte: 0xd9,
+            offset: 1,
+        };
+        assert_eq!(hebrew.decode(b"a\xd9"), Err(unmapped));
+        let japanese = Charset::for_java_name("windows-31j").unwrap();
+        assert_eq!(japanese.decode(b"\x83\x80"), Ok("\u{30e0}".to_string()));
+        let unmapped = Unmappable {
+            byte: 0x80,
+            offset: 2,
+        };
+        assert_eq!(japanese.decode(b"\x83\x80\x80a"), Err(unmapped));
+        let ebcdic = Charset::for_java_name("Cp1047").unwrap();
+        assert_eq!(ebcdic.decode(b"\x81\x15"), Ok("a\n".to_string()));
+    }
+
+    #[test]
     fn java_names() {
         assert_eq!(Charset::for_java_name("ISO8859_1"), Some(Charset::Latin1));
         assert_eq!(Charset::for_java_name("latin1"), Some(Charset::Latin1));
@@ -388,6 +511,10 @@ mod tests {
         assert_eq!(
             Charset::for_java_name("Cp1252"),
             Some(Charset::Other(encoding_rs::WINDOWS_1252))
+        );
+        assert_eq!(
+            Charset::for_java_name("windows-31j"),
+            Some(Charset::Named("windows-31j", encoding_rs::SHIFT_JIS))
         );
         assert_eq!(Charset::for_java_name("FOO"), None);
         assert_eq!(Charset::for_java_name("latin-1"), None);
