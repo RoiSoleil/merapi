@@ -158,6 +158,10 @@ pub trait DeferredArg<'d> {
         false
     }
 
+    fn ecj_raw_branch(&self, _types: &crate::Types<'_>, _formal: &Type) -> bool {
+        false
+    }
+
     fn explicit_params(&self) -> Option<&[Type]> {
         None
     }
@@ -1144,6 +1148,8 @@ pub struct PartialCall<'d> {
     ivars: Vec<InferVar>,
     ic: InferenceContext,
     unchecked: bool,
+    raw_branch: bool,
+    raw_argument: bool,
     erased: OnceCell<Rc<PartialCall<'d>>>,
     varargs: bool,
     phase: Phase,
@@ -1155,6 +1161,18 @@ pub struct PartialCall<'d> {
 }
 
 type CaptureCache = std::cell::RefCell<Option<(Type, Type)>>;
+
+impl ArgType<'_> {
+    pub fn is_raw_for(&self, types: &Types, formal: &Type) -> bool {
+        match self {
+            ArgType::Standalone(t) => types.is_raw_for(t, formal),
+            ArgType::Call(p) => {
+                !p.returns_inferred_type() && types.is_raw_for(&p.return_type(types), formal)
+            }
+            ArgType::Deferred(d) => d.ecj_raw_branch(types, formal),
+        }
+    }
+}
 
 impl PartialCall<'_> {
     pub fn return_type(&self, types: &Types) -> Type {
@@ -1844,15 +1862,27 @@ impl Types<'_> {
         }
         match ri {
             Ri::AnyPoly => {
+                let raw_argument = self.ecj
+                    && warn.has_non_silent_unchecked()
+                    && self.passes_raw_argument(args, &mt.params, phase.varargs() && sig.varargs);
                 ic.do_incorporation(self, warn)
                     .map_err(MethodCheckError::Inference)?;
+                let raw_branch = self.ecj
+                    && nodes.iter().any(|n| {
+                        n.call.is_none()
+                            && n.stuck.is_empty()
+                            && !n.overload
+                            && n.arg.ecj_raw_branch(self, &n.formal)
+                    });
                 return Ok(Raw::Partial(Rc::new(PartialCall {
                     method: sig.method,
                     mt,
                     erased: OnceCell::new(),
                     ivars,
                     ic,
-                    unchecked: warn.has_non_silent_unchecked(),
+                    unchecked: warn.has_non_silent_unchecked() || raw_branch,
+                    raw_branch,
+                    raw_argument: raw_argument || raw_branch,
                     varargs: phase.varargs() && sig.varargs,
                     phase,
                     poly,
@@ -2037,6 +2067,28 @@ impl Types<'_> {
         insts: &(Vec<Type>, Vec<Type>),
     ) -> Instantiated {
         self.finish_nested(&rec.detach(), ic, insts)
+    }
+
+    fn passes_raw_argument(&self, args: Args<'_, '_>, params: &[Type], varargs: bool) -> bool {
+        let Args::Actual(actuals) = args else {
+            return false;
+        };
+        actuals.iter().enumerate().any(|(i, arg)| {
+            self.poly_formal_at(params, varargs, i)
+                .is_some_and(|(formal, _)| arg.is_raw_for(self, &formal))
+        })
+    }
+
+    pub fn is_raw_for(&self, found: &Type, formal: &Type) -> bool {
+        match (self.elemtype(found), self.elemtype(formal)) {
+            (Some(found), Some(formal)) => self.is_raw_for(&found, &formal),
+            _ => match formal {
+                Type::Class(c) if self.is_parameterized(formal) => self
+                    .as_super(found, c.class)
+                    .is_some_and(|sup| self.is_raw(&sup)),
+                _ => false,
+            },
+        }
     }
 
     fn poly_formal_at(&self, params: &[Type], use_varargs: bool, i: usize) -> Option<(Type, bool)> {
@@ -3314,6 +3366,7 @@ impl Types<'_> {
         let isolated = !self.ecj;
         let mut own = Warner::new();
         own.keeps_bounds = warn.keeps_bounds;
+        own.collects = warn.collects;
         let inner = match isolated {
             true => &mut own,
             false => &mut *warn,
@@ -3401,11 +3454,12 @@ impl Types<'_> {
                 return Ok(rec);
             }
         }
-        let inner = match isolated {
+        let inner = match isolated || partial.raw_branch {
             true => &mut own,
             false => &mut *warn,
         };
         complete_nested(self, &nested, pending, mode, inner).map_err(|e| e.into_detail(self))?;
+        warn.waiting |= own.waiting;
         unchecked |= own.has_non_silent_unchecked();
         warn.incorporated |= own.incorporated;
         warn.varargs |= own.varargs;
@@ -3426,7 +3480,9 @@ impl Types<'_> {
             }
         };
         let inferred_ret = apply(&mt.ret);
-        let ret = if unchecked {
+        let ret = if partial.raw_argument && crate::types::contains_infer(formal) {
+            self.erasure(&partial.return_type(self))
+        } else if unchecked {
             self.erasure(&inferred_ret)
         } else {
             inferred_ret.clone()
@@ -3576,6 +3632,8 @@ impl Types<'_> {
                 ivars,
                 ic,
                 unchecked: false,
+                raw_branch: false,
+                raw_argument: false,
                 erased: OnceCell::new(),
                 varargs: phase.varargs() && sig.varargs,
                 phase,

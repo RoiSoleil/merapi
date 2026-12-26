@@ -2401,6 +2401,10 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
         true
     }
 
+    fn ecj_raw_branch(&self, types: &merapi_types::Types<'_>, formal: &Type) -> bool {
+        self.branches.iter().any(|b| b.is_raw_for(types, formal))
+    }
+
     fn ecj_argument_error(&self) -> bool {
         self.ecj_error
     }

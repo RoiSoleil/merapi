@@ -12873,3 +12873,43 @@ class A {
         ],
     );
 }
+
+#[test]
+fn a_raw_branch_erases_the_result_of_a_nested_call_like_ecj() {
+    check(
+        r#"import java.util.*;
+class A {
+ static int o(Object a) { return 0; }
+ static String o(String a) { return null; }
+ static String o(char[] a) { return null; }
+ static <T> T head(List<T> l) { return null; }
+ static <T> List<T> copy(List<? extends T> l) { return null; }
+ static <T> T id(T t) { return t; }
+ static List raw() { return null; }
+ static <T> List gen(T t) { return null; }
+ static class Box<T> { Box(List<T> l) { } T get() { return null; } }
+ static int q(Object a) { return 0; }
+ static String q(Comparable<?> a) { return null; }
+ static <T> T first(T a, T b) { return a; }
+ static <T> T two(List<T> l, T t) { return t; }
+ void m(List raw, List<String> strs, boolean b, int n) {
+  int a = o(head(b ? raw : raw));
+  int c = o(head(b ? null : (raw())));
+  int d = o(head(switch (n) { case 0 -> raw; default -> b ? null : raw; }));
+  int e = o(head(b ? gen(1) : null));
+  int f = o(new Box<>(b ? raw : null).get());
+  int g = o(id(head(b ? raw : raw)));
+  String h = o(head(b ? strs : strs));
+  String i = head(copy(b ? raw : raw));
+  String j = head(copy(b ? raw : copy(strs)));
+  String k = head(b ? raw : raw);
+  int p = q(first(head(b ? raw : strs), 1));
+  int r = q(id(head(b ? raw : strs)));
+  int s = q(id(two(raw, "s")));
+  String t = q(head(b ? raw : strs));
+ }
+}
+"#,
+        &[(26, "Type mismatch: cannot convert from Object to String")],
+    );
+}
