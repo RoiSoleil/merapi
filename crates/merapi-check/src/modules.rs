@@ -140,7 +140,10 @@ pub fn module_info_from_syntax(root: &ast::CompilationUnit) -> Option<ModuleInfo
     }
     Some(ModuleInfo {
         name,
-        flags: Flags::from_access(if md.is_open() { ACC_OPEN } else { 0 }),
+        flags: Flags(
+            Flags::from_access(if md.is_open() { ACC_OPEN } else { 0 }).0
+                | crate::enter::deprecation_flags(md.modifiers().as_ref()),
+        ),
         version: None,
         requires: requires.into_boxed_slice(),
         exports: exports.into_boxed_slice(),
@@ -150,6 +153,7 @@ pub fn module_info_from_syntax(root: &ast::CompilationUnit) -> Option<ModuleInfo
         packages: Box::new([]),
         main_class: None,
         resolution: 0,
+        since: crate::ecj_deprecation::since_in(md.syntax()).map(|s| Symbol::intern(&s)),
     })
 }
 
@@ -912,7 +916,13 @@ pub fn directives(
                     flags |= ACC_STATIC_PHASE;
                 }
                 let dep = model.module(target.as_str());
-                if dep.is_some_and(|d| model.module_kind(d) == merapi_model::ModuleKind::Automatic)
+                if cx.sources.options.ecj.active {
+                    if let Some(dep) = dep {
+                        let at = Span::new(file, crate::unused::trimmed_range(n.syntax()));
+                        ecj_required_module(cx, dep, target, at, diagnostics);
+                    }
+                } else if dep
+                    .is_some_and(|d| model.module_kind(d) == merapi_model::ModuleKind::Automatic)
                 {
                     let module_suppress = crate::lint::suppressions(md.modifiers().as_ref());
                     let enabled = |name: &str| {
@@ -1141,6 +1151,40 @@ fn module_name_choice(
     diagnostics.append(&mut attr.diags);
 }
 
+fn ecj_required_module(
+    cx: &ClassCx<'_>,
+    required: ModuleId,
+    name: Symbol,
+    at: Span,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    use crate::ecj_messages as em;
+    let model = cx.model;
+    if model.is_named_after_file(required) {
+        diagnostics.push(
+            Diagnostic::warning(em::UNSTABLE_AUTOMATIC_MODULE)
+                .arg(name.as_str())
+                .at(at),
+        );
+    }
+    let Some(info) = effective_module_info(model, cx.sources, required) else {
+        return;
+    };
+    if !info.flags.contains(Flags::DEPRECATED) {
+        return;
+    }
+    let since = info.since.filter(|_| cx.sources.options.source >= 9);
+    let key = match (info.flags.contains(Flags::DEPRECATED_REMOVAL), since) {
+        (false, None) => em::DEPRECATED_MODULE,
+        (false, Some(_)) => em::DEPRECATED_MODULE_SINCE,
+        (true, None) => em::REMOVED_MODULE,
+        (true, Some(_)) => em::REMOVED_MODULE_SINCE,
+    };
+    let mut d = Diagnostic::warning(key).arg(name.as_str()).at(at);
+    d.args.extend(since.map(|s| s.to_string()));
+    diagnostics.push(d);
+}
+
 fn package_directive(
     cx: &ClassCx<'_>,
     module: ModuleId,
@@ -1169,8 +1213,9 @@ fn package_directive(
                 cx.sources.options.lints & bit != 0
                     && crate::lint::suppressions(mods.as_ref()) & bit == 0
             };
-            let tagged = cx.sources.options.ecj.active || cx.sources.options.javac >= 25;
-            if !tagged && !enabled {
+            let ecj = cx.sources.options.ecj.active;
+            let tagged = !ecj && cx.sources.options.javac >= 25;
+            if !ecj && !tagged && !enabled {
                 None
             } else {
                 let d = Diagnostic::warning(messages::PACKAGE_EMPTY_OR_NOT_FOUND);

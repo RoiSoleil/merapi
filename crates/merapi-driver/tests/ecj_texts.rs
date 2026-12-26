@@ -91,3 +91,83 @@ fn incomplete_module_names_are_reported() {
         }
     }
 }
+
+#[test]
+fn required_modules_are_checked_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let run = |program: &Path, args: &[&str]| {
+        let mut command = Command::new(program);
+        command.args(args).current_dir(work.path());
+        command.env("JAVA_HOME", &jdk.home).output().unwrap()
+    };
+    let write = |name: &str, text: &str| {
+        let path = work.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("lb/lb/L.java", "package lb; public class L { }");
+    write("mf", "Automatic-Module-Name: named\n");
+    for (name, annotation) in [
+        ("d1", "@Deprecated"),
+        ("d2", "@Deprecated(since=\"2\")"),
+        ("d3", "@Deprecated(forRemoval=true)"),
+        ("d4", "@Deprecated(since=\"4\", forRemoval=true)"),
+    ] {
+        let source = format!("{name}/module-info.java");
+        write(&source, &format!("{annotation} module {name} {{ }}"));
+        let output = run(&jdk.javac(), &["-d", &format!("mods/{name}"), &source]);
+        assert!(output.status.success(), "{output:?}");
+    }
+    let jar = jdk.tool("jar");
+    assert!(
+        run(&jdk.javac(), &["-d", "classes", "lb/lb/L.java"])
+            .status
+            .success()
+    );
+    for args in [
+        ["cf", "mods/lib-1.0.jar", "-C", "classes", "."].as_slice(),
+        &["cfm", "mods/other-2.jar", "mf", "-C", "lb", "."],
+    ] {
+        assert!(run(&jar, args).status.success());
+    }
+    write(
+        "module-info.java",
+        "module m { requires lib; requires named; requires d1; requires transitive d2; requires d3; requires static d4; opens none; }",
+    );
+    let output = run(
+        Path::new(env!("CARGO_BIN_EXE_merapi")),
+        &[
+            "--mode=ecj",
+            "--release",
+            "21",
+            "-p",
+            "mods",
+            "-d",
+            "out",
+            "module-info.java",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stderr).unwrap();
+    let mut found = Vec::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        if line.contains(" in ") {
+            assert!(line.contains("WARNING in "), "{text}");
+            found.push(lines.nth(2).unwrap());
+        }
+    }
+    let expected = [
+        "Name of automatic module 'lib' is unstable, it is derived from the module's file name.",
+        "The module d1 is deprecated",
+        "The module d2 is deprecated since version 2",
+        "The module d3 has been deprecated and marked for removal",
+        "The module d4 has been deprecated since version 4 and marked for removal",
+        "The package none does not exist or is empty",
+    ];
+    assert_eq!(found, expected, "{text}");
+}

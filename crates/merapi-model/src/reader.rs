@@ -1793,6 +1793,7 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
     let mut packages = Vec::new();
     let mut main_class = None;
     let mut resolution = 0;
+    let mut marks = AnnotationFlags::default();
     for raw in cf.attributes.iter() {
         match raw.decode(cp).map_err(fmt_err)? {
             Attribute::Unknown { name_index, data }
@@ -1808,9 +1809,11 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
                 }
             }
             Attribute::ModuleMainClass(i) => main_class = Some(symbols.class_symbol(cp, i)?),
+            Attribute::RuntimeVisibleAnnotations(all) => scan_annotations(cp, &all, &mut marks)?,
             _ => {}
         }
     }
+    let deprecated = marks.0.0 & (Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0);
     let m = module.ok_or_else(|| "missing Module attribute".to_string())?;
     let requires = m
         .requires
@@ -1864,7 +1867,7 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
         .collect::<std::result::Result<Box<[_]>, String>>()?;
     Ok(ModuleInfo {
         name: symbols.module_symbol(cp, m.name)?,
-        flags: Flags::from_access(m.flags),
+        flags: Flags(Flags::from_access(m.flags).0 | deprecated),
         version: opt_sym(&mut symbols, cp, m.version)?,
         requires,
         exports,
@@ -1874,6 +1877,7 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
         packages: packages.into_boxed_slice(),
         main_class,
         resolution,
+        since: deprecated_since(cp, &cf.attributes).map(|s| Symbol::intern(&s)),
     })
 }
 

@@ -864,6 +864,21 @@ pub const INCOMPATIBLE_EXCEPTION_NON_INHERITED: MessageKey = ecj(
     "Exception {0} is not compatible with throws clause in {1}, thus this interface cannot be implemented",
 );
 pub const UNDOCUMENTED_EMPTY_BLOCK: MessageKey = ecj("W4720", "Empty block should be documented");
+pub const UNSTABLE_AUTOMATIC_MODULE: MessageKey = ecj(
+    "W4850",
+    "Name of automatic module '{0}' is unstable, it is derived from the module's file name.",
+);
+pub const DEPRECATED_MODULE: MessageKey = ecj("W4851", "The module {0} is deprecated");
+pub const DEPRECATED_MODULE_SINCE: MessageKey =
+    ecj("W4852", "The module {0} is deprecated since version {1}");
+pub const REMOVED_MODULE: MessageKey = ecj(
+    "W4853",
+    "The module {0} has been deprecated and marked for removal",
+);
+pub const REMOVED_MODULE_SINCE: MessageKey = ecj(
+    "W4854",
+    "The module {0} has been deprecated since version {1} and marked for removal",
+);
 
 pub const ILLEGAL_MODIFIER_FOR_MODULE: MessageKey = ecj(
     "M4610",

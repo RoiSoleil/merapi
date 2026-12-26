@@ -239,6 +239,7 @@ pub struct ModuleInfo {
     pub packages: Box<[Symbol]>,
     pub main_class: Option<Symbol>,
     pub resolution: u16,
+    pub since: Option<Symbol>,
 }
 
 impl ModuleInfo {

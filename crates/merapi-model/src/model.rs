@@ -1622,6 +1622,15 @@ impl Model {
         self.module_entry(module).kind
     }
 
+    pub fn is_named_after_file(&self, module: ModuleId) -> bool {
+        let entry = self.module_entry(module);
+        let entry = entry.entry.filter(|_| entry.kind == ModuleKind::Automatic);
+        entry.is_some_and(|e| match &self.class_path[e as usize] {
+            Entry::Jar(jar) => jar.automatic_module_name().is_none(),
+            Entry::Directory(_) => false,
+        })
+    }
+
     pub fn is_system_module(&self, module: ModuleId) -> bool {
         let entry = self.module_entry(module);
         entry.kind == ModuleKind::Platform || entry.system

@@ -68,7 +68,7 @@ fn deprecated(node: &SyntaxNode) -> bool {
     crate::enter::decl_deprecation(node, modifiers(node).as_ref(), true) != 0
 }
 
-fn since_in(node: &SyntaxNode) -> Option<String> {
+pub(crate) fn since_in(node: &SyntaxNode) -> Option<String> {
     let mods = node.children().find(|n| n.kind() == MODIFIERS)?;
     let mut all = mods.children().filter(|n| n.kind() == ANNOTATION);
     let annotation = all.find(|a| {

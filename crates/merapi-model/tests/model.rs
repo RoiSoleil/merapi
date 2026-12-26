@@ -1103,6 +1103,7 @@ fn descriptor_owner_precedes_source_definition_in_unexported_module() {
         packages: Box::new([Symbol::intern("p")]),
         main_class: None,
         resolution: 0,
+        since: None,
     };
     let model = Model::new(ModelOptions {
         platform: Some(Platform::current(&jdk.home).unwrap()),
@@ -1238,6 +1239,7 @@ fn package_clash_resolution_uses_second_readable_module() {
         packages: Box::new([Symbol::intern("q")]),
         main_class: None,
         resolution: 0,
+        since: None,
     };
     let model = Model::new(ModelOptions {
         platform: Some(Platform::current(&jdk.home).unwrap()),
