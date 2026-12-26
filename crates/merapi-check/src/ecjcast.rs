@@ -290,6 +290,30 @@ fn first_variable(e: &Expr) -> &Expr {
 }
 
 impl Attr<'_, '_> {
+    pub(crate) fn ecj_merged_branches(&self, e: &Expr) -> Option<Type> {
+        let ExprKind::Conditional {
+            then, otherwise, ..
+        } = &e.kind
+        else {
+            return None;
+        };
+        let types = self.types().mt?;
+        let branches = [then, otherwise].map(|b| types.capture(&b.ty));
+        let wild = |t: &Type| matches!(t, Type::Class(c) if !c.args.is_empty());
+        let super_bounded = [then, otherwise].iter().any(|b| {
+            let Type::Class(c) = &b.ty else {
+                return false;
+            };
+            let mut args = c.args.iter();
+            args.any(|a| matches!(a, Type::Wildcard(w) if matches!(**w, Wildcard::Super(_))))
+        });
+        if !super_bounded || !branches.iter().all(wild) {
+            return None;
+        }
+        let merged = types.lub(&branches);
+        (merged.class_id().is_some() && merged.class_id() == e.ty.class_id()).then_some(merged)
+    }
+
     pub(crate) fn ecj_unchecked_bounds(&self, cand: &Cand) -> bool {
         fn bind<'t>(declared: &Type, actual: &'t Type, found: &mut Vec<(TypeVarId, &'t Type)>) {
             match (declared, actual) {

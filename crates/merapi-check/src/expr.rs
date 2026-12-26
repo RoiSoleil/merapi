@@ -9237,7 +9237,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .ecj
             .active
             .then_some(self.diags.len());
-        let v = self.value(&inner);
+        let mut v = self.value(&inner);
         if v.is_error() && !self.syms().ecj {
             self.lint_redundant_cast(&v, &target, &ty, node);
             return Expr::new(ExprKind::Error, target, pos);
@@ -9310,6 +9310,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         self.warn_unsafe_varargs_use(&v, &target);
+        if self.syms().ecj
+            && let Some(merged) = self.ecj_merged_branches(&v)
+        {
+            v.ty = merged;
+        }
         let hidden_cast_type = self.syms().ecj
             && (self.inaccessible_member_class(&target).is_some()
                 || self.inaccessible_member_class(&v.ty).is_some());
