@@ -2409,6 +2409,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         out
     }
 
+    #[cold]
+    #[inline(never)]
+    fn ecj_walk_reference(&self, m: &ast::MethodRef, class: ClassId) {
+        let named = m.name().map(|t| ast::token_name(&t).to_string());
+        let methods = named.and_then(|n| self.model().methods_named(class, &n).ok());
+        let tolerated = methods.iter().flatten().any(|&id| {
+            self.model().method(id).is_some_and(|i| {
+                let mut types = i.params.iter().chain(std::iter::once(&i.ret));
+                types.any(|t| crate::enter::mentions_unresolved_class(self.model(), t))
+            })
+        });
+        if !tolerated {
+            self.ecj_missing_lookup(class, m.syntax(), true, false);
+        }
+    }
+
     fn method_ref_expr_inner(&mut self, m: &ast::MethodRef, pt: Option<Type>) -> Expr {
         let node = m.syntax();
         let pos = start(node);
@@ -2604,16 +2620,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             && matches!(q, Qual::Expr(_) | Qual::Type(_))
             && let Some(class) = self.site_class(q.ty())
         {
-            let named = m.name().map(|t| ast::token_name(&t).to_string());
-            let methods = named.and_then(|n| self.model().methods_named(class, &n).ok());
-            let tolerated = methods.iter().flatten().any(|&id| {
-                self.model().method(id).is_some_and(|i| {
-                    let mut types = i.params.iter().chain(std::iter::once(&i.ret));
-                    types.any(|t| crate::enter::mentions_unresolved_class(self.model(), t))
-                })
-            });
-            if !tolerated {
-                self.ecj_missing_lookup(class, node, true, false);
+            if self.syms().ecj && !crate::enter::hierarchy_complete(self.model(), class) {
+                self.ecj_walk_reference(m, class);
             }
             let receiver = match &q {
                 Qual::Expr(e) => Some(e.pos),

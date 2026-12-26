@@ -3450,6 +3450,7 @@ impl Model {
             .unwrap_or_else(|| panic!("unknown {class:?}"))
     }
 
+    #[inline]
     pub fn hierarchy_known_complete(&self, class: ClassId) -> bool {
         self.class_entry(class)
             .hierarchy_complete

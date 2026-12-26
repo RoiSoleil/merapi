@@ -2563,8 +2563,21 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    #[inline]
     pub(crate) fn ecj_walk_cast(&self, from: &Type, to: &Type, node: &SyntaxNode) {
-        if !self.syms().ecj || from == to {
+        if let (Type::Class(a), Type::Class(b)) = (from, to)
+            && self.syms().ecj
+            && !(crate::enter::hierarchy_complete(self.model(), a.class)
+                && crate::enter::hierarchy_complete(self.model(), b.class))
+        {
+            self.ecj_walk_cast_slow(from, to, node);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn ecj_walk_cast_slow(&self, from: &Type, to: &Type, node: &SyntaxNode) {
+        if from == to {
             return;
         }
         let (Type::Class(from), Type::Class(to)) = (from, to) else {
@@ -11096,10 +11109,30 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn ecj_assignment_without_effect(
         &mut self,
         target: &Expr,
+        value: &Expr,
         l: &ast::Expr,
         r: &ast::Expr,
         node: &SyntaxNode,
     ) {
+        let variable = |e: &Expr| {
+            matches!(
+                e.kind,
+                ExprKind::Local(_)
+                    | ExprKind::Captured { .. }
+                    | ExprKind::Field { .. }
+                    | ExprKind::StaticField { .. }
+            )
+        };
+        let distinct = std::mem::discriminant(&target.kind) != std::mem::discriminant(&value.kind);
+        if !variable(target)
+            || variable(value) && distinct
+            || matches!(
+                value.kind,
+                ExprKind::Invoke { .. } | ExprKind::New { .. } | ExprKind::Const
+            )
+        {
+            return;
+        }
         let (Some((assigned, name)), Some((read, other))) =
             (Self::ecj_direct_reference(l), Self::ecj_direct_reference(r))
         else {
@@ -11236,7 +11269,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 );
             }
             if self.syms().ecj && !self.speculative {
-                self.ecj_assignment_without_effect(&target, &l, &r, node);
+                self.ecj_assignment_without_effect(&target, &value, &l, &r, node);
             }
             let Some(target) = self.lvalue(target, l.syntax()) else {
                 return self.failed_assignment(target_ty, pos);

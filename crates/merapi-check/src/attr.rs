@@ -2822,6 +2822,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     #[cold]
+    #[inline(never)]
     fn walks_missing_slow(&self, from: ClassId, to: &Type) -> Option<ClassId> {
         let sources = self.cx.sources;
         let model = self.model();
@@ -2843,6 +2844,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     #[cold]
+    #[inline(never)]
     pub(crate) fn push_missing(&mut self, class: ClassId, at: Span, mark: usize) {
         let mut d = crate::enter::missing_class_file(self.model(), class, at);
         d.fallback = self.diags.split_off(mark.min(self.diags.len()));
@@ -2859,10 +2861,14 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) -> Option<ClassId> {
         let walked = |t: &Type| match t {
             Type::Class(c) => !crate::enter::hierarchy_complete(self.model(), c.class),
-            Type::Null => cands.len() > 1,
             _ => false,
         };
-        if !args.iter().any(|a| walked(&a.ty)) {
+        let null = |a: &Expr| matches!(a.ty, Type::Null);
+        if !args.iter().any(|a| walked(&a.ty))
+            && !(cands.len() > 1
+                && args.iter().any(null)
+                && cands.iter().any(|c| c.params.iter().any(walked)))
+        {
             return None;
         }
         self.missing_argument_slow(cands, args)
@@ -2955,6 +2961,19 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     #[inline]
     pub fn assign_convert(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
+        let complete = match &e.ty {
+            Type::Class(c) => crate::enter::hierarchy_complete(self.model(), c.class),
+            _ => true,
+        };
+        if complete && self.last_missing.is_none() {
+            return self.assign_convert_inner(e, target, node);
+        }
+        self.assign_convert_incomplete(e, target, node)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn assign_convert_incomplete(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
         self.ecj_walk(&e.ty, target, node);
         if let Some(class) = self.walks_missing(&e.ty, target) {
             let mark = self.diags.len();

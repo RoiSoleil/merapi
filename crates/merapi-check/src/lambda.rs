@@ -1452,7 +1452,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         };
         let model = self.model();
-        if model.hierarchy_known_complete(c.class)
+        if crate::enter::hierarchy_complete(model, c.class)
             || self.cx.sources.options.ecj.active
             || self.speculative
             || self.constant_only

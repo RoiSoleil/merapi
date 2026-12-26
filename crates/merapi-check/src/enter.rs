@@ -4723,7 +4723,7 @@ impl Sources {
         let mut out = Vec::new();
         for ((class, name), at) in scope.static_single.iter().zip(&scope.static_single_at) {
             if self.options.ecj.active
-                && is_binary_class(model, *class)
+                && !self.hierarchy_missing(model, *class).is_empty()
                 && let Some((missing, referencing)) = ecj_superclass_missing(model, *class)
             {
                 let types = Types::new(model, &self.syms);
@@ -14935,10 +14935,14 @@ fn without_arguments(node: &SyntaxNode) -> merapi_span::TextRange {
     merapi_span::TextRange::new(whole.start(), end)
 }
 
+#[inline]
 pub(crate) fn hierarchy_complete(model: &Model, class: ClassId) -> bool {
-    if model.hierarchy_known_complete(class) {
-        return true;
-    }
+    model.hierarchy_known_complete(class) || first_hierarchy_check(model, class)
+}
+
+#[cold]
+#[inline(never)]
+fn first_hierarchy_check(model: &Model, class: ClassId) -> bool {
     let complete = !is_binary_class(model, class);
     if complete {
         model.mark_hierarchy_complete(class);
