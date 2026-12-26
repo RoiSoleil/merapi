@@ -1981,7 +1981,7 @@ impl Attr<'_, '_> {
         }
     }
 
-    fn check_package_annotations(&mut self, ty: &ast::Type) {
+    pub(crate) fn check_package_annotations(&mut self, ty: &ast::Type) {
         match ty {
             ast::Type::ArrayType(a) => {
                 if let Some(e) = a.element() {

@@ -214,15 +214,15 @@ struct Occurrence {
     node: SyntaxNode,
     is_type: bool,
     is_decl: bool,
+    on_result: bool,
 }
 
-fn after_type_parameters(a: &ast::Annotation) -> bool {
-    let before = |n: &SyntaxNode| n.text_range().end() <= a.syntax().text_range().start();
+fn type_parameters_end(a: &ast::Annotation) -> Option<TextSize> {
     a.syntax()
         .ancestors()
         .find(|n| n.kind() == METHOD_DECL)
         .and_then(|m| m.children().find(|c| c.kind() == TYPE_PARAMETERS))
-        .is_some_and(|p| before(&p))
+        .map(|p| p.text_range().end())
 }
 
 fn decl_applicable(target: &str, kind: DeclKind) -> bool {
@@ -242,6 +242,35 @@ fn decl_applicable(target: &str, kind: DeclKind) -> bool {
         "LOCAL_VARIABLE" => matches!(kind, DeclKind::Local { .. }),
         _ => false,
     }
+}
+
+fn type_use_on_field(names: &TargetSet<'_>, kind: DeclKind, ecj: bool) -> bool {
+    kind == DeclKind::Field
+        && !ecj
+        && names.any(|t| t == "TYPE_USE")
+        && names.any(|t| t == "RECORD_COMPONENT")
+}
+
+fn checks_varargs_element(cx: &ClassCx<'_>) -> bool {
+    let options = &cx.sources.options;
+    options.ecj.active || options.javac >= 21
+}
+
+fn owned_by_field(node: &SyntaxNode) -> bool {
+    node.ancestors()
+        .find(|n| {
+            matches!(
+                n.kind(),
+                LAMBDA_EXPR
+                    | FIELD_DECL
+                    | ENUM_CONSTANT
+                    | CLASS_BODY
+                    | ENUM_BODY
+                    | METHOD_DECL
+                    | INITIALIZER
+            )
+        })
+        .is_some_and(|n| matches!(n.kind(), FIELD_DECL | ENUM_CONSTANT))
 }
 
 fn type_use_applicable(kind: DeclKind, javac: u32) -> bool {
@@ -1287,20 +1316,48 @@ impl Attr<'_, '_> {
             types: Vec::new(),
         };
         let mut occurrences: Vec<Occurrence> = Vec::new();
+        let place = match list.first() {
+            Some(a)
+                if matches!(kind, DeclKind::Local { .. })
+                    && !self.syms().ecj
+                    && owned_by_field(a.syntax()) =>
+            {
+                DeclKind::Field
+            }
+            _ => kind,
+        };
+        let parameters_end = list
+            .first()
+            .filter(|_| self.syms().ecj && matches!(kind, DeclKind::Method { .. }))
+            .and_then(type_parameters_end);
         for a in list {
             let pos = start(a.syntax());
             let Some(compound) = self.compound(&a, None) else {
                 continue;
             };
-            if self.syms().ecj
-                && matches!(kind, DeclKind::Method { .. })
-                && after_type_parameters(&a)
-                && self.type_use(&a, false).is_none()
+            let on_result =
+                parameters_end.is_some_and(|end| end <= a.syntax().text_range().start());
+            if on_result
+                && (self.type_use(&a, false).is_none() || kind == DeclKind::Method { void: true })
             {
                 continue;
             }
             let names = target_set(self.cx, compound.ty);
-            let mut is_decl = names.any(|t| decl_applicable(t, kind));
+            if self.syms().ecj
+                && kind == DeclKind::EnumConstant
+                && names.any(|t| t == "TYPE_USE")
+                && !names.any(|t| t == "FIELD")
+            {
+                let at = self.span_at(pos, a.syntax());
+                self.error(
+                    merapi_syntax::messages::TYPE_ANNOTATIONS_ILLEGAL_HERE,
+                    at,
+                    &[],
+                );
+                continue;
+            }
+            let mut is_decl = names.any(|t| decl_applicable(t, place))
+                || type_use_on_field(&names, place, self.syms().ecj);
             let mut is_type =
                 names.any(|t| t == "TYPE_USE") && type_use_applicable(kind, self.var_rules());
             if !separates(kind) && is_type {
@@ -1362,18 +1419,30 @@ impl Attr<'_, '_> {
                 node: a.syntax().clone(),
                 is_type,
                 is_decl,
+                on_result,
             });
         }
-        let mut order: Vec<ClassId> = Vec::new();
+        if let [o] = occurrences.as_slice() {
+            if o.is_decl {
+                out.decl.push(o.compound.clone());
+            }
+            if o.is_type {
+                out.types.push((o.compound.clone(), !o.is_decl));
+            }
+            return out;
+        }
+        let mut order: Vec<(ClassId, bool)> = Vec::new();
         for o in &occurrences {
-            if !order.contains(&o.compound.ty) {
-                order.push(o.compound.ty);
+            if !order.contains(&(o.compound.ty, o.on_result)) {
+                order.push((o.compound.ty, o.on_result));
             }
         }
         let mut containers: Vec<(ClassId, TextSize, SyntaxNode)> = Vec::new();
-        for ty in order {
-            let group: Vec<&Occurrence> =
-                occurrences.iter().filter(|o| o.compound.ty == ty).collect();
+        for (ty, on_result) in order {
+            let group: Vec<&Occurrence> = occurrences
+                .iter()
+                .filter(|o| o.compound.ty == ty && o.on_result == on_result)
+                .collect();
             if group.len() == 1 {
                 let o = group[0];
                 if o.is_decl {
@@ -1941,13 +2010,12 @@ impl Attr<'_, '_> {
             return;
         };
         let ecj = self.syms().ecj;
-        if ecj
-            && resolved.class_id().is_some_and(|leaf| {
-                self.static_chain(leaf)
-                    .iter()
-                    .any(|&c| self.is_static_member(c))
-            })
-        {
+        let place =
+            match matches!(kind, DeclKind::Local { .. }) && !ecj && owned_by_field(&annos[0]) {
+                true => DeclKind::Field,
+                false => kind,
+            };
+        if ecj && self.ecj_static_chain(resolved, Some(ty)) == Some(false) {
             return;
         }
         let only: Vec<(SyntaxNode, ClassId)> = annos
@@ -1956,7 +2024,7 @@ impl Attr<'_, '_> {
                 let c = self.anno_class(&ast::Annotation::cast(n.clone())?)?;
                 let names = target_set(self.cx, c);
                 let applies =
-                    names.any(|t| t == "TYPE_USE") && !names.any(|t| decl_applicable(t, kind));
+                    names.any(|t| t == "TYPE_USE") && !names.any(|t| decl_applicable(t, place));
                 applies.then(|| (n.clone(), c))
             })
             .collect();
@@ -2182,7 +2250,10 @@ impl Attr<'_, '_> {
             Some(t) => t.iter().any(|n| {
                 n.as_str() == "TYPE_USE" || (type_param && n.as_str() == "TYPE_PARAMETER")
             }),
-            None => type_param && (self.syms().ecj || self.cx.sources.options.source >= 14),
+            None => {
+                let options = &self.cx.sources.options;
+                type_param && (self.syms().ecj || options.source >= 14 && options.javac >= 21)
+            }
         };
         if !ok {
             let suppressed = a.syntax().parent().is_some_and(|p| {
@@ -2301,6 +2372,7 @@ impl Attr<'_, '_> {
                     node: a.syntax().clone(),
                     is_type: true,
                     is_decl: false,
+                    on_result: false,
                 });
             }
         }
@@ -3051,6 +3123,16 @@ impl ClassCx<'_> {
                         suppress = true;
                     }
                     if !suppress {
+                        let written = match attr.syms().ecj {
+                            true => attr.decl_anno_nodes(target, syntax, node),
+                            false => Vec::new(),
+                        };
+                        let written = written.iter().find(|n| {
+                            let anno = ast::Annotation::cast((*n).clone());
+                            let class = anno.and_then(|a| attr.anno_class(&a));
+                            class.is_some_and(|c| only.iter().any(|o| o.ty == c))
+                        });
+                        let span = written.map_or(span, |n| attr.span_at(start(n), n));
                         attr.error(
                             messages::TYPE_ANNOTATION_INADMISSIBLE,
                             span,
@@ -3506,11 +3588,8 @@ fn collect_annotations(
                 let dims = p.dims();
                 let p_is_varargs = p.is_varargs();
                 let pty_node = p.ty();
-                let syntax = if dims > 0 || p_is_varargs {
-                    None
-                } else {
-                    pty_node.clone()
-                };
+                let written = !p_is_varargs || checks_varargs_element(cx);
+                let syntax = pty_node.clone().filter(|_| written);
                 let at = pty_node.as_ref().map(|t| start(t.syntax())).unwrap_or(pos);
                 element_segments.push(cx.type_compounds(
                     attr,
@@ -3665,7 +3744,9 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
                 param.push(compound.clone());
             }
         }
-        let syntax_ty = if c.is_varargs() { None } else { c.ty() };
+        let syntax_ty = c
+            .ty()
+            .filter(|_| !c.is_varargs() || checks_varargs_element(cx));
         let qualified = matches!(
             type_path(cx, syntax_ty.as_ref(), ty, 0),
             TypePath::Qualified(..)

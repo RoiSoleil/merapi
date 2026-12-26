@@ -12738,3 +12738,28 @@ class A<T> {
         ],
     );
 }
+
+#[test]
+fn type_annotations_are_placed_like_ecj() {
+    check(
+        r#"import java.lang.annotation.*;
+class A {
+ @Target(ElementType.TYPE_USE) @interface T { }
+ @Target(ElementType.METHOD) @interface M { }
+ @Target({ElementType.TYPE_USE, ElementType.FIELD}) @interface F { }
+ void a(@T java.util.Date... d) { }
+ enum E { @T X }
+ enum G { @F X }
+ java.util.function.Supplier<Object> b = @M Object::new;
+ java.util.function.Supplier<Object> c = @T java.lang.Object::new;
+ <X> @T void m() { }
+}
+"#,
+        &[
+            (6, "Illegally placed annotation"),
+            (7, "Syntax error, type annotations are illegal here"),
+            (9, "The annotation @A.M is disallowed for this location"),
+            (10, "Illegally placed annotation"),
+        ],
+    );
+}

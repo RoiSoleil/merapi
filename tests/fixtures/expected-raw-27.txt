@@ -511,6 +511,7 @@ errors/annotation-element-modifiers
 errors/annotation-header-location
 errors/annotation-locals
 errors/annotation-of-unresolved-import
+errors/annotation-places
 errors/annotation-targets
 errors/annotation-values
 errors/anon-init-exceptions
