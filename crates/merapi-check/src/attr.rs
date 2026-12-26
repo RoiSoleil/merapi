@@ -441,6 +441,22 @@ pub(crate) fn pref(node: &SyntaxNode) -> TextSize {
 }
 
 impl<'a, 'c> Attr<'a, 'c> {
+    #[cold]
+    fn untargeted_variable(&mut self, from: usize, at: Span, name: Symbol) {
+        let mut reported = false;
+        let mut found = self.diags.split_off(from.min(self.diags.len()));
+        found.retain_mut(|d| {
+            let key = match d.key {
+                k if k == messages::UNEXPECTED_LAMBDA => messages::CANT_INFER_LAMBDA,
+                k if k == messages::UNEXPECTED_MREF => messages::CANT_INFER_MREF,
+                _ => return true,
+            };
+            *d = Diagnostic::error(key).arg(name.to_string()).at(at);
+            !std::mem::replace(&mut reported, true)
+        });
+        self.diags.extend(found);
+    }
+
     pub fn new(cx: &'c ClassCx<'a>, is_static: bool) -> Attr<'a, 'c> {
         crate::types::clear_captures();
         Attr {
@@ -2363,7 +2379,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.error(key, at, &[name.to_string()]);
                             (Type::Error, None)
                         } else {
+                            let from = self.diags.len();
                             let v = self.value(e);
+                            if v.is_error() && !self.syms().ecj {
+                                self.untargeted_variable(from, at, name);
+                            }
                             match &v.ty {
                                 Type::Null => {
                                     let at = match self.syms().ecj {

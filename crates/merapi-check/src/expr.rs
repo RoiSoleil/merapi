@@ -10694,6 +10694,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let from = self.diags.len();
         if v.is_error() || matches!(v.ty, Type::Void) {
             let void = !v.is_error();
+            if void && !self.syms().ecj {
+                let at = self.span_of(e.syntax());
+                let args = [self.display(&v.ty), self.display(target)];
+                self.error(messages::INCOMPATIBLE_IN_CONDITIONAL, at, &args);
+                return (Expr::error(v.pos), Some(from..self.diags.len()));
+            }
             let v = self.assign_convert(v, target, e.syntax());
             return (v, void.then_some(from..self.diags.len()));
         }

@@ -547,6 +547,22 @@ pub const CANT_INFER_VOID: MessageKey = MessageKey {
     raw: "compiler.err.cant.infer.local.var.type: {0}, (compiler.misc.local.cant.infer.void)",
 };
 
+pub const CANT_INFER_LAMBDA: MessageKey = MessageKey {
+    code: "M4108",
+    merapi: "cannot infer the type of `{0}` from a lambda expression",
+    javac: "cannot infer type for local variable {0}\n  (lambda expression needs an explicit target-type)",
+    ecj: "Lambda expression needs an explicit target-type",
+    raw: "compiler.err.cant.infer.local.var.type: {0}, (compiler.misc.local.lambda.missing.target)",
+};
+
+pub const CANT_INFER_MREF: MessageKey = MessageKey {
+    code: "M4109",
+    merapi: "cannot infer the type of `{0}` from a method reference",
+    javac: "cannot infer type for local variable {0}\n  (method reference needs an explicit target-type)",
+    ecj: "Method reference needs an explicit target-type",
+    raw: "compiler.err.cant.infer.local.var.type: {0}, (compiler.misc.local.mref.missing.target)",
+};
+
 pub const CANT_INFER_ARRAY_INITIALIZER: MessageKey = MessageKey {
     code: "M4107",
     merapi: "cannot infer the type of `{0}` from an array initializer",

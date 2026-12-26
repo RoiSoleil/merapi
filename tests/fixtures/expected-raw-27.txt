@@ -1335,6 +1335,7 @@ errors/unobserved-parent-release8
 errors/unobserved-parent-release9
 errors/unreachable
 errors/unresolved-method-poly-arguments
+errors/untyped-variables
 errors/value-classes-disabled
 errors/values-as-assignment-targets
 errors/var-below-source-10
