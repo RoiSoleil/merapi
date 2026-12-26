@@ -258,6 +258,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) anon_created: Option<Type>,
     pub(crate) lambda_is_argument: bool,
     pub(crate) untyped_vars: Vec<(Symbol, Span)>,
+    pub(crate) varargs_call: bool,
     pub(crate) explicit_mismatch: Option<(ast::LambdaExpr, Type, Type, usize)>,
     pub(crate) missing_lookup: Option<(usize, MissingLookup)>,
     pub(crate) erroneous_calls: Vec<TextRange>,
@@ -527,6 +528,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             anon_created: None,
             lambda_is_argument: false,
             untyped_vars: Vec::new(),
+            varargs_call: false,
             explicit_mismatch: None,
             missing_lookup: None,
             erroneous_calls: Vec::new(),
@@ -3183,9 +3185,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(e.kind, Type::Error, e.pos);
         }
         self.warn_unsafe_varargs_use(&e, target);
-        if self.is_unchecked_conversion(&e.ty, target) {
-            let at = self.span_of(node);
-            self.warn_unchecked_assign(at, &e.ty, target);
+        if self.is_unchecked_conversion(&e.ty, target) && !self.checked_as_argument(node) {
+            self.warn_unchecked_result(node, &e.ty, target);
         }
         self.coerce(e, target)
     }

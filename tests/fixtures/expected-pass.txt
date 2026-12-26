@@ -1585,6 +1585,8 @@ lints/try
 lints/try-close-of-type-variables
 lints/try-initializers
 lints/try-nested-classes
+lints/unchecked-anonymous-constructors
+lints/unchecked-argument-branches
 lints/unchecked-call-declared-params
 lints/unchecked-cast-captured
 lints/unchecked-constructor-position

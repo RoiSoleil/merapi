@@ -423,6 +423,9 @@ impl Attr<'_, '_> {
                             .map(|m| m.flags.contains(Flags::VARARGS))
                     })
                     .unwrap_or(false);
+                if varargs {
+                    self.warn_anonymous_varargs(&param_types, &param_types, at);
+                }
                 let info = AnonInfo {
                     superclass: Some(this_ty.clone()),
                     interfaces: Vec::new(),

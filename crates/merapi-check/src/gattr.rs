@@ -22,6 +22,15 @@ impl Attr<'_, '_> {
         self.warn_where(category, key, at, args, "");
     }
 
+    pub(crate) fn warn_unchecked_result(&mut self, node: &SyntaxNode, found: &Type, req: &Type) {
+        self.warn_unchecked_assign(self.span_of(node), found, req);
+        let parens = node.ancestors().skip(1);
+        let parens = parens.take_while(|p| p.kind() == merapi_syntax::SyntaxKind::PAREN_EXPR);
+        for paren in parens.filter(|_| !self.syms().ecj).collect::<Vec<_>>() {
+            self.warn_unchecked_assign(self.span_of(&paren), found, req);
+        }
+    }
+
     pub fn warn_unchecked_assign(&mut self, at: Span, found: &Type, req: &Type) {
         if self.cx.sources.options.ecj.active {
             let mut captures = 0u32;
@@ -318,21 +327,67 @@ impl Attr<'_, '_> {
         }
     }
 
-    pub(crate) fn unchecked_constructor_span(&self, at: Span) -> Span {
-        use merapi_syntax::SyntaxKind::{ARG_LIST, CLASS_BODY, METHOD_CALL, NEW_EXPR};
-        if self.cx.sources.options.ecj.active {
-            return at;
-        }
+    pub(crate) fn constructor_call(&self, at: Span) -> Option<SyntaxNode> {
+        use merapi_syntax::SyntaxKind::{ENUM_CONSTANT, METHOD_CALL, NEW_EXPR};
         let root = self.cx.sources.root(self.cx.scope.file_index);
         let token = root
             .syntax()
             .token_at_offset(at.range.start())
             .right_biased();
-        let call = token.and_then(|t| {
+        token.and_then(|t| {
             t.parent_ancestors()
-                .find(|n| matches!(n.kind(), METHOD_CALL | NEW_EXPR))
+                .find(|n| matches!(n.kind(), METHOD_CALL | NEW_EXPR | ENUM_CONSTANT))
+        })
+    }
+
+    fn anonymous_call(&self, at: Span) -> Option<(bool, SyntaxNode)> {
+        let call = self.constructor_call(at)?;
+        let is_body = |c: &SyntaxNode| c.kind() == merapi_syntax::SyntaxKind::CLASS_BODY;
+        let body = call.children().find(is_body)?;
+        let new = ast::NewExpr::cast(call);
+        Some((new.is_some_and(|n| crate::infer::new_is_diamond(&n)), body))
+    }
+
+    pub(crate) fn warn_anonymous_varargs(&mut self, params: &[Type], applied: &[Type], at: Span) {
+        use merapi_syntax::SyntaxKind::{CLASS_BODY, ENUM_CONSTANT};
+        if self.syms().ecj {
+            return;
+        }
+        let Some(Type::Array(elem)) = params.last() else {
+            return;
+        };
+        let call = self.constructor_call(at);
+        let body = call.and_then(|c| match c.kind() {
+            ENUM_CONSTANT => Some(c),
+            _ => c.children().find(|c| c.kind() == CLASS_BODY),
         });
-        let Some(call) = call else {
+        let Some(body) = body.filter(|_| !self.types().is_reifiable(elem)) else {
+            return;
+        };
+        let body_at = self.span_at(start(&body), &body);
+        let array = applied.last().filter(|p| !self.types().is_reifiable(p));
+        let array = array.map(|p| self.display(p));
+        let elem = (**elem).clone();
+        let shown = self.numbered(std::slice::from_ref(&elem), || {
+            let clause = self.where_clause(std::slice::from_ref(&elem));
+            format!("{}{clause}", self.display(&elem))
+        });
+        let name = format!("x{}", params.len() - 1);
+        let key = messages::UNCHECKED_VARARGS_NON_REIFIABLE;
+        self.warn("unchecked", key, body_at, &[shown, name]);
+        if let Some(array) = array.filter(|_| self.varargs_call) {
+            let key = messages::UNCHECKED_GENERIC_ARRAY_CREATION;
+            self.warn("unchecked", key, at, &[array]);
+        }
+    }
+
+    pub(crate) fn unchecked_constructor_span(&self, at: Span) -> Span {
+        use merapi_syntax::SyntaxKind::{ARG_LIST, CLASS_BODY, ENUM_CONSTANT, METHOD_CALL};
+        if self.cx.sources.options.ecj.active {
+            return at;
+        }
+        let call = self.constructor_call(at);
+        let Some(call) = call.filter(|c| c.kind() != ENUM_CONSTANT) else {
             return at;
         };
         let part = match call.kind() {
@@ -343,6 +398,17 @@ impl Attr<'_, '_> {
             Some(part) => self.span_at(start(&part), &part),
             None => at,
         }
+    }
+
+    fn applied_arg_list(&self, args: &[crate::ir::Expr]) -> String {
+        use crate::ir::ExprKind;
+        let javac = !self.syms().ecj;
+        let shown = |a: &crate::ir::Expr| match a.kind {
+            ExprKind::Conditional { .. } | ExprKind::Switch { .. } if javac => self.arg_capture(a),
+            _ => self.shown_type(a),
+        };
+        let types: Vec<Type> = args.iter().map(shown).collect();
+        self.types().display_list(&types)
     }
 
     pub fn check_call_args(
@@ -455,14 +521,33 @@ impl Attr<'_, '_> {
             }
         }
 
+        let warned = !param_missing
+            && (!unchecked.is_empty() || cand.unchecked_targs || cand.unchecked_infer);
+        let creation = (warned && !self.syms().ecj && cand.name.as_str() == "<init>")
+            .then(|| self.anonymous_call(at))
+            .flatten();
+        let anonymous = creation
+            .as_ref()
+            .filter(|(diamond, _)| !diamond)
+            .and_then(|(_, body)| {
+                let index = self.cx.sources.class_at(self.cx.scope.file_index, body)?;
+                let info = self.model().method(cand.method?)?;
+                Some((
+                    info.type_params.is_empty(),
+                    self.cx.sources.classes()[index].id,
+                ))
+            });
         if unchecked.is_empty()
             && !param_missing
             && !cand.unchecked_targs
             && cand.unchecked_infer
-            && let Some(declared) = cand
-                .method
-                .and_then(|m| self.model().method(m))
-                .map(|m| m.params.to_vec())
+            && let Some(declared) =
+                cand.method
+                    .and_then(|m| self.model().method(m))
+                    .map(|m| match anonymous {
+                        Some((true, _)) => cand.params.to_vec(),
+                        _ => m.params.to_vec(),
+                    })
         {
             let (ctor, name, javac_name) = self.invocation_names(cand);
             let mentioned: Vec<Type> = declared
@@ -479,17 +564,26 @@ impl Attr<'_, '_> {
                 let found = if args.is_empty() {
                     "no arguments".to_string()
                 } else {
-                    self.arg_list(args)
+                    self.applied_arg_list(args)
                 };
                 (required, found, self.where_clause(&mentioned))
             });
-            let at = match ctor {
+            let at = match ctor && creation.is_none() {
                 true => self.unchecked_constructor_span(at),
                 false => at,
             };
             let kind = if ctor { "constructor" } else { "method" };
             let owner_kind = self.types().javac_kind_name(cand.owner).to_string();
-            let owner = self.types().class_symbol(cand.owner);
+            let owner = match &anonymous {
+                Some((_, class)) => {
+                    let name = self.model().class_name(*class).as_str().replace('/', ".");
+                    match self.syms().raw {
+                        true => format!("compiler.misc.anonymous.class: {name}"),
+                        false => format!("<anonymous {name}>"),
+                    }
+                }
+                None => self.types().class_symbol(cand.owner),
+            };
             self.warn_where(
                 "unchecked",
                 messages::UNCHECKED_METH_INVOCATION_APPLIED,
@@ -513,6 +607,10 @@ impl Attr<'_, '_> {
                 .filter(|_| !self.syms().ecj)
                 .and_then(|m| self.model().method(m))
                 .map(|m| m.params.to_vec())
+                .map(|declared| match anonymous {
+                    Some((true, _)) => cand.params.to_vec(),
+                    _ => declared,
+                })
                 .filter(|d| d.len() == cand.params.len());
             let (required, found, where_) = match &declared {
                 Some(declared) => {
@@ -530,7 +628,7 @@ impl Attr<'_, '_> {
                         let found = if args.is_empty() {
                             "no arguments".to_string()
                         } else {
-                            self.arg_list(args)
+                            self.applied_arg_list(args)
                         };
                         (required, found, self.where_clause(&mentioned))
                     })
@@ -544,18 +642,27 @@ impl Attr<'_, '_> {
                     if args.is_empty() {
                         "no arguments".to_string()
                     } else {
-                        self.arg_list(args)
+                        self.applied_arg_list(args)
                     },
                     String::new(),
                 ),
             };
-            let at = match ctor {
+            let at = match ctor && creation.is_none() {
                 true => self.unchecked_constructor_span(at),
                 false => at,
             };
             let kind = if ctor { "constructor" } else { "method" };
             let owner_kind = self.types().javac_kind_name(cand.owner).to_string();
-            let owner = self.types().class_symbol(cand.owner);
+            let owner = match &anonymous {
+                Some((_, class)) => {
+                    let name = self.model().class_name(*class).as_str().replace('/', ".");
+                    match self.syms().raw {
+                        true => format!("compiler.misc.anonymous.class: {name}"),
+                        false => format!("<anonymous {name}>"),
+                    }
+                }
+                None => self.types().class_symbol(cand.owner),
+            };
             self.warn_where(
                 "unchecked",
                 messages::UNCHECKED_METH_INVOCATION_APPLIED,
@@ -586,12 +693,29 @@ impl Attr<'_, '_> {
                 self.warn_unchecked_assign(at, &s, &shown_req);
             }
         }
+        if anonymous.is_none()
+            && let Some((true, body)) = &creation
+            && let Some(site) = ctx.site
+            && let Some(mt) = self.types().mt
+            && mt.is_raw(&mt.erasure(site))
+            && cand
+                .method
+                .and_then(|m| self.model().method(m))
+                .is_some_and(|m| m.params.iter().any(|p| mt.erasure(p) != *p))
+        {
+            let raw = mt.erasure(site);
+            let at = self.span_at(start(body), body);
+            self.warn_unchecked_call(cand, &raw, at);
+        }
+        self.varargs_call = phase == 3;
         if !self.syms().ecj
             && phase == 3
             && !param_missing
             && !cand.flags.contains(merapi_model::Flags::SAFE_VARARGS)
             && let Some(last) = cand.params.last()
             && !self.types().is_reifiable(last)
+            && (cand.name.as_str() != "<init>"
+                || !matches!(self.anonymous_call(at), Some((false, _))))
         {
             let shown = self.display(last);
             self.warn(

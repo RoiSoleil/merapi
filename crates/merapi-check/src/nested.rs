@@ -2050,6 +2050,9 @@ impl<'a> Attr<'a, '_> {
                         && m.descriptor == method.descriptor
                         && m.flags.contains(Flags::VARARGS)
                 });
+                if info.varargs {
+                    self.warn_anonymous_varargs(&info.ctor_params, &param_types, at);
+                }
                 info.super_ctor = Some(method);
                 info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
                 if info.super_has_outer
@@ -2127,6 +2130,9 @@ impl<'a> Attr<'a, '_> {
                     && m.descriptor == method.descriptor
                     && m.flags.contains(Flags::VARARGS)
             });
+            if info.varargs {
+                self.warn_anonymous_varargs(&info.ctor_params, &param_types, at);
+            }
             info.super_ctor = Some(method);
             info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
             if info.super_has_outer

@@ -1345,9 +1345,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let Some(captured) = via_capture {
             v.ty = captured;
         }
-        if self.is_unchecked_conversion(&v.ty, ret) {
-            let at = self.span_of(e.syntax());
-            self.warn_unchecked_assign(at, &v.ty, ret);
+        if self.is_unchecked_conversion(&v.ty, ret) && !self.checked_as_argument(e.syntax()) {
+            let inner = strip_parens(e);
+            self.warn_unchecked_result(inner.syntax(), &v.ty, ret);
         }
         self.coerce(v, ret)
     }
@@ -1500,7 +1500,21 @@ impl<'a, 'c> Attr<'a, 'c> {
         e
     }
 
+    pub(crate) fn checked_as_argument(&self, source: &merapi_syntax::SyntaxNode) -> bool {
+        if self.syms().ecj {
+            return false;
+        }
+        let (contexts, outermost) = Self::checked_source(source);
+        !contexts.is_empty() && outermost.parent().is_some_and(|p| p.kind() == ARG_LIST)
+    }
+
     fn check_contexts(source: &merapi_syntax::SyntaxNode) -> Vec<&'static str> {
+        Self::checked_source(source).0
+    }
+
+    fn checked_source(
+        source: &merapi_syntax::SyntaxNode,
+    ) -> (Vec<&'static str>, merapi_syntax::SyntaxNode) {
         let mut contexts = Vec::new();
         let mut node = source.clone();
         while let Some(parent) = node.parent() {
@@ -1543,7 +1557,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             contexts.push(context);
             node = outer;
         }
-        contexts
+        (contexts, node)
     }
 
     pub(crate) fn nested_context(&self, source: &merapi_syntax::SyntaxNode) -> bool {

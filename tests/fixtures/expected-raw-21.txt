@@ -1430,6 +1430,8 @@ lints/text-blocks
 lints/this-escape
 lints/try-close-of-type-variables
 lints/try-initializers
+lints/unchecked-anonymous-constructors
+lints/unchecked-argument-branches
 lints/unchecked-call-declared-params
 lints/unchecked-cast-captured
 lints/unchecked-constructor-position
