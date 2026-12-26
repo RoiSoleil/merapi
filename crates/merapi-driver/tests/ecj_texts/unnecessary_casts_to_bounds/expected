@@ -1,0 +1,68 @@
+true
+----------
+1. WARNING in A.java (at line 14)
+	boolean b = (Runnable & Serializable) o == null;
+	        ^
+The value of the local variable b is not used
+----------
+2. WARNING in A.java (at line 18)
+	<X> Supplier<Object> x(List<String> l) { return () -> (X) l; }
+	                                                      ^^^^^
+Type safety: Unchecked cast from List<String> to X
+----------
+3. WARNING in A.java (at line 19)
+	<X> Supplier<Object> y(C c) { return () -> (X) c; }
+	                                           ^^^^^
+Type safety: Unchecked cast from A.C to X
+----------
+4. WARNING in A.java (at line 19)
+	<X> Supplier<Object> y(C c) { return () -> (X) c; }
+	                                           ^^^^^
+Unnecessary cast from A.C to X
+----------
+5. WARNING in A.java (at line 21)
+	Object v = (X) l;
+	           ^^^^^
+Type safety: Unchecked cast from List<String> to X
+----------
+6. WARNING in A.java (at line 22)
+	v = (U) l;
+	    ^^^^^
+Type safety: Unchecked cast from List<String> to U
+----------
+7. WARNING in A.java (at line 23)
+	return switch (i) { case 1 -> (X) l; default -> v; };
+	                              ^^^^^
+Type safety: Unchecked cast from List<String> to X
+----------
+8. WARNING in A.java (at line 25)
+	<Y extends Comparable<String>> Object bound(I i, String[] a) { Object v = (Y) i; return v; }
+	                                                                          ^^^^^
+Type safety: Unchecked cast from A.I to Y
+----------
+9. WARNING in A.java (at line 26)
+	<N extends Number> Object number(I i) { Object v = (N) i; return v; }
+	                                                   ^^^^^
+Type safety: Unchecked cast from A.I to N
+----------
+10. WARNING in A.java (at line 26)
+	<N extends Number> Object number(I i) { Object v = (N) i; return v; }
+	                                                   ^^^^^
+Unnecessary cast from A.I to N
+----------
+11. WARNING in A.java (at line 27)
+	void overloads(String s, int i) { f((Object) s); h((long) i); }
+	                                    ^^^^^^^^^^
+Unnecessary cast from String to Object
+----------
+12. WARNING in A.java (at line 27)
+	void overloads(String s, int i) { f((Object) s); h((long) i); }
+	                                                   ^^^^^^^^
+Unnecessary cast from int to long
+----------
+13. WARNING in A.java (at line 30)
+	List.of((C) l.get(0), c);
+	        ^^^^^^^^^^^^
+Unnecessary cast from capture#2-of ? extends A.C to A.C
+----------
+13 problems (13 warnings)

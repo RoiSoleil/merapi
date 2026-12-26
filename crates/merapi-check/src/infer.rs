@@ -2167,15 +2167,22 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         let mut installed = Vec::new();
+        let generic = self.syms().ecj && !nested.is_empty() && self.ecj_generic_method(cand.method);
         for (k, i) in nested {
             if let std::collections::hash_map::Entry::Vacant(v) = self.nested_insts.entry(*k) {
                 v.insert(i.clone());
                 installed.push(*k);
+                if generic {
+                    self.ecj_generic_nested.insert(*k);
+                }
             }
         }
         self.reattribute_args(cand, phase, cargs, polys, expected_missing);
         for k in installed {
             self.nested_insts.remove(&k);
+            if generic {
+                self.ecj_generic_nested.remove(&k);
+            }
         }
     }
 

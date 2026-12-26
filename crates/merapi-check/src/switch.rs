@@ -496,6 +496,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn yield_to(&mut self, e: &ast::Expr, target: &Type) -> Expr {
+        if self.syms().ecj {
+            self.ecj_expect(e, target);
+        }
         let inner = crate::lambda::strip_parens(e);
         let functional = crate::lambda::is_functional_expr(&inner);
         let v = self.expr_targeted(e, target);

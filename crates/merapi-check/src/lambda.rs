@@ -1292,6 +1292,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn lambda_return_value(&mut self, e: &ast::Expr, ret: &Type) -> Expr {
+        if self.syms().ecj {
+            self.ecj_expect(e, ret);
+        }
         let v = self.expr_targeted(e, ret);
         if matches!(v.ty, Type::Error) || matches!(ret, Type::Error) {
             return v;

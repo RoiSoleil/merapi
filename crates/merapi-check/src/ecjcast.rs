@@ -1,9 +1,10 @@
 use merapi_diag::Diagnostic;
 use merapi_model::{ClassId, MethodId, ModuleId, PrimitiveType, Type, Wildcard};
-use merapi_span::Span;
+use merapi_span::{Span, TextSize};
 use merapi_syntax::SyntaxKind::{self, *};
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
+use merapi_types::{ArgType, Instantiation, Phase, Target};
 
 use crate::attr::{Attr, start};
 use crate::generics::TypeOps;
@@ -256,6 +257,7 @@ fn context(outer: &SyntaxNode) -> Context {
             }
         }
         SWITCH_RULE | YIELD_STMT => Context::Returned,
+        EXPR_STMT if p.parent().is_some_and(|r| r.kind() == SWITCH_RULE) => Context::Returned,
         _ => Context::Own,
     }
 }
@@ -304,12 +306,26 @@ impl Attr<'_, '_> {
         }
     }
 
+    fn ecj_bounded_by_object(&self, t: &Type) -> bool {
+        match t {
+            Type::TypeVar(v) => self.model().type_var_info(*v).is_some_and(|info| {
+                let class = info.class_bound.as_ref();
+                class.is_none_or(|b| self.ecj_bounded_by_object(b))
+            }),
+            _ => t.class_id() == Some(self.syms().object),
+        }
+    }
+
     fn ecj_ref_tagged(&self, s: &Type, t: &Type, leaf: &Type) -> bool {
         let types = self.types();
         match (s, t) {
             (Type::Null, _) => true,
+            (Type::Class(c), Type::Class(o)) if o.class == self.syms().object => {
+                types.is_interface(c.class) || !Self::ecj_parameterized(s)
+            }
             (_, Type::Intersection(i)) => {
-                i.components.iter().any(|c| self.ecj_ref_tagged(s, c, leaf))
+                let mut components = i.explicit_components().iter();
+                components.any(|c| self.ecj_ref_tagged(s, c, leaf))
             }
             (Type::Array(_), _) if types.is_same_type(s, t) => true,
             (Type::Array(se), Type::Array(te)) => {
@@ -320,6 +336,7 @@ impl Attr<'_, '_> {
                 }
             }
             (Type::Array(_), Type::Class(c)) => c.class == self.syms().object,
+            (Type::Array(_), Type::TypeVar(_)) => self.ecj_bounded_by_object(t),
             (Type::Array(_), _) => false,
             (Type::Intersection(i), _) => {
                 i.components.iter().any(|c| self.ecj_ref_tagged(c, t, leaf))
@@ -331,6 +348,9 @@ impl Attr<'_, '_> {
                 types.is_same_type(&m, t)
                     && types.is_same_type(&m, leaf)
                     && (!Self::ecj_parameterized(s) || types.is_same_type(s, t))
+            }
+            (Type::Class(c), Type::TypeVar(_)) => {
+                types.is_interface(c.class) && self.ecj_bounded_by_object(t)
             }
             _ => types.is_same_type(s, t) && types.is_same_type(t, leaf),
         }
@@ -371,7 +391,7 @@ impl Attr<'_, '_> {
                     .join(" & ")
             }
             _ => {
-                let s = crate::unused::Short(self.model()).short_type(t);
+                let s = self.ecj_captured_type(t);
                 if s.is_empty() { self.display(t) } else { s }
             }
         }
@@ -437,6 +457,8 @@ impl Attr<'_, '_> {
             return;
         }
         let pos = start(node);
+        let captured = self.types().mt.map(|mt| mt.capture(inner));
+        let inner = captured.as_ref().unwrap_or(inner);
         let expected = self.ecj_expected.remove(&pos);
         let outer = outermost_paren(node);
         let at = Span::new(self.cx.file, crate::unused::trimmed_range(&outer));
@@ -458,8 +480,13 @@ impl Attr<'_, '_> {
                     .and_then(|l| l.children().find_map(ast::Type::cast))
                     .is_some_and(|t| t.syntax().text().to_string().trim() == "var")
         });
-        let own_disabled =
-            disabled || functional || (var_local && !self.types().is_same_type(inner, target));
+        let tested = outer
+            .parent()
+            .is_some_and(|p| p.kind() == INSTANCEOF_EXPR && Self::ecj_parameterized(inner));
+        let own_disabled = tested
+            || disabled
+            || functional
+            || (var_local && !self.types().is_same_type(inner, target));
         let ctx = context(&outer);
         let own = |a: &Self| {
             note.tagged
@@ -490,9 +517,8 @@ impl Attr<'_, '_> {
             }
             Context::LambdaReturn => {
                 if note.tagged
-                    && self
-                        .types()
-                        .is_same_type(inner, expected.as_ref().unwrap_or(target))
+                    && let Some(e) = &expected
+                    && self.types().is_same_type(inner, e)
                 {
                     self.ecj_unnecessary(&note);
                 }
@@ -633,7 +659,7 @@ impl Attr<'_, '_> {
             }
             let al = lu.map_or(&l2, |n| &n.inner).clone();
             let ar = ru.map_or(&r2, |n| &n.inner).clone();
-            let needed = |a: &Type, b: &Type| Self::ecj_parameterized(a) && b.is_primitive();
+            let needed = |a: &Type, b: &Type| Self::ecj_parameterized(a) && base(b);
             if needed(&al, &ar) || needed(&ar, &al) {
                 return;
             }
@@ -785,12 +811,14 @@ impl Attr<'_, '_> {
         &mut self,
         receiver: Option<&ast::Expr>,
         site: Option<&Type>,
+        at: TextSize,
         name: &str,
         targs: Option<&[Type]>,
         list: Option<ast::ArgList>,
         cands: &[Cand],
         cand: &Cand,
         args: &[Expr],
+        types: &[ArgType<'_>],
     ) {
         if let Some(recv) = receiver
             && let Some(note) = self.ecj_cast_of(recv.syntax())
@@ -861,10 +889,34 @@ impl Attr<'_, '_> {
         if cand.infer || cand.method.is_none() {
             return;
         }
-        let Selection::Found(index, _) = self.select(cands, &alt) else {
+        let created = match site {
+            Some(site @ Type::Class(c)) if name == "<init>" => {
+                Some(self.ctor_candidates_for(site, c.class, None, false).0)
+            }
+            _ => None,
+        };
+        let cands = created.as_deref().map_or(cands, |c| c);
+        let Selection::Found(index, selected) = self.select(cands, &alt) else {
             return;
         };
-        if cands[index].method != cand.method {
+        let base = &cands[index];
+        if base.method != cand.method {
+            return;
+        }
+        let rival = |c: &Cand| {
+            c.infer
+                && c.method != cand.method
+                && (c.params.len() == args.len() || c.varargs && cand.varargs)
+                && self.ecj_applicable(site, c, &alt, &notes, types, selected)
+        };
+        if cands.iter().any(rival) || created.is_some() && cand.unchecked_infer {
+            return;
+        }
+        if self.ecj_generic_method(base.method)
+            && (self.ecj_generic_nested.contains(&u32::from(at))
+                || nodes.iter().any(crate::lambda::is_functional_expr)
+                || !self.ecj_same_type_arguments(site, base, cand, &alt, &notes, types))
+        {
             return;
         }
         if cand.varargs && cand.params.len() == args.len() {
@@ -900,6 +952,89 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub(crate) fn ecj_generic_method(&self, method: Option<MethodId>) -> bool {
+        let method = method.and_then(|m| self.model().method(m));
+        method.is_some_and(|m| !m.type_params.is_empty())
+    }
+
+    fn ecj_applicable(
+        &self,
+        site: Option<&Type>,
+        cand: &Cand,
+        args: &[Expr],
+        casts: &[Option<EcjCast>],
+        types: &[ArgType<'_>],
+        last: u8,
+    ) -> bool {
+        types.len() != args.len()
+            || self
+                .ecj_instantiation(site, cand, args, casts, types, last)
+                .is_some()
+    }
+
+    fn ecj_instantiation<'d>(
+        &self,
+        site: Option<&Type>,
+        base: &Cand,
+        args: &[Expr],
+        casts: &[Option<EcjCast>],
+        types: &[ArgType<'d>],
+        last: u8,
+    ) -> Option<Instantiation<'d>> {
+        let (site, mt, m) = (site?, self.types().mt?, base.method?);
+        if types.len() != args.len() {
+            return None;
+        }
+        let site = mt.capture(site);
+        let uncast = casts.iter().zip(args).zip(types);
+        let types: Vec<ArgType<'d>> = uncast
+            .map(|((cast, arg), ty)| match cast {
+                Some(_) => ArgType::Standalone(arg.ty.clone()),
+                None => ty.clone(),
+            })
+            .collect();
+        Phase::ALL.into_iter().take(last.into()).find_map(|phase| {
+            let tried = !phase.varargs() || base.varargs;
+            tried
+                .then(|| mt.check_method(&site, m, &types, None, phase, Target::None))?
+                .ok()
+        })
+    }
+
+    fn ecj_same_type_arguments(
+        &self,
+        site: Option<&Type>,
+        base: &Cand,
+        cand: &Cand,
+        args: &[Expr],
+        casts: &[Option<EcjCast>],
+        types: &[ArgType<'_>],
+    ) -> bool {
+        let info = base.method.and_then(|m| self.model().method(m));
+        let captured = casts.iter().zip(args).enumerate().any(|(i, (cast, arg))| {
+            let Some(info) = info.filter(|_| cast.is_some() && matches!(arg.ty, Type::Captured(_)))
+            else {
+                return false;
+            };
+            let variable = info
+                .params
+                .get(i)
+                .filter(|t| matches!(t, Type::TypeVar(v) if info.type_params.contains(v)));
+            variable.is_some_and(|v| info.params.iter().filter(|p| *p == v).count() == 1)
+        });
+        if captured {
+            return false;
+        }
+        match self.ecj_instantiation(site, base, args, casts, types, 3) {
+            Some(Instantiation::Done(i)) => {
+                i.unchecked == cand.unchecked_infer
+                    && i.method_type.params[..] == cand.params[..]
+                    && (i.unchecked || i.method_type.ret == cand.ret)
+            }
+            _ => false,
+        }
+    }
+
     fn ecj_receiver_cast(
         &mut self,
         note: &EcjCast,
@@ -910,19 +1045,25 @@ impl Attr<'_, '_> {
     ) {
         let inner = &note.inner;
         let owner = cand.owner;
-        let Some(class): Option<ClassId> = self.types().erasure(inner).class_id() else {
+        let class = match inner {
+            Type::Array(_) => self.syms().object,
+            _ => match self.types().erasure(inner).class_id() {
+                Some(class) => class,
+                None => return,
+            },
+        };
+        let target = self.types().mt.map(|mt| mt.capture(&note.target));
+        let declaring = target.and_then(|t| self.types().as_super(&t, owner));
+        let Some(declaring) = declaring.filter(|d| self.ecj_compatible(inner, d)) else {
             return;
         };
-        if self.types().as_super(inner, owner).is_none() {
-            return;
-        }
         let generic = |c: ClassId| {
             self.model()
                 .complete(c)
                 .is_ok_and(|i| !i.type_params.is_empty())
         };
         if matches!(inner, Type::Class(c) if c.args.is_empty() && generic(c.class))
-            && generic(owner)
+            && Self::ecj_parameterized(&declaring)
         {
             return;
         }
@@ -1183,7 +1324,9 @@ impl Attr<'_, '_> {
         };
         let range = crate::unused::trimmed_range(node.syntax());
         let mut d = Diagnostic::warning(key).at(Span::new(self.cx.file, range));
-        d.args = vec![self.ecj_captured_type(&argument), method, receiver];
+        let captured = self.types().mt.map(|mt| mt.capture(&argument));
+        let argument = self.ecj_captured_type(captured.as_ref().unwrap_or(&argument));
+        d.args = vec![argument, method, receiver];
         self.diags.push(d);
     }
 

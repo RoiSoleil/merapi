@@ -1,0 +1,153 @@
+true
+----------
+1. WARNING in A.java (at line 109)
+	new D<>((Object) raw);
+	        ^^^^^^^^^^^^
+Unnecessary cast from List to Object
+----------
+2. WARNING in A.java (at line 112)
+	L.dobj(new D<>((Number) i));
+	               ^^^^^^^^^^
+Unnecessary cast from Integer to Number
+----------
+3. WARNING in A.java (at line 115)
+	new D<>((Integer) k);
+	        ^^^^^^^^^^^
+Unnecessary cast from int to Integer
+----------
+4. WARNING in A.java (at line 118)
+	L.dobj(new D<>((Object) i));
+	               ^^^^^^^^^^
+Unnecessary cast from Integer to Object
+----------
+5. WARNING in A.java (at line 121)
+	var z = new D<>((Number) i);
+	                ^^^^^^^^^^
+Unnecessary cast from Integer to Number
+----------
+6. WARNING in A.java (at line 124)
+	Supplier<Object> z = () -> (List<String>) o;
+	                           ^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to List<String>
+----------
+7. WARNING in A.java (at line 127)
+	Supplier<Object> z = () -> (Comparable<String>) q;
+	                           ^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from CharSequence to Comparable<String>
+----------
+8. WARNING in A.java (at line 130)
+	L.p(new D<>((CharSequence) s));
+	            ^^^^^^^^^^^^^^^^
+Unnecessary cast from String to CharSequence
+----------
+9. WARNING in A.java (at line 133)
+	Object z = new D<>((List<String>) al);
+	                   ^^^^^^^^^^^^^^^^^
+Unnecessary cast from ArrayList<String> to List<String>
+----------
+10. WARNING in A.java (at line 136)
+	L.p(new D<>((List<String>) raw));
+	            ^^^^^^^^^^^^^^^^^^
+Unnecessary cast from List to List<String>
+----------
+11. WARNING in A.java (at line 139)
+	cs.contains((String[]) o);
+	            ^^^^^^^^^^^^
+Unnecessary cast from Object to String[]
+----------
+12. WARNING in A.java (at line 139)
+	cs.contains((String[]) o);
+	            ^^^^^^^^^^^^
+Unlikely argument type String[] for contains(Object) on a Collection<String>
+----------
+13. WARNING in A.java (at line 142)
+	L.d2(o, (Number) k);
+	        ^^^^^^^^^^
+Unnecessary cast from int to Number
+----------
+14. WARNING in A.java (at line 145)
+	L.d2((Object) ls, o);
+	     ^^^^^^^^^^^
+Unnecessary cast from List<String> to Object
+----------
+15. WARNING in A.java (at line 148)
+	o = (K) g;
+	    ^^^^^
+Unnecessary cast from K to K
+----------
+16. WARNING in A.java (at line 151)
+	L.cl(String.class, (Number) o);
+	                   ^^^^^^^^^^
+Unnecessary cast from Object to Number
+----------
+17. WARNING in A.java (at line 154)
+	L.dobj(L.free((Number) i));
+	              ^^^^^^^^^^
+Unnecessary cast from Integer to Number
+----------
+18. WARNING in A.java (at line 157)
+	D<Object> z = new D<>((Integer) o);
+	                      ^^^^^^^^^^^
+Unnecessary cast from Object to Integer
+----------
+19. WARNING in A.java (at line 160)
+	var z = L.free((CharSequence) s);
+	               ^^^^^^^^^^^^^^^^
+Unnecessary cast from String to CharSequence
+----------
+20. WARNING in A.java (at line 163)
+	l.take(L.d((Integer) o));
+	           ^^^^^^^^^^^
+Unnecessary cast from Object to Integer
+----------
+21. WARNING in A.java (at line 166)
+	raw.add((List<String>) ls);
+	        ^^^^^^^^^^^^^^^^^
+Unnecessary cast from List<String> to List<String>
+----------
+22. WARNING in A.java (at line 169)
+	Optional.of((Integer) k).get();
+	            ^^^^^^^^^^^
+Unnecessary cast from int to Integer
+----------
+23. WARNING in A.java (at line 172)
+	D<Object> z = new D<>((Object) ls);
+	                      ^^^^^^^^^^^
+Unnecessary cast from List<String> to Object
+----------
+24. WARNING in A.java (at line 175)
+	Object z = (K) o;
+	           ^^^^^
+Unnecessary cast from Object to K
+----------
+25. WARNING in A.java (at line 178)
+	Objects.equals((Collection<String>) cs, s);
+	               ^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Collection<String> to Collection<String>
+----------
+26. INFO in A.java (at line 178)
+	Objects.equals((Collection<String>) cs, s);
+	                                        ^
+Unlikely argument type for equals(): String seems to be unrelated to Collection<String>
+----------
+27. WARNING in A.java (at line 181)
+	Optional.of((K) g).get();
+	            ^^^^^
+Unnecessary cast from K to K
+----------
+28. WARNING in A.java (at line 184)
+	L.dg(new D<>((Integer) i));
+	             ^^^^^^^^^^^
+Unnecessary cast from Integer to Integer
+----------
+29. WARNING in A.java (at line 187)
+	new D<Object>((Object) o);
+	              ^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+30. WARNING in A.java (at line 190)
+	new D<Object>((Integer) i);
+	              ^^^^^^^^^^^
+Unnecessary cast from Integer to Integer
+----------
+30 problems (0 errors, 29 warnings, 1 info)

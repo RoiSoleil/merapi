@@ -4289,12 +4289,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.ecj_call_casts(
                 receiver_node.as_ref(),
                 Some(&site_ty),
+                pos,
                 &name,
                 targs.as_deref(),
                 args_node.clone(),
                 &cands,
                 &cand,
                 &args,
+                &cargs.types,
             );
         }
         if !(self.cx.sources.options.ecj.active
@@ -8271,13 +8273,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if self.cx.sources.options.ecj.active {
                     self.ecj_call_casts(
                         None,
-                        None,
+                        Some(&created),
+                        pos,
                         "<init>",
                         targs,
                         arg_list.clone(),
                         &cands,
                         &cand,
                         &args,
+                        &cargs.types,
                     );
                 }
                 if !ecj_args_bail {
