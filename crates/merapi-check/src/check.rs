@@ -4002,7 +4002,9 @@ impl Cycles<'_> {
 }
 
 pub fn ecj_cyclic_constructors(cx: &crate::attr::ClassCx<'_>, unit: &ClassUnit) -> Vec<Diagnostic> {
-    let (calls, _) = constructor_calls(unit);
+    let feature = crate::features::Feature::FlexibleConstructors;
+    let flexible = feature.allowed_in(cx.sources.options.source);
+    let (calls, _) = constructor_calls(unit, if flexible { usize::MAX } else { 1 });
     let next = |d: Symbol| calls.iter().find(|(c, _, _)| *c == d).map(|(_, n, _)| *n);
     let model = cx.model;
     let short = crate::unused::Short(model);
@@ -4036,7 +4038,7 @@ pub fn ecj_cyclic_constructors(cx: &crate::attr::ClassCx<'_>, unit: &ClassUnit) 
 
 type ConstructorCalls = Vec<(Symbol, Symbol, TextSize)>;
 
-fn constructor_calls(unit: &ClassUnit) -> (ConstructorCalls, FxHashSet<Symbol>) {
+fn constructor_calls(unit: &ClassUnit, searched: usize) -> (ConstructorCalls, FxHashSet<Symbol>) {
     let mut calls: Vec<(Symbol, Symbol, TextSize)> = Vec::new();
     let mut acyclic = FxHashSet::default();
     for m in &unit.methods {
@@ -4046,12 +4048,15 @@ fn constructor_calls(unit: &ClassUnit) -> (ConstructorCalls, FxHashSet<Symbol>) 
         let call = m
             .body
             .as_ref()
-            .and_then(|b| b.stmts.first())
-            .and_then(|first| match &first.kind {
+            .and_then(|b| {
+                let mut searched = b.stmts.iter().take(searched);
+                searched.find(|s| crate::lower::is_super_call(s))
+            })
+            .and_then(|call| match &call.kind {
                 StmtKind::Expr(Expr {
                     kind: ExprKind::Invoke { method, .. },
                     ..
-                }) => Some((method.descriptor, first.pos)),
+                }) => Some((method.descriptor, call.pos)),
                 _ => None,
             });
         match call {
@@ -4065,7 +4070,8 @@ fn constructor_calls(unit: &ClassUnit) -> (ConstructorCalls, FxHashSet<Symbol>) 
 }
 
 pub fn cyclic_constructors(unit: &ClassUnit, javac: u32) -> Vec<Diagnostic> {
-    let (calls, acyclic) = constructor_calls(unit);
+    let searched = if javac < 22 { 1 } else { usize::MAX };
+    let (calls, acyclic) = constructor_calls(unit, searched);
     let mut c = Cycles {
         declared: match javac < 21 && !calls.is_empty() {
             true => {

@@ -72,6 +72,7 @@ basic/constant-field-receiver
 basic/constant-left-operands
 basic/constant-true-assert-dropped
 basic/constants
+basic/constructor-prologue-calls
 basic/constructor-reference-obscured-type
 basic/control-flow
 basic/covariant-intersection-iterator
@@ -830,6 +831,7 @@ errors/conditional-raw-branch-wildcard
 errors/constant-expression-super-qualified
 errors/constant-field-case-label
 errors/constant-without-value
+errors/constructor-prologue-cycle
 errors/constructor-reference-not-a-type
 errors/constructor-reference-types
 errors/constructor-without-body

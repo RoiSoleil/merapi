@@ -27954,3 +27954,19 @@ fn ecj_checks_the_services_of_a_module() {
         ]
     );
 }
+
+#[test]
+fn ecj_finds_the_constructor_call_after_a_prologue() {
+    let unit = |body: &str| {
+        format!(
+            "class A {{ static void p(int i) {{ }} A(int i) {{ p(i); {body} }} A(int i, int j) {{ }} }}"
+        )
+    };
+    let args = ["-25", "-warn:none"];
+    let Some(found) = ecj_problems(&[("A.java", &unit("this(i, 1);"))], &args) else {
+        return;
+    };
+    assert!(found.is_empty(), "{found:?}");
+    let found = ecj_problems(&[("A.java", &unit("this(i);"))], &args).unwrap();
+    assert_eq!(found, ["Recursive constructor invocation A(int)"]);
+}
