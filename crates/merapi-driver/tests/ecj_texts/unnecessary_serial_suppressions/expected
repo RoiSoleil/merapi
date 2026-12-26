@@ -1,0 +1,28 @@
+true
+----------
+1. WARNING in A.java (at line 5)
+	@SuppressWarnings({ "serial", "RedundantSuppression" })
+	                    ^^^^^^^^
+Unnecessary @SuppressWarnings("serial")
+----------
+2. WARNING in A.java (at line 5)
+	@SuppressWarnings({ "serial", "RedundantSuppression" })
+	                              ^^^^^^^^^^^^^^^^^^^^^^
+Unsupported @SuppressWarnings("RedundantSuppression")
+----------
+3. WARNING in A.java (at line 7)
+	@SuppressWarnings("serial")
+	                  ^^^^^^^^
+Unnecessary @SuppressWarnings("serial")
+----------
+4. WARNING in A.java (at line 10)
+	@SuppressWarnings("serial")
+	                  ^^^^^^^^
+Unnecessary @SuppressWarnings("serial")
+----------
+5. WARNING in A.java (at line 16)
+	@SuppressWarnings("serial")
+	                  ^^^^^^^^
+Unnecessary @SuppressWarnings("serial")
+----------
+5 problems (5 warnings)

@@ -952,6 +952,9 @@ impl Attr<'_, '_> {
             };
             self.warn("serial", lm::MISSING_SVUID, at, std::slice::from_ref(&name));
         }
+        if self.syms().ecj {
+            return;
+        }
         let spf = info
             .fields
             .iter()
