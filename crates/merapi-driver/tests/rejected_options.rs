@@ -21,6 +21,23 @@ fn run(mode: &str, args: &[&str]) -> Option<(Option<i32>, String)> {
         b"\xef\xbb\xbfclass BadBom { int x = \"\"; }\n",
     );
     write("bom-args", b"\xef\xbb\xbf-d out\nBom.java");
+    write("Mac.java", b"class Mac {\n    char c = '\x8e';\n}\n");
+    write("Dos.java", b"class Dos {\n    char c = '\x82';\n}\n");
+    write(
+        "Jis.java",
+        b"class Jis {\n    char c = '\x1b$B$\"\x1b(B';\n}\n",
+    );
+    let wide = "class Wide {\n    char c = '\u{e9}';\n}\n";
+    let big: Vec<u8> = wide
+        .chars()
+        .flat_map(|c| u32::from(c).to_be_bytes())
+        .collect();
+    write("Wide.java", &big);
+    let marked: Vec<u8> = "\u{feff}class Marked {}\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    write("Marked.java", &marked);
     let services = "META-INF/services/javax.annotation.processing.Processor";
     std::fs::create_dir_all(work.path().join("svc/META-INF/services")).unwrap();
     write(&format!("svc/{services}"), b"p.Missing\n");
@@ -227,4 +244,22 @@ fn ecj_skips_the_utf8_byte_order_mark() {
     let (code, text) = run("javac", &["Bom.java"]).unwrap();
     assert_eq!(code, Some(1));
     assert!(text.contains("illegal character: '\\ufeff'"), "{text}");
+}
+
+#[test]
+fn reads_the_charsets_of_java() {
+    for (charset, file) in [
+        ("x-UTF-16LE-BOM", "Marked.java"),
+        ("UTF-32", "Wide.java"),
+        ("IBM850", "Dos.java"),
+        ("x-MacRoman", "Mac.java"),
+        ("ISO-2022-JP", "Jis.java"),
+    ] {
+        for mode in ["ecj", "javac"] {
+            let Some((code, text)) = run(mode, &["-encoding", charset, file]) else {
+                return;
+            };
+            assert_eq!(code, Some(0), "{mode} {charset}\n{text}");
+        }
+    }
 }
