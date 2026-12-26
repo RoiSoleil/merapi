@@ -677,7 +677,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn method_tvars(&self, m: Option<merapi_model::MethodId>) -> Vec<Type> {
+    pub(crate) fn method_tvars(&self, m: Option<merapi_model::MethodId>) -> Vec<Type> {
         m.and_then(|m| self.model().method(m))
             .map(|i| i.type_params.iter().map(|v| Type::TypeVar(*v)).collect())
             .unwrap_or_default()

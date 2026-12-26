@@ -3702,7 +3702,14 @@ impl Types<'_> {
                     .collect();
                 let found = match winners[..] {
                     [(only, _)] => Some(only),
-                    _ => self.ecj_inherited_winner(&winners),
+                    _ => {
+                        let params = |sig: &CallSig<'_>| {
+                            self.subst_all(sig.params.as_ref(), sig.member_from(), &sig.to)
+                        };
+                        let winners: Vec<_> =
+                            winners.iter().map(|&(m, sig)| (m, params(sig))).collect();
+                        self.ecj_inherited_winner(&winners)
+                    }
                 };
                 let abstracts = winners.iter().any(|&(m, _)| self.is_abstract(m));
                 match found {
@@ -4058,14 +4065,15 @@ impl Types<'_> {
         self.method_flags(m).contains(Flags::ABSTRACT)
     }
 
-    fn ecj_inherited_winner(&self, winners: &[(MethodId, &CallSig<'_>)]) -> Option<MethodId> {
-        'next: for &(current, sig) in winners {
+    pub fn ecj_inherited_winner(&self, winners: &[(MethodId, Vec<Type>)]) -> Option<MethodId> {
+        'next: for (current, params) in winners {
+            let current = *current;
             if self.is_abstract(current) {
                 continue;
             }
             let own = self.declared_type(current.class);
-            let params = self.subst_all(sig.params.as_ref(), sig.member_from(), &sig.to);
-            let checked = !sig.tvars.is_empty() || !exact_slice_eq(&params, sig.params.as_ref());
+            let info = self.model.method(current)?;
+            let checked = !info.type_params.is_empty() || !exact_slice_eq(params, &info.params);
             for &(next, _) in winners.iter().filter(|(m, _)| *m != current) {
                 if next.class == current.class {
                     return None;

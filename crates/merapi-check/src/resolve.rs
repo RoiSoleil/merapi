@@ -3953,6 +3953,12 @@ impl Attr<'_, '_> {
             }
             let applicable = &mut applicable[..len];
             sort_scope_order(cands, applicable);
+            if phase == 3
+                && self.syms().ecj
+                && let Some(winner) = self.ecj_varargs_winner(cands, applicable, k)
+            {
+                return Selection::Found(winner, phase);
+            }
             let mut best: Option<Pick> = None;
             for &m in applicable.iter() {
                 best = Some(match best {
@@ -3988,6 +3994,62 @@ impl Attr<'_, '_> {
             };
         }
         Selection::None
+    }
+
+    fn ecj_varargs_winner(&self, cands: &[Cand], applicable: &[usize], k: usize) -> Option<usize> {
+        let types = self.types().mt?;
+        let overridden = |o: usize| {
+            applicable.iter().any(|&m| {
+                let methods = cands[m].method.zip(cands[o].method);
+                methods.is_some_and(|(by, method)| {
+                    self.ecj_param_subsignature(by, method) || self.ecj_raw_parameters(by, method)
+                })
+            })
+        };
+        let visible = applicable.iter().copied().filter(|&o| !overridden(o));
+        let applicable: Vec<usize> = visible.collect();
+        let beats = |m: usize, o: usize| m == o || self.more_specific(&cands[m], &cands[o], 3, k);
+        let winners: Vec<usize> = applicable
+            .iter()
+            .copied()
+            .filter(|&m| applicable.iter().all(|&o| beats(m, o)))
+            .collect();
+        if let [only] = winners[..] {
+            return Some(only);
+        }
+        let known = winners
+            .iter()
+            .map(|&w| Some((cands[w].method?, cands[w].params.to_vec())));
+        let winner = types.ecj_inherited_winner(&known.collect::<Option<Vec<_>>>()?)?;
+        winners
+            .into_iter()
+            .find(|&w| cands[w].method == Some(winner))
+    }
+
+    fn ecj_raw_parameters(&self, method: MethodId, inherited: MethodId) -> bool {
+        let Some(types) = self.types().mt else {
+            return false;
+        };
+        if method.class == inherited.class
+            || !self.types().is_subclass(method.class, inherited.class)
+            || !self.method_tvars(Some(method)).is_empty()
+        {
+            return false;
+        }
+        fn leaf(t: &Type) -> &Type {
+            match t {
+                Type::Array(e) => leaf(e),
+                _ => t,
+            }
+        }
+        let site = types.declared_type(method.class);
+        let own = types.method_type(&site, method);
+        let other = types.method_type(&site, inherited);
+        own.params.len() == other.params.len()
+            && own.params.iter().zip(&other.params).all(|(a, b)| {
+                types.is_same_type(a, b) && !types.is_parameterized(leaf(a))
+                    || types.is_same_type(a, &types.erasure(b))
+            })
     }
 
     fn ecj_has_generic_parameter(&self, m: MethodId) -> bool {

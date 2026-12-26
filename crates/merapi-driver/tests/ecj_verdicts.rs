@@ -12468,3 +12468,45 @@ class A {
         &[(13, "Unhandled exception type IOException")],
     );
 }
+
+#[test]
+fn inherited_varargs_methods_which_are_not_generic_lose_like_ecj() {
+    check(
+        r#"import java.util.List;
+class C {
+ static class P {
+  String f(double... p) { return null; }
+  static String s(List... p) { return null; }
+  String x(String a, Integer... p) { return null; }
+ }
+ static class K extends P {
+  int f(List... p) { return 0; }
+  static int s(int... p) { return 0; }
+  int x(String a, List<?>... p) { return 0; }
+  int own() { return f(); }
+  String up() { return super.f(); }
+ }
+ interface J {
+  default String f(double... p) { return null; }
+  default int g(List<?>... p) { return 0; }
+ }
+ static class D implements J {
+  public int f(List... p) { return 0; }
+  public int g(List... p) { return 0; }
+  public int g(Object[]... p) { return 0; }
+ }
+ static class G<X> { String f(CharSequence... p) { return null; } }
+ static class H<X> extends G<X> { int f(Class<?>... p) { return 0; } }
+ void m() {
+  int a = new K().f();
+  int b = K.s();
+  int c = new K().x("a");
+  int d = new D().f();
+  int e = new H<String>().f();
+  new D().g();
+ }
+}
+"#,
+        &[(32, "The method g(List[]) is ambiguous for the type C.D")],
+    );
+}
