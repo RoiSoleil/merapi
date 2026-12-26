@@ -1500,6 +1500,8 @@ lints/overloads
 lints/path
 lints/path-manifest
 lints/path-order
+lints/polymorphic-cast
+lints/polymorphic-cast-release17
 lints/preview28-classfile
 lints/preview28-platform-classfile
 lints/preview28-platform-classfile-release

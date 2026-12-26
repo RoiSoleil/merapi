@@ -399,6 +399,7 @@ pub(crate) enum MissingKind {
     ExplicitCtor,
 }
 
+const ERASE_POLY_SIG_RETURN_TYPE: u32 = 24;
 const TYPE_TEST_WITHOUT_VARIABLE_SINCE: u32 = 26;
 pub(crate) const INTERFACE_OBJECT_METHODS_SINCE: u32 = 18;
 
@@ -8905,6 +8906,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         )
     }
 
+    fn polymorphic_cast(&self, value: &Expr) -> bool {
+        let options = &self.cx.sources.options;
+        let ExprKind::Invoke { method, .. } = &value.kind else {
+            return false;
+        };
+        if options.ecj.active || options.source >= ERASE_POLY_SIG_RETURN_TYPE {
+            return false;
+        }
+        let model = self.model();
+        let named = model.methods_named(method.owner, method.name.as_str());
+        let mut methods = named.into_iter().flatten().filter_map(|m| model.method(m));
+        methods.any(|m| m.flags.contains(Flags::SIGNATURE_POLYMORPHIC))
+    }
+
     fn polymorphic_signature(
         &mut self,
         cand: &crate::resolve::Cand,
@@ -9289,6 +9304,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && target.is_reference()
             && !crate::enter::mentions_unresolved_class(self.model(), &v.ty)
             && !crate::enter::mentions_unresolved_class(self.model(), &target)
+            && !self.polymorphic_cast(&v)
             && (self.types().is_castable_conv(&v.ty, &target)
                 == crate::generics::Conversion::Unchecked
                 || self.syms().ecj

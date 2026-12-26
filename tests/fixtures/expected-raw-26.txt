@@ -1458,6 +1458,8 @@ lints/overloads
 lints/path
 lints/path-manifest
 lints/path-order
+lints/polymorphic-cast
+lints/polymorphic-cast-release17
 lints/raw-enclosing-member-types
 lints/raw-member-types
 lints/rawtypes-class-argument
