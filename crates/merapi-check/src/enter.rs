@@ -14885,8 +14885,7 @@ fn ecj_malformed_param_extends(list: Option<ast::ParameterList>) -> bool {
 }
 
 pub fn is_unresolved_class(model: &Model, class: ClassId) -> bool {
-    matches!(model.source(class), ClassSource::Missing)
-        && !model.source_requested(model.class_name(class).as_str())
+    model.is_missing(class) && !model.source_requested(model.class_name(class).as_str())
 }
 
 pub fn is_binary_origin_class(model: &Model, class: ClassId) -> bool {
@@ -14935,7 +14934,7 @@ fn without_arguments(node: &SyntaxNode) -> merapi_span::TextRange {
     merapi_span::TextRange::new(whole.start(), end)
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn hierarchy_complete(model: &Model, class: ClassId) -> bool {
     model.hierarchy_known_complete(class) || first_hierarchy_check(model, class)
 }
@@ -14943,11 +14942,11 @@ pub(crate) fn hierarchy_complete(model: &Model, class: ClassId) -> bool {
 #[cold]
 #[inline(never)]
 fn first_hierarchy_check(model: &Model, class: ClassId) -> bool {
-    let complete = !is_binary_class(model, class);
-    if complete {
-        model.mark_hierarchy_complete(class);
+    if is_binary_class(model, class) {
+        return model.hierarchy_read_complete(class);
     }
-    complete
+    model.mark_hierarchy_complete(class);
+    true
 }
 
 pub(crate) fn is_binary_class(model: &Model, class: ClassId) -> bool {
@@ -15042,8 +15041,12 @@ pub(crate) fn javac_subtype_missing(
 
 pub(crate) fn javac_noncyclic_missing(model: &Model, class: ClassId) -> Vec<ClassId> {
     let mut out = Vec::new();
-    if is_binary_class(model, class) {
-        noncyclic_missing(model, class, &mut out, &mut FxHashSet::default());
+    if !model.header_known_complete(class) && is_binary_class(model, class) {
+        let mut seen = FxHashSet::default();
+        noncyclic_missing(model, class, &mut out, &mut seen);
+        if out.is_empty() {
+            model.mark_headers_complete(seen);
+        }
     }
     out
 }

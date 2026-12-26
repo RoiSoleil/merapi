@@ -158,7 +158,28 @@ struct PackageEntry {
     classes: OnceLock<Box<[Symbol]>>,
 }
 
-const HIERARCHY_WORDS: usize = 4096;
+const CLASS_SET_WORDS: usize = 4096;
+
+struct ClassSet(Box<[AtomicU64; CLASS_SET_WORDS]>);
+
+impl ClassSet {
+    fn new() -> ClassSet {
+        ClassSet(Box::new([const { AtomicU64::new(0) }; CLASS_SET_WORDS]))
+    }
+
+    #[inline(always)]
+    fn contains(&self, class: ClassId) -> bool {
+        self.0
+            .get((class.0 / u64::BITS) as usize)
+            .is_some_and(|word| word.load(Ordering::Relaxed) & (1 << (class.0 % u64::BITS)) != 0)
+    }
+
+    fn insert(&self, class: ClassId) {
+        if let Some(word) = self.0.get((class.0 / u64::BITS) as usize) {
+            word.fetch_or(1 << (class.0 % u64::BITS), Ordering::Relaxed);
+        }
+    }
+}
 
 struct ClassEntry {
     name: Symbol,
@@ -253,7 +274,9 @@ pub struct Model {
     hidden_packages: RwLock<FxHashMap<Symbol, bool>>,
     platform_packages: OnceLock<Box<[Symbol]>>,
     classes: AppendVec<ClassEntry>,
-    complete_hierarchies: Box<[std::sync::atomic::AtomicU64]>,
+    complete_hierarchies: ClassSet,
+    complete_headers: ClassSet,
+    found_classes: ClassSet,
     synthetic_type_vars: AppendVec<OnceLock<TypeVarInfo>>,
     class_ids: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     class_refs: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
@@ -557,7 +580,9 @@ impl Model {
             hidden_packages: RwLock::new(FxHashMap::default()),
             platform_packages: OnceLock::new(),
             classes: AppendVec::new(),
-            complete_hierarchies: (0..HIERARCHY_WORDS).map(|_| Default::default()).collect(),
+            complete_hierarchies: ClassSet::new(),
+            complete_headers: ClassSet::new(),
+            found_classes: ClassSet::new(),
             synthetic_type_vars: AppendVec::new(),
             class_ids: RwLock::new(FxHashMap::default()),
             class_refs: RwLock::new(FxHashMap::default()),
@@ -3452,24 +3477,76 @@ impl Model {
             .unwrap_or_else(|| panic!("unknown {class:?}"))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn hierarchy_known_complete(&self, class: ClassId) -> bool {
-        self.complete_hierarchies
-            .get((class.0 / u64::BITS) as usize)
-            .is_some_and(|word| {
-                let bits = word.load(std::sync::atomic::Ordering::Relaxed);
-                bits & (1 << (class.0 % u64::BITS)) != 0
-            })
+        self.complete_hierarchies.contains(class)
     }
 
     pub fn mark_hierarchy_complete(&self, class: ClassId) {
-        if let Some(word) = self
-            .complete_hierarchies
-            .get((class.0 / u64::BITS) as usize)
-        {
-            let bit = 1 << (class.0 % u64::BITS);
-            word.fetch_or(bit, std::sync::atomic::Ordering::Relaxed);
+        self.complete_hierarchies.insert(class);
+    }
+
+    #[inline(always)]
+    pub fn is_missing(&self, class: ClassId) -> bool {
+        !self.found_classes.contains(class) && self.first_missing_check(class)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn first_missing_check(&self, class: ClassId) -> bool {
+        let missing = matches!(self.source(class), ClassSource::Missing);
+        if !missing {
+            self.found_classes.insert(class);
         }
+        missing
+    }
+
+    pub fn header_known_complete(&self, class: ClassId) -> bool {
+        self.complete_headers.contains(class)
+    }
+
+    pub fn mark_headers_complete(&self, classes: impl IntoIterator<Item = ClassId>) {
+        if !self.orders_reads() {
+            for class in classes {
+                self.complete_headers.insert(class);
+            }
+        }
+    }
+
+    fn orders_reads(&self) -> bool {
+        self.tracks_reads() || self.has_newer.load(Ordering::Acquire)
+    }
+
+    pub fn hierarchy_read_complete(&self, class: ClassId) -> bool {
+        if self.orders_reads() {
+            return false;
+        }
+        let mut walked = vec![class];
+        let mut next = 0;
+        while let Some(&current) = walked.get(next) {
+            next += 1;
+            let entry = self.class_entry(current);
+            if entry.defined.get().is_some()
+                || !matches!(
+                    entry.located.get(),
+                    Some(ClassSource::Platform | ClassSource::ClassPath(_) | ClassSource::Bytes(_))
+                )
+            {
+                return false;
+            }
+            let Some(Ok(info)) = entry.located_info.get() else {
+                return false;
+            };
+            for supertype in info.supertype_ids() {
+                if !walked.contains(&supertype) {
+                    walked.push(supertype);
+                }
+            }
+        }
+        for class in walked {
+            self.complete_hierarchies.insert(class);
+        }
+        true
     }
 
     pub fn mark_abstract_enum(&self, class: ClassId) {
