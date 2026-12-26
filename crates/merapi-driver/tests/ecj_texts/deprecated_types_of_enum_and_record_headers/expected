@@ -1,0 +1,23 @@
+true
+----------
+1. WARNING in A.java (at line 4)
+	record D(int a) implements R {
+	                           ^
+The type R has been deprecated and marked for removal
+----------
+2. WARNING in A.java (at line 7)
+	record C(int a) implements R {
+	                           ^
+The type R has been deprecated and marked for removal
+----------
+3. WARNING in A.java (at line 9)
+	enum F implements R {
+	                  ^
+The type R has been deprecated and marked for removal
+----------
+4. WARNING in A.java (at line 15)
+	enum K implements R {
+	                  ^
+The type R has been deprecated and marked for removal
+----------
+4 problems (4 warnings)

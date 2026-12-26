@@ -3903,6 +3903,8 @@ pub fn attribute_with<'a>(
         let (extends, implements) = match decl {
             ast::TypeDecl::ClassDecl(d) => (d.extends_clause(), d.implements_clause()),
             ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None),
+            ast::TypeDecl::EnumDecl(d) if ecj => (None, d.implements_clause()),
+            ast::TypeDecl::RecordDecl(d) if ecj => (None, d.implements_clause()),
             _ => (None, None),
         };
         attr.signature_types = !ecj;
