@@ -360,11 +360,15 @@ pub fn prepare(args: Vec<String>, out: &mut crate::Output<'_>) -> Prepared {
             ecj_args.push(arg);
         }
     }
+    let no_exit = ecj_args.iter().any(|arg| arg == "-noExit");
     let config = match configure(ecj_args) {
         Ok(config) => config,
         Err(message) => {
             let _ = writeln!(out.stderr, "{message}");
-            return Prepared::Done(crate::ExitCode::Error);
+            return Prepared::Done(match no_exit {
+                true => crate::ExitCode::Ok,
+                false => crate::ExitCode::Error,
+            });
         }
     };
     match config.action {

@@ -93,6 +93,7 @@ pub struct Config {
     pub warnings: Vec<String>,
     pub multiple_encodings: Option<String>,
     pub emacs: bool,
+    pub no_exit: bool,
     pub processing: Vec<String>,
 }
 
@@ -136,6 +137,7 @@ impl Config {
             warnings: Vec::new(),
             multiple_encodings: None,
             emacs: false,
+            no_exit: false,
             processing: Vec::new(),
         }
     }
@@ -802,7 +804,8 @@ fn configure_with(
             }
             "-help" | "-?" => print_usage = Some("misc.usage"),
             "-help:warn" | "-?:warn" => print_usage = Some("misc.usage.warn"),
-            "-noExit" | "-inlineJSR" | "-O" | "-XprintProcessorInfo" | "-XprintRounds" => {}
+            "-noExit" => config.no_exit = true,
+            "-inlineJSR" | "-O" | "-XprintProcessorInfo" | "-XprintRounds" => {}
             "-verbose" => config.verbose = true,
             "-referenceInfo" => {}
             "-parameters" => config.put(&format!("{C}codegen.methodParameters"), "generate"),
@@ -1065,12 +1068,53 @@ fn configure_with(
             }
         }
     }
+    if let Some(log) = &config.log
+        && !can_open_log(Path::new(log))
+    {
+        return Err(invalid("configure.cannotOpenLog", &[log]));
+    }
+    if !disable_annotation_processing {
+        let source_output = config
+            .processing
+            .windows(2)
+            .rev()
+            .find(|w| w[0] == "-s")
+            .map(|w| &w[1]);
+        let destination = config.destination.as_ref().filter(|d| *d != "none");
+        for directory in destination.into_iter().chain(source_output) {
+            let path = Path::new(directory);
+            if path.exists() && !path.is_dir() {
+                let shown = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+                return Err(format!("file : {} is not a directory", shown.display()));
+            }
+        }
+    }
+    let mut patched: Vec<String> = Vec::new();
+    for (_, paths) in &config.patch_modules {
+        for location in path_entries(paths) {
+            if patched.contains(&location) {
+                return Err(invalid(
+                    "configure.duplicateLocationPatchModule",
+                    &[&location],
+                ));
+            }
+            patched.push(location);
+        }
+    }
     if specified_encodings.len() > 1 {
         let all = sorted_encodings(&specified_encodings);
         let current = config.get(ENCODING).to_string();
         config.multiple_encodings = Some(bind("configure.multipleencodings", &[&current, &all]));
     }
     Ok(config)
+}
+
+fn can_open_log(path: &Path) -> bool {
+    if path.exists() {
+        return std::fs::OpenOptions::new().write(true).open(path).is_ok();
+    }
+    path.parent()
+        .is_none_or(|parent| parent.as_os_str().is_empty() || parent.is_dir())
 }
 
 pub(crate) fn module_dirs_on_source_path(

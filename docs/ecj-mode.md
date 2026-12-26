@@ -37,7 +37,7 @@ Deliberate divergences:
 
 - the placeholder `compiler.version` of an unbuilt bundle is replaced by Merapi's version;
 - classpath access rules (`[+p/*;-q/*]`) are parsed but not enforced;
-- `-log`, `-repeat`, `-time` and `-progress` are accepted and ignored;
+- `-log`, `-repeat`, `-time` and `-progress` are accepted and ignored, except that a log file which cannot be created is an error;
 - class files follow javac, except that a compound assignment through access methods reads the field before it evaluates the operand, as `FieldReference.generateCompoundAssignment` does; javac reads it afterwards;
 - a conditional or switch expression of the null type is evaluated in a string concatenation: ECJ drops it, with its side effects and exceptions, as in `"x" + switch (n) { default -> { k++; yield null; } }`;
 - `run(() -> switch (n) { default -> p ? 'a' : switch (n) { default -> aLong; }; })` with the overloads `run(Supplier<Integer>)` and `run(DoubleSupplier)` is accepted: ECJ selects the first one, since `SwitchExpression.Results.add` ignores a failed conditional result, and then rejects the call. It accepts the same lambda without the outer switch;

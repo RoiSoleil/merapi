@@ -1458,7 +1458,11 @@ fn attempt(
                 })
             })
             && options.should_stop.should_stop(CompileState::Enter, true);
+        let only_processed = options.ecj.is_some() && options.proc_mode_is("only");
         let kept = |diagnostics: &[Diagnostic]| -> Vec<Diagnostic> {
+            if only_processed {
+                return Vec::new();
+            }
             diagnostics
                 .iter()
                 .filter(|d| {
@@ -1551,6 +1555,9 @@ fn attempt(
             if enter_only && proc_only {
                 reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
             }
+            return reporter.finish();
+        }
+        if only_processed {
             return reporter.finish();
         }
         if !host
@@ -1716,6 +1723,29 @@ fn attempt(
         };
         if source_level < 9 {
             model.disable_modules();
+        }
+        if let Some(config) = &options.ecj
+            && config.get("org.eclipse.jdt.core.compiler.processAnnotations") == crate::ecj::ENABLED
+            && let Some((key, name)) = config.class_names.iter().find_map(|name| {
+                let (module, class) = match name.split_once('/') {
+                    Some((module, class)) if !module.is_empty() && source_level >= 9 => {
+                        (Some(module), class)
+                    }
+                    _ => (None, name.as_str()),
+                };
+                if let Some(module) = module
+                    && model.module(module).is_none()
+                {
+                    return Some(("configure.invalidModuleName", module));
+                }
+                model
+                    .find_class(merapi_model::ModuleId::UNNAMED, &class.replace('.', "/"))
+                    .is_none()
+                    .then_some(("configure.invalidClassName", name.as_str()))
+            })
+        {
+            let _ = writeln!(reporter.out.stderr, "{}", crate::ecj::bind(key, &[name]));
+            return ExitCode::Error;
         }
         model.set_source_path(
             options.source_path.clone(),
@@ -3546,6 +3576,26 @@ fn attempt(
                             &std::path::absolute(&path).unwrap_or(path.clone()),
                         ))]);
                     }
+                }
+                Ok(Err(e)) if options.ecj.is_some() && e.kind() != std::io::ErrorKind::Other => {
+                    let file = path.file_name().map(PathBuf::from).unwrap_or_default();
+                    let file = match name.as_str().rsplit_once('/') {
+                        Some((package, _)) => Path::new(package).join(file),
+                        None => file,
+                    };
+                    let root = path.ancestors().nth(file.components().count());
+                    let _ = writeln!(
+                        reporter.out.stderr,
+                        "{}",
+                        crate::ecj::bind(
+                            "output.noClassFileCreated",
+                            &[
+                                &root.map_or_else(String::new, |r| r.display().to_string()),
+                                &file.display().to_string(),
+                                &path.display().to_string(),
+                            ]
+                        )
+                    );
                 }
                 Ok(Err(e)) => reporter.emit(&[Diagnostic::error(messages::CANT_WRITE)
                     .arg(merapi_diag::display_path(&path))

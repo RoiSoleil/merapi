@@ -482,6 +482,8 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
         }
         None => compile(&options, charset, &early.sources, &mut emitter, early.out),
     };
+    let no_exit = options.ecj.as_ref().is_some_and(|config| config.no_exit);
+    let code = if no_exit { ExitCode::Ok } else { code };
     if COLLECTING.with(|c| c.get()).is_some() {
         COLLECTED.with(|c| *c.borrow_mut() = emitter.take_collected());
     }

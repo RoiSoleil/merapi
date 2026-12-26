@@ -1113,6 +1113,9 @@ pub(crate) fn finish(
         .diagnostics
         .iter()
         .filter(|d| kept(d, proc_only, native))
+        .filter(|d| {
+            !(proc_only && options.ecj.is_some()) || !d.javac_key || d.code.contains(".proc.")
+        })
         .map(|d| convert(d, files))
         .chain(
             (options.class_names_refused()
