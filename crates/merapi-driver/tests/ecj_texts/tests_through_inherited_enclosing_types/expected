@@ -1,0 +1,18 @@
+false
+----------
+1. WARNING in A.java (at line 1)
+	class O<A> { class I<B> { class D { } class G<C> { } } class J<B> extends I<B> { } }
+	        ^
+The type parameter A is hiding the type A<T,U>
+----------
+2. WARNING in A.java (at line 5)
+	boolean b(O<String>.I<?>.D v) { return v instanceof O<String>.J<?>.D d; }
+	                                                                     ^
+The value of the local variable d is not used
+----------
+3. ERROR in A.java (at line 9)
+	boolean f(O<T>.I<T>.D v) { return v instanceof O<U>.J<?>.D; }
+	                                  ^
+Type O<T>.I<T>.D cannot be safely cast to O<U>.I<?>.D
+----------
+3 problems (1 error, 2 warnings)
