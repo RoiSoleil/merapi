@@ -2188,8 +2188,9 @@ impl Attr<'_, '_> {
                             || c.outer.is_none() && self.raw_simple_inner(ct, c.class))
                 });
                 if let Some(args) = ct.type_arguments() {
-                    let args_raw = !(is_outer
-                        && self.model().class_name(c.class).as_str() == "java/lang/Class");
+                    let args_raw = self.syms().ecj
+                        || !(is_outer
+                            && self.model().class_name(c.class).as_str() == "java/lang/Class");
                     let nodes: Vec<ast::Type> = args.args().collect();
                     let params = self.types().type_params(c.class).to_vec();
                     if nodes.len() == c.args.len() && params.len() == c.args.len() {

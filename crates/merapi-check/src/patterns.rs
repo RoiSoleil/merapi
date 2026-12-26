@@ -1272,7 +1272,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     Some(t) => {
                         let ty = self.resolve_type_node(&t);
-                        self.validate_type(&t, &ty, true);
+                        let tested = top
+                            && self.syms().ecj
+                            && node.parent().is_some_and(|p| p.kind() == INSTANCEOF_EXPR);
+                        self.validate_type(&t, &ty, !tested);
                         self.ecj_walk_cast(target, &ty, node);
                         self.identity_type_node(&ty, t.syntax());
                         let (annos, preceding_len) =

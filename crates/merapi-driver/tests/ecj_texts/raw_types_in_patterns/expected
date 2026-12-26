@@ -1,0 +1,53 @@
+true
+----------
+1. WARNING in A.java (at line 5)
+	record R(Class c, List<Class> d) {
+	         ^^^^^
+Class is a raw type. References to generic type Class<T> should be parameterized
+----------
+2. WARNING in A.java (at line 5)
+	record R(Class c, List<Class> d) {
+	                       ^^^^^
+Class is a raw type. References to generic type Class<T> should be parameterized
+----------
+3. WARNING in A.java (at line 30)
+	case Class c -> c;
+	     ^^^^^
+Class is a raw type. References to generic type Class<T> should be parameterized
+----------
+4. WARNING in A.java (at line 36)
+	return o instanceof R(Class c, List<Class> d) ? c : d();
+	                      ^^^^^
+Class is a raw type. References to generic type Class<T> should be parameterized
+----------
+5. WARNING in A.java (at line 36)
+	return o instanceof R(Class c, List<Class> d) ? c : d();
+	                                    ^^^^^
+Class is a raw type. References to generic type Class<T> should be parameterized
+----------
+6. WARNING in A.java (at line 36)
+	return o instanceof R(Class c, List<Class> d) ? c : d();
+	                                           ^
+The value of the local variable d is not used
+----------
+7. WARNING in A.java (at line 43)
+	@SuppressWarnings("rawtypes")
+	                  ^^^^^^^^^^
+Unnecessary @SuppressWarnings("rawtypes")
+----------
+8. WARNING in A.java (at line 48)
+	Class<Enum> field;
+	      ^^^^
+Enum is a raw type. References to generic type Enum<E> should be parameterized
+----------
+9. WARNING in A.java (at line 56)
+	return (Class<List>) c;
+	       ^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Class<capture#2-of ?> to Class<List>
+----------
+10. WARNING in A.java (at line 56)
+	return (Class<List>) c;
+	              ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+10 problems (10 warnings)

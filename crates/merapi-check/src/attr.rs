@@ -3764,6 +3764,18 @@ pub fn attribute_with<'a>(
         for t in implements.iter().flat_map(|e| e.types()) {
             attr.validate_node(&t, true);
         }
+        if ecj && let ast::TypeDecl::RecordDecl(d) = decl {
+            for component in d.header().iter().flat_map(|h| h.components()) {
+                let Some(ty) = component.ty() else {
+                    continue;
+                };
+                let mark = attr.diags.len();
+                attr.validate_node(&ty, true);
+                let found = attr.diags.split_off(mark);
+                let raw = |d: &Diagnostic| d.key == messages::RAW_CLASS_USE;
+                attr.diags.extend(found.into_iter().filter(raw));
+            }
+        }
         if defers {
             header_lints =
                 crate::deferred::split_deferred(&mut attr.diags, 0, sources.options.javac);
