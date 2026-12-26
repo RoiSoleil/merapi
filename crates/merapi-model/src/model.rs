@@ -2118,6 +2118,16 @@ impl Model {
         !named_root || self.module_options.unnamed_root
     }
 
+    pub fn added_reads(&self, module: ModuleId) -> Vec<ModuleId> {
+        self.module_options
+            .add_reads
+            .iter()
+            .filter(|added| added.module.as_str() == self.module_name(module).as_str())
+            .flat_map(|added| &added.targets)
+            .filter_map(|target| self.module(target.as_str()))
+            .collect()
+    }
+
     fn declared_requires(&self, module: ModuleId) -> Vec<ModuleId> {
         let Ok(Some(info)) = self.module_info(module) else {
             return Vec::new();

@@ -263,3 +263,19 @@ fn reads_the_charsets_of_java() {
         }
     }
 }
+
+#[test]
+fn ecj_finds_a_cycle_through_added_reads() {
+    let work = tempfile::tempdir().unwrap();
+    let source = work.path().join("module-info.java");
+    std::fs::write(&source, "module a { requires java.sql; }\n").unwrap();
+    let source = source.to_str().unwrap();
+    let Some((code, text)) = run("ecj", &["-21", "--add-reads", "java.sql=a", source]) else {
+        return;
+    };
+    assert!(matches!(code, Some(255 | -1)), "{code:?}\n{text}");
+    assert!(
+        text.contains("Cycle exists in module dependencies"),
+        "{text}"
+    );
+}

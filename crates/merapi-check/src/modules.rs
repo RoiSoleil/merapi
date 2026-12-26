@@ -802,6 +802,7 @@ fn requires_itself(
     module: ModuleId,
     required: ModuleId,
     cut: &[(ModuleId, ModuleId)],
+    ecj: bool,
 ) -> bool {
     let mut seen = vec![required];
     let mut index = 0;
@@ -809,6 +810,13 @@ fn requires_itself(
         index += 1;
         if current == module {
             return true;
+        }
+        if ecj {
+            for dep in model.added_reads(current) {
+                if model.in_graph(dep) && !seen.contains(&dep) {
+                    seen.push(dep);
+                }
+            }
         }
         if model.module_kind(current) == ModuleKind::Automatic {
             continue;
@@ -1267,7 +1275,7 @@ pub fn structure_diagnostics_parts(
                             if resolved {
                                 unobservable.push(target);
                             }
-                        } else if requires_itself(model, module, dep, cut) {
+                        } else if requires_itself(model, module, dep, cut, ecj) {
                             let key = match ecj {
                                 true => crate::ecj_messages::CYCLIC_MODULE_DEPENDENCY,
                                 false => messages::CYCLIC_REQUIRES,
