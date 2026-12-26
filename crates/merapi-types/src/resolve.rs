@@ -162,6 +162,10 @@ pub trait DeferredArg<'d> {
         false
     }
 
+    fn ecj_raw_call(&self, _types: &crate::Types<'_>, _formal: &Type) -> bool {
+        false
+    }
+
     fn explicit_params(&self) -> Option<&[Type]> {
         None
     }
@@ -1177,6 +1181,20 @@ impl ArgType<'_> {
 impl PartialCall<'_> {
     pub fn return_type(&self, types: &Types) -> Type {
         self.ic.as_origin_type(types, &self.mt.ret)
+    }
+
+    pub fn infers_raw_type(&self, types: &Types, formal: &Type) -> bool {
+        let Type::Infer(v) = &self.mt.ret else {
+            return false;
+        };
+        [BoundKind::Eq, BoundKind::Lower]
+            .iter()
+            .flat_map(|&kind| self.ic.bounds_of(*v, kind))
+            .any(|t| types.is_raw_for(&t, formal))
+            || self.nodes.iter().any(|n| {
+                n.formal == self.mt.ret
+                    && (n.arg.ecj_raw_branch(types, formal) || n.arg.ecj_raw_call(types, formal))
+            })
     }
 
     fn returns_raw_type(&self, types: &Types) -> bool {
@@ -3892,6 +3910,75 @@ impl Types<'_> {
     }
 
     fn resolve_sigs(
+        &self,
+        site: &Type,
+        scope: &[MethodId],
+        candidates: &[MethodId],
+        sigs: &[Option<CallSig<'_>>],
+        args: &[ArgType],
+        type_args: Option<&[Type]>,
+    ) -> Resolution {
+        let resolution = self.resolve_sigs_with(site, scope, candidates, sigs, args, type_args);
+        if !self.ecj
+            || candidates.len() < 2
+            || !matches!(
+                resolution.selection,
+                Selection::Found(_) | Selection::Ambiguous(_)
+            )
+        {
+            return resolution;
+        }
+        let applicable = |c: &&Candidate| {
+            c.phase == resolution.phase && matches!(c.outcome, CandidateOutcome::Applicable(_))
+        };
+        if resolution.candidates.iter().filter(applicable).count() < 2 {
+            return resolution;
+        }
+        let Some(args) = self.erase_raw_calls(args) else {
+            return resolution;
+        };
+        let erased = self.resolve_sigs_with(site, scope, candidates, sigs, &args, type_args);
+        match erased.selection {
+            Selection::Found(_) => erased,
+            _ => resolution,
+        }
+    }
+
+    fn erase_raw_calls<'d>(&self, args: &[ArgType<'d>]) -> Option<Vec<ArgType<'d>>> {
+        let raw = |p: &PartialCall<'d>| {
+            !p.unchecked
+                && p.nodes.iter().any(|n| {
+                    n.stuck.is_empty() && !n.overload && n.arg.ecj_raw_call(self, &n.formal)
+                })
+        };
+        let any = args.iter().any(|a| matches!(a, ArgType::Call(p) if raw(p)));
+        any.then(|| {
+            args.iter()
+                .map(|a| match a {
+                    ArgType::Call(p) if raw(p) => ArgType::Call(Rc::new(PartialCall {
+                        method: p.method,
+                        mt: p.mt.clone(),
+                        ivars: p.ivars.clone(),
+                        ic: p.ic.duplicate(),
+                        unchecked: true,
+                        raw_branch: true,
+                        raw_argument: false,
+                        erased: OnceCell::new(),
+                        varargs: p.varargs,
+                        phase: p.phase,
+                        poly: p.poly.clone(),
+                        nodes: p.nodes.clone(),
+                        standalone: p.standalone.clone(),
+                        captured_ret: Default::default(),
+                        key: p.key.clone(),
+                    })),
+                    _ => a.clone(),
+                })
+                .collect()
+        })
+    }
+
+    fn resolve_sigs_with(
         &self,
         site: &Type,
         scope: &[MethodId],

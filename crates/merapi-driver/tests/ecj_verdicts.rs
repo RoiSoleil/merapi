@@ -13076,3 +13076,27 @@ class A {
         &[(11, "Type mismatch: cannot convert from Object to String")],
     );
 }
+
+#[test]
+fn a_branch_with_a_raw_result_erases_an_overload_argument_like_ecj() {
+    check(
+        r#"import java.util.*;
+class A {
+ static int o(Object a) { return 0; }
+ static String o(String a) { return null; }
+ static String o(char[] a) { return null; }
+ static int one(String a) { return 0; }
+ static <T> T head(List<T> l) { return null; }
+ static <T> T id(T t) { return t; }
+ void m(List raw, List<Integer> ints, boolean b) {
+  int a = o(head(b ? id(raw) : null));
+  int c = o(head(b ? id(raw) : id(raw)));
+  int d = o(head(b ? id(b ? raw : ints) : id(raw)));
+  int e = one(head(b ? id(raw) : null));
+  char[] f = String.valueOf(head(b ? id(raw) : null)).toCharArray();
+ }
+}
+"#,
+        &[],
+    );
+}
