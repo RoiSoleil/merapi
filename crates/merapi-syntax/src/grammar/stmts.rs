@@ -312,9 +312,11 @@ pub(crate) fn block_statement(p: &mut Parser<'_>) -> Option<SyntaxKind> {
 fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
     match p.current() {
         R_BRACE | CASE_KW | DEFAULT_KW | EOF => return None,
-        L_BRACE | IF_KW | FOR_KW | WHILE_KW | DO_KW | TRY_KW | SWITCH_KW | SYNCHRONIZED_KW
-        | RETURN_KW | THROW_KW | BREAK_KW | CONTINUE_KW | SEMICOLON | ELSE_KW | FINALLY_KW
-        | CATCH_KW | ASSERT_KW => return Some(statement(p)),
+        SYNCHRONIZED_KW if !modified_local(p, 0) => return Some(statement(p)),
+        L_BRACE | IF_KW | FOR_KW | WHILE_KW | DO_KW | TRY_KW | SWITCH_KW | RETURN_KW | THROW_KW
+        | BREAK_KW | CONTINUE_KW | SEMICOLON | ELSE_KW | FINALLY_KW | CATCH_KW | ASSERT_KW => {
+            return Some(statement(p));
+        }
         kind if matches!(kind, AT | FINAL_KW) || modified_local(p, 0) => {
             let m = p.start();
             modifiers(p);
