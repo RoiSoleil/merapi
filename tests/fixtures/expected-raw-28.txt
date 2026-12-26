@@ -899,6 +899,7 @@ errors/explicit-lambda-target-mismatch
 errors/explicit-type-arguments
 errors/extraneous-semicolon
 errors/failcomplete-synthesized-box
+errors/failed-expression-types
 errors/failed-import-recovery
 errors/fbounded-uninferred-vars
 errors/field-ambiguity-scopes

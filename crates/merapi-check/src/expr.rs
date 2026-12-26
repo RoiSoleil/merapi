@@ -9176,7 +9176,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let mut v = self.expr(&inner);
             self.expected = None;
             if v.is_error() {
-                return v;
+                return self.failed_assignment(target, pos);
             }
             let typed_like_target = matches!(v.kind, ExprKind::Seq { .. })
                 && self.cx.sources.options.javac >= crate::mref::LEGACY_MREF_LAMBDA_BEFORE;
@@ -11513,7 +11513,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let value = self.value(&r);
         if target.is_error() || value.is_error() {
-            return Expr::error(pos);
+            return self.failed_assignment(target.ty, pos);
         }
         let Some(bop) = binary_op(op) else {
             return Expr::error(pos);
@@ -11537,7 +11537,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if bop == BinaryOp::Add && !string_target && syms.is_string(&value.ty) {
             let args = [self.display(&self.shown_type(&value)), self.display(&ty)];
             self.error(messages::INCONVERTIBLE_CAST, value_at, &args);
-            return Expr::error(pos);
+            return self.failed_assignment(ty, pos);
         }
         let (operand, value) = if bop == BinaryOp::Add && string_target {
             (Operand::String, value)
@@ -11553,7 +11553,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let v = self.coerce(value, &rp);
                         (Operand::Prim(unary_promote(a)), self.coerce(v, &int_ty()))
                     }
-                    _ => return self.bad_binary(symbol, &ty, &self.shown_type(&value), pos, node),
+                    _ => {
+                        let _ = self.bad_binary(symbol, &ty, &self.shown_type(&value), pos, node);
+                        return self.failed_assignment(ty, pos);
+                    }
                 },
                 BinaryOp::And | BinaryOp::Or | BinaryOp::Xor if lb && rb => (
                     Operand::Prim(PrimitiveType::Boolean),
@@ -11564,14 +11567,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let p = binary_promote(a, b);
                         (Operand::Prim(p), self.coerce(value, &Type::Primitive(p)))
                     }
-                    _ => return self.bad_binary(symbol, &ty, &self.shown_type(&value), pos, node),
+                    _ => {
+                        let _ = self.bad_binary(symbol, &ty, &self.shown_type(&value), pos, node);
+                        return self.failed_assignment(ty, pos);
+                    }
                 },
                 _ => match (ln, rn) {
                     (Some(a), Some(b)) => {
                         let p = binary_promote(a, b);
                         (Operand::Prim(p), self.coerce(value, &Type::Primitive(p)))
                     }
-                    _ => return self.bad_binary(symbol, &ty, &self.shown_type(&value), pos, node),
+                    _ => {
+                        let _ = self.bad_binary(symbol, &ty, &self.shown_type(&value), pos, node);
+                        return self.failed_assignment(ty, pos);
+                    }
                 },
             }
         };
@@ -11591,11 +11600,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             if !self.types().is_castable(&result, &ty) {
                 let args = [self.display(&result), self.display(&ty)];
                 self.error(messages::INCOMPATIBLE_TYPES, value_at, &args);
-                return Expr::error(pos);
+                return self.failed_assignment(ty, pos);
             }
         }
         let Some(target) = target else {
-            return Expr::error(pos);
+            let last = self.diags.last();
+            return match last.is_some_and(|d| d.key == messages::NOT_A_VARIABLE) {
+                true => Expr::error(pos),
+                false => self.failed_assignment(ty, pos),
+            };
         };
         if let Operand::Prim(p) = operand {
             self.lint_compound(bop, p, &value_ty, value_constant.as_ref(), &ty, value_at);
