@@ -154,28 +154,6 @@ impl Sources {
         }
     }
 
-    fn arguments_first(&self, children: &mut [usize]) {
-        let start = |i: usize| self.classes()[i].node.range.start();
-        for at in (0..children.len()).rev() {
-            let created = children[at];
-            let body = start(created);
-            if self.classes()[created].kind != NestKind::Anonymous
-                || children.get(at + 1).is_none_or(|&next| start(next) > body)
-            {
-                continue;
-            }
-            let creation = self.class_node(created).and_then(|n| n.parent());
-            let Some(creation) = creation.map(|n| n.text_range().start()) else {
-                continue;
-            };
-            let arguments = children[at + 1..]
-                .iter()
-                .take_while(|&&i| (creation..body).contains(&start(i)))
-                .count();
-            children[at..=at + arguments].rotate_left(1);
-        }
-    }
-
     fn local_children(&self, index: usize) -> Vec<usize> {
         if self.classes().is_empty() {
             return Vec::new();
@@ -192,7 +170,7 @@ impl Sources {
                 }
             }
             for children in &mut out {
-                self.arguments_first(children);
+                children.sort_by_key(|&i| classes[i].lowered);
             }
             out
         });

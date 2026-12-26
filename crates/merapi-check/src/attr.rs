@@ -4003,7 +4003,8 @@ pub fn attribute_with<'a>(
         && !sources.inside_local(index);
     let mut enter = |diagnostics: &mut Vec<Diagnostic>| {
         if enters {
-            let auxiliary = |d: &mut Diagnostic| d.key == crate::lint_messages::AUXILIARY_CLASS_ACCESSED;
+            let auxiliary =
+                |d: &mut Diagnostic| d.key == crate::lint_messages::AUXILIARY_CLASS_ACCESSED;
             entered.extend(diagnostics.extract_if(.., auxiliary));
         }
     };

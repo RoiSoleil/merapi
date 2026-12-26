@@ -472,6 +472,7 @@ pub struct AnonInfo {
 }
 
 pub struct SourceClass {
+    pub(crate) lowered: u32,
     pub id: ClassId,
     pub file: usize,
     pub node: NodeRef,
@@ -1339,7 +1340,7 @@ struct Discover<'a> {
     value_classes: bool,
     late_super: bool,
     source: u32,
-    args_first: bool,
+    lowered: Vec<usize>,
     ecj: bool,
     defers_lints: bool,
     raw: bool,
@@ -1626,7 +1627,9 @@ impl Discover<'_> {
             syntax_path: OnceLock::new(),
             deprecation: OnceLock::new(),
             absent_members: Default::default(),
+            lowered: 0,
         });
+        self.lowered.push(index);
         let name_span = decl
             .as_ref()
             .and_then(decl_name)
@@ -1752,23 +1755,7 @@ impl Discover<'_> {
         let mut member_index = 0usize;
         for child in body.children() {
             if child.kind() == ENUM_CONSTANT {
-                for c in child.children() {
-                    if c.kind() == CLASS_BODY {
-                        let name = self.local_name(&internal, "");
-                        self.class(
-                            &c,
-                            NestKind::Anonymous,
-                            Some(index),
-                            name,
-                            String::new(),
-                            true,
-                            None,
-                            false,
-                        );
-                    } else {
-                        self.code(&c, index, &internal, None, true);
-                    }
-                }
+                self.creation(&child, index, &internal, None, true);
                 continue;
             }
             let Some(member) = ast::Member::cast(child.clone()) else {
@@ -1926,36 +1913,62 @@ impl Discover<'_> {
                 );
                 return;
             }
-            if self.args_first && kind == METHOD_CALL {
-                let children: Vec<_> = child.children().collect();
-                for c in &children {
-                    if c.kind() == ARG_LIST {
-                        self.code_node(c, encl, encl_name, member, static_ctx);
-                    }
-                }
-                for c in &children {
-                    if c.kind() != ARG_LIST {
-                        self.code_node(c, encl, encl_name, member, static_ctx);
-                    }
-                }
+            if matches!(kind, METHOD_CALL | NEW_EXPR) {
+                self.creation(&child, encl, encl_name, member, static_ctx);
                 return;
             }
-            if kind == NEW_EXPR
-                && let Some(body) = child.children().find(|c| c.kind() == CLASS_BODY)
-            {
-                let later = |c: &SyntaxNode| !self.ecj && !is_diamond(&child) && is_deferred_arg(c);
-                let (args, others): (Vec<_>, Vec<_>) = child
-                    .children()
-                    .filter(|c| c.kind() != CLASS_BODY)
-                    .partition(|c| c.kind() == ARG_LIST);
-                let args = args.iter().flat_map(|a| a.children());
-                let (deferred, first): (Vec<_>, Vec<_>) = args.partition(later);
-                for c in others.iter().chain(&first) {
-                    self.code_node(c, encl, encl_name, member, static_ctx);
+            self.code(&child, encl, encl_name, member, static_ctx);
+        })
+    }
+
+    fn creation(
+        &mut self,
+        node: &SyntaxNode,
+        encl: usize,
+        encl_name: &str,
+        member: Option<usize>,
+        static_ctx: bool,
+    ) {
+        let diamond = node.kind() == NEW_EXPR && is_diamond(node);
+        let anonymous = node.children().any(|c| c.kind() == CLASS_BODY);
+        let mut parts: Vec<(Attribution, Lowering, SyntaxNode)> = Vec::new();
+        for child in node.children() {
+            match child.kind() {
+                ARG_LIST if !self.ecj => {
+                    let parts_of = |arg: SyntaxNode| {
+                        let attribution = match is_deferred_arg(&arg) {
+                            true if diamond => Attribution::DiamondDeferred,
+                            true => Attribution::Deferred,
+                            false => Attribution::Argument,
+                        };
+                        (attribution, Lowering::Argument, arg)
+                    };
+                    parts.extend(child.children().map(parts_of));
                 }
+                CLASS_BODY => parts.push((Attribution::Body, Lowering::Body, child)),
+                _ if node.kind() == METHOD_CALL && !self.ecj => {
+                    parts.push((Attribution::Receiver, Lowering::Rest, child));
+                }
+                _ => {
+                    let lowering = match anonymous {
+                        true => Lowering::Outer,
+                        false => Lowering::Rest,
+                    };
+                    parts.push((Attribution::Outer, lowering, child));
+                }
+            }
+        }
+        if !self.ecj {
+            parts.sort_by_key(|(attribution, ..)| *attribution);
+        }
+        let from = self.lowered.len();
+        let mut visited: Vec<(Lowering, u32, Vec<usize>)> = Vec::with_capacity(parts.len());
+        for (_, lowering, part) in parts {
+            let start = part.text_range().start().into();
+            if lowering == Lowering::Body {
                 let internal = self.local_name(encl_name, "");
                 self.class(
-                    &body,
+                    &part,
                     NestKind::Anonymous,
                     Some(encl),
                     internal,
@@ -1964,14 +1977,43 @@ impl Discover<'_> {
                     member,
                     false,
                 );
-                for c in &deferred {
-                    self.code_node(c, encl, encl_name, member, static_ctx);
-                }
-                return;
+            } else {
+                self.code_node(&part, encl, encl_name, member, static_ctx);
             }
-            self.code(&child, encl, encl_name, member, static_ctx);
-        })
+            let mark = visited
+                .iter()
+                .map(|(.., classes)| classes.len())
+                .sum::<usize>();
+            let classes = self.lowered[from + mark..].to_vec();
+            if !classes.is_empty() {
+                visited.push((lowering, start, classes));
+            }
+        }
+        if !self.ecj && visited.len() > 1 {
+            visited.sort_by_key(|(lowering, start, _)| (*lowering, *start));
+            self.lowered.truncate(from);
+            let classes = visited.into_iter().flat_map(|(.., classes)| classes);
+            self.lowered.extend(classes);
+        }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Attribution {
+    Outer,
+    Argument,
+    Receiver,
+    DiamondDeferred,
+    Body,
+    Deferred,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Lowering {
+    Outer,
+    Argument,
+    Rest,
+    Body,
 }
 
 fn is_diamond(creation: &SyntaxNode) -> bool {
@@ -2029,7 +2071,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             value_classes: options.value_classes(),
             late_super: false,
             source: options.source,
-            args_first: !options.ecj.active,
+            lowered: Vec::new(),
             ecj: options.ecj.active,
             defers_lints: options.defers_lints(),
             raw: options.raw_diags,
@@ -2214,6 +2256,9 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 false,
             );
             file_classes.push(index);
+        }
+        for (rank, &index) in discover.lowered.iter().enumerate() {
+            discover.classes[index - discover.base].lowered = rank as u32;
         }
         let mut anon_local: Vec<(usize, u32)> = Vec::new();
         for &top in &file_classes {
