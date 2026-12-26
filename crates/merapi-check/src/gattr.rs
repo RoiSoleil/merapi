@@ -666,21 +666,23 @@ impl Attr<'_, '_> {
                 }
                 None => self.types().class_symbol(cand.owner),
             };
-            self.warn_where(
-                "unchecked",
-                messages::UNCHECKED_METH_INVOCATION_APPLIED,
-                at,
-                &[
-                    kind.to_string(),
-                    name,
-                    owner_kind,
-                    owner,
-                    required,
-                    found,
-                    javac_name.clone(),
-                ],
-                &where_,
-            );
+            if !cand.propagated {
+                self.warn_where(
+                    "unchecked",
+                    messages::UNCHECKED_METH_INVOCATION_APPLIED,
+                    at,
+                    &[
+                        kind.to_string(),
+                        name,
+                        owner_kind,
+                        owner,
+                        required,
+                        found,
+                        javac_name.clone(),
+                    ],
+                    &where_,
+                );
+            }
             for (i, s, t) in unchecked {
                 let at = match nodes.as_ref().and_then(|l| {
                     let list = node_list.get_or_insert_with(|| l.args().collect());

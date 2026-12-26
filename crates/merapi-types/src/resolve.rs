@@ -1044,6 +1044,7 @@ pub struct Instantiated {
     pub captured_ret: Option<(Type, Type)>,
     pub phase: Phase,
     pub logged_target: Option<Option<Type>>,
+    pub propagated: bool,
 }
 
 impl Instantiated {
@@ -2337,6 +2338,7 @@ impl Types<'_> {
                     captured_ret: captured_ret.clone(),
                     phase: *phase,
                     logged_target: None,
+                    propagated: true,
                 }
             }
         }
@@ -3301,10 +3303,13 @@ impl Types<'_> {
         unchecked |= own.has_non_silent_unchecked();
         warn.incorporated |= own.incorporated;
         warn.varargs |= own.varargs;
-        let mut nw = Warner::new();
+        let mut solving = Warner::new();
         nested
-            .solve(self, &mut nw)
+            .solve(self, &mut solving)
             .map_err(MethodCheckDetail::Inference)?;
+        if !self.ecj && matches!(mode, DeferredMode::Partial | DeferredMode::Check) {
+            unchecked |= solving.has_non_silent_unchecked();
+        }
         let insts = nested.instantiations();
         let (inst_from, inst_to) = &insts;
         let apply = |t: &Type| {
@@ -3362,6 +3367,7 @@ impl Types<'_> {
             captured_ret: partial.captured_ret.borrow().clone(),
             phase: partial.phase,
             logged_target: None,
+            propagated: false,
         };
         if recorded && let (Some(key), Some(o)) = (partial.key.get(), outer.first()) {
             o.record_nested(key, Arc::new(NestedPoly::Solved(instantiated.clone())));
@@ -3407,6 +3413,7 @@ impl Types<'_> {
                     captured_ret: None,
                     phase,
                     logged_target: None,
+                    propagated: false,
                 }))
             }
             Raw::Done {
@@ -3445,6 +3452,7 @@ impl Types<'_> {
                     captured_ret: None,
                     phase,
                     logged_target: None,
+                    propagated: false,
                 }))
             }
             Raw::Propagated {

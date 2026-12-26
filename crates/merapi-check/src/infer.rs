@@ -111,6 +111,7 @@ fn selected_cand(
         bad_bound: base.bad_bound,
         unchecked_targs: base.unchecked_targs,
         unchecked_infer,
+        propagated: false,
         method: base.method,
         via: base.via,
         inaccessible: base.inaccessible,
@@ -1372,7 +1373,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 );
             }
             let ecj_polys = self.ecj_poly_state(base, cargs);
-            let cand = cand_from_method_type(base, &i.method_type, i.unchecked);
+            let mut cand = cand_from_method_type(base, &i.method_type, i.unchecked);
+            cand.propagated = i.propagated && !self.cx.sources.options.ecj.active;
             self.reattribute_poly(
                 &cand,
                 phase,

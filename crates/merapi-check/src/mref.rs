@@ -3320,6 +3320,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             bad_bound: None,
             unchecked_targs: false,
             unchecked_infer: false,
+            propagated: false,
             method: Some(method),
             via: None,
             inaccessible: false,
