@@ -520,6 +520,10 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 None => self.nonlint_warnings += 1,
             }
         }
+        let legacy = (self.preview_version == 17 && self.ecj.is_none())
+            .then(|| crate::legacy::jdk_17(d))
+            .flatten();
+        let d = legacy.as_ref().unwrap_or(d);
         let text = if self.rewritten.is_empty() {
             self.emitter.emit(d, self.sources)
         } else {

@@ -3882,6 +3882,7 @@ impl<'a> ClassCx<'a> {
 }
 
 struct Cycles<'a> {
+    declared: Vec<(Symbol, TextSize)>,
     calls: &'a [(Symbol, Symbol, TextSize)],
     map: Vec<(Symbol, Symbol)>,
     locked: FxHashSet<Symbol>,
@@ -3899,7 +3900,12 @@ impl Cycles<'_> {
             return;
         }
         if self.locked.contains(&c) {
-            if let Some((_, _, pos)) = self.calls.iter().find(|(_, callee, _)| *callee == c) {
+            let declared = self.declared.iter().find(|(d, _)| *d == c).map(|(_, p)| p);
+            let called = || {
+                let mut calls = self.calls.iter();
+                calls.find(|(_, callee, _)| *callee == c).map(|(_, _, p)| p)
+            };
+            if let Some(pos) = declared.or_else(called) {
                 self.out.push(
                     Diagnostic::error(messages::RECURSIVE_CTOR_INVOCATION)
                         .at(Span::new(self.file, TextRange::empty(*pos))),
@@ -3982,9 +3988,16 @@ fn constructor_calls(unit: &ClassUnit) -> (ConstructorCalls, FxHashSet<Symbol>) 
     (calls, acyclic)
 }
 
-pub fn cyclic_constructors(unit: &ClassUnit) -> Vec<Diagnostic> {
+pub fn cyclic_constructors(unit: &ClassUnit, javac: u32) -> Vec<Diagnostic> {
     let (calls, acyclic) = constructor_calls(unit);
     let mut c = Cycles {
+        declared: match javac < 21 && !calls.is_empty() {
+            true => {
+                let ctors = unit.methods.iter().filter(|m| m.name.as_str() == "<init>");
+                ctors.map(|m| (m.descriptor, m.pos)).collect()
+            }
+            false => Vec::new(),
+        },
         calls: &calls,
         map: calls.iter().map(|(a, b, _)| (*a, *b)).collect(),
         locked: FxHashSet::default(),

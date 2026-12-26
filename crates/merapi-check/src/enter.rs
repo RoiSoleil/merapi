@@ -3375,7 +3375,12 @@ impl Sources {
                         None => Some(
                             Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
                                 .arg(texts.join("."))
-                                .at(package_at(texts.len())),
+                                .at(match self.options.javac {
+                                    17..21 if !self.options.ecj.active => {
+                                        span(fid, import.syntax().text_range().start(), import_end)
+                                    }
+                                    _ => package_at(texts.len()),
+                                }),
                         ),
                     };
                     if let Some(d) = diagnostic {

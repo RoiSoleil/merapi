@@ -570,6 +570,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         );
         if selector.ty.is_primitive() && !int_switch {
             if self.primitive_patterns_removed() {
+                if !self.syms().ecj && self.cx.sources.options.javac < 21 {
+                    if let Some(at) = sel_at {
+                        let level = self.cx.sources.options.source;
+                        let feature = crate::features::Feature::PatternSwitch;
+                        self.diags.push(feature.diagnostic(level, at));
+                    }
+                    return SelKind::Pattern;
+                }
                 if let Some(at) = sel_at {
                     let shown = self.display(&selector.ty);
                     self.error(messages::SELECTOR_TYPE_NOT_ALLOWED, at, &[shown]);
@@ -733,7 +741,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .filter_map(|e| e.into_token())
                     .find(|t| t.kind() == DEFAULT_KW);
                 if let Some(kw) = label_kw {
-                    let at = self.span_at(kw.text_range().start(), label.syntax());
+                    let after = std::iter::successors(kw.next_token(), |t| t.next_token())
+                        .find(|t| !t.kind().is_trivia());
+                    let label_pos = match after {
+                        Some(t) if !self.syms().ecj && self.cx.sources.options.javac < 21 => t,
+                        _ => kw.clone(),
+                    };
+                    let at = self.span_at(label_pos.text_range().start(), label.syntax());
                     if has_default {
                         self.error(messages::DUPLICATE_DEFAULT_LABEL, at, &[]);
                     } else if has_unconditional {

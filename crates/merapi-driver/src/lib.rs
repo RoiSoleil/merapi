@@ -5,6 +5,7 @@ mod ecj;
 pub mod encoding;
 pub mod env;
 mod headers;
+mod legacy;
 mod lints;
 mod modules;
 pub mod options;
