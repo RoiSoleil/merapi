@@ -148,6 +148,7 @@ impl<'u, 't> Exc<'u, 't> {
     fn report(&mut self, key: MessageKey, pos: TextSize, args: Vec<String>) {
         let mut d = Diagnostic::error(key).at(Span::new(self.file, TextRange::empty(pos)));
         d.args = args;
+        d.where_clause = self.types.take_capture_where();
         self.diagnostics.push(d);
     }
 
@@ -155,6 +156,7 @@ impl<'u, 't> Exc<'u, 't> {
         let exits = std::mem::take(&mut self.pending);
         for e in exits {
             if let Exit::Thrown { pos, ty, kind } = e {
+                let _ = self.types.take_capture_where();
                 let shown = self.types.display(&ty);
                 match kind {
                     Kind::Normal => self.report(messages::UNREPORTED_EXCEPTION, pos, vec![shown]),

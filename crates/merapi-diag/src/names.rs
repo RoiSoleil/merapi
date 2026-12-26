@@ -476,6 +476,79 @@ impl Clauses<'_> {
     }
 }
 
+fn capture_refs(text: &str) -> impl Iterator<Item = (usize, usize, usize)> {
+    text.match_indices("CAP#").filter_map(|(at, mark)| {
+        let digits = &text[at + mark.len()..];
+        let len = digits.bytes().take_while(u8::is_ascii_digit).count();
+        Some((at, at + mark.len() + len, digits[..len].parse().ok()?))
+    })
+}
+
+pub fn order_captures(message: &str, args: &[&str], tail: &str) -> Option<(String, String)> {
+    const HEAD: &str = "\n  where CAP#";
+    const LINE: &str = "\n    CAP#";
+    let at = tail.find(HEAD)?;
+    let start = at + tail[at..].find(LINE)?;
+    let lines: Vec<&str> = tail[start + 1..].split('\n').collect();
+    if lines.iter().any(|l| !l.starts_with(&LINE[1..])) {
+        return None;
+    }
+    let mut order: Vec<usize> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let shown = args.iter().copied().chain([message, &tail[..at]]);
+    for (_, _, n) in shown.flat_map(capture_refs) {
+        open.push(n);
+        while let Some(n) = open.pop() {
+            if order.contains(&n) || n == 0 || n > lines.len() {
+                continue;
+            }
+            order.push(n);
+            let line = lines[n - 1];
+            let from = line.find(" from capture of ").unwrap_or(line.len());
+            let (bounds, wildcard) = line.split_at(from);
+            let lower = bounds.find(" super: ").unwrap_or(bounds.len());
+            let (upper, lower) = bounds.split_at(lower);
+            for part in [upper, lower, wildcard] {
+                let refs: Vec<usize> = capture_refs(part).map(|r| r.2).collect();
+                open.extend(refs.into_iter().rev().filter(|&m| m != n));
+            }
+        }
+    }
+    if order.is_empty() || order.len() == lines.len() && order.is_sorted() {
+        return None;
+    }
+    let renumber = |text: &str| {
+        let mut out = String::with_capacity(text.len());
+        let mut done = 0;
+        for (start, end, n) in capture_refs(text) {
+            if let Some(i) = order.iter().position(|&o| o == n) {
+                out.push_str(&text[done..start]);
+                out.push_str(&format!("CAP#{}", i + 1));
+                done = end;
+            }
+        }
+        out + &text[done..]
+    };
+    let names: Vec<String> = (1..=order.len()).map(|i| format!("CAP#{i}")).collect();
+    let mut clause = match names.len() {
+        1 => "\n  where CAP#1 is a fresh type-variable:".to_string(),
+        _ => format!("\n  where {} are fresh type-variables:", names.join(",")),
+    };
+    for &n in &order {
+        clause.push('\n');
+        clause.push_str(&renumber(lines[n - 1]));
+    }
+    Some((renumber(message), renumber(&tail[..at]) + &clause))
+}
+
+fn captured_clause(text: &str) -> Option<usize> {
+    let at = text.find("\n  where CAP#")?;
+    let mut lines = text[at + 1..].lines();
+    lines
+        .all(|l| l.starts_with("  where CAP#") || l.starts_with("    CAP#"))
+        .then_some(at)
+}
+
 pub fn render(
     message: &str,
     args: &[&str],
@@ -500,7 +573,9 @@ pub fn render(
     clauses.discover(&rest);
     let mut out = String::with_capacity(message.len() + tail.len());
     clauses.render(&body, &mut out);
+    let captured = captured_clause(&out).map(|at| out.split_off(at));
     clauses.var_clauses(&mut out);
+    out.push_str(captured.as_deref().unwrap_or_default());
     clauses.render(&rest, &mut out);
     clauses.intersection_clauses(&body, &rest, &mut out);
     Some(out)

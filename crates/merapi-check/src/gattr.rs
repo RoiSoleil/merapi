@@ -694,7 +694,8 @@ impl Attr<'_, '_> {
             params.push_str("...");
         }
         let tvars = crate::check::type_params_prefix(self.types(), &info.type_params);
-        let shown = format!("{tvars}{simple}({params})");
+        let ret = self.types().hidden(std::slice::from_ref(&info.ret));
+        let shown = format!("{tvars}{simple}({params}){ret}");
         let reason = match (info.is_varargs(), private_allowed) {
             (false, _) => format!("Method {shown} is not a varargs method."),
             (true, true) => format!("Instance method {shown} is neither final nor private."),

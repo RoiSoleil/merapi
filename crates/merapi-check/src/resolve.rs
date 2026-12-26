@@ -326,10 +326,12 @@ pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
             .collect();
         return Some((
             format!(
-                "{}{}({})",
+                "{}{}({}){}",
                 crate::check::type_params_prefix(&cx.types, &m.type_params),
                 m.name,
-                unimplemented_params(cx, id, &shown)
+                unimplemented_params(cx, id, &shown),
+                cx.types
+                    .hidden(&[cx.types.member_type(&cx.this_type, s, &m.ret)])
             ),
             s,
         ));
@@ -382,7 +384,13 @@ pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
                     class: s,
                     index: index as u32,
                 };
-                let desc = format!("{}({})", m.name, unimplemented_params(cx, id, &shown));
+                let ret = cx.types.member_type(&cx.this_type, s, &m.ret);
+                let desc = format!(
+                    "{}({}){}",
+                    m.name,
+                    unimplemented_params(cx, id, &shown),
+                    cx.types.hidden(&[ret])
+                );
                 return Some((desc, s));
             }
         }

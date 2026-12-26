@@ -154,7 +154,8 @@ impl Emitter {
         let Some(names) = self.names.as_deref() else {
             return message + tail;
         };
-        if !crate::names::is_marked(&message) && !crate::names::is_marked(tail) {
+        let captured = tail.contains("CAP#");
+        if !captured && !crate::names::is_marked(&message) && !crate::names::is_marked(tail) {
             return message + tail;
         }
         let placeholders = |template: &str| {
@@ -185,6 +186,13 @@ impl Emitter {
             .iter()
             .filter_map(|&i| diagnostic.args.get(i).map(String::as_str))
             .collect();
+        let ordered = captured
+            .then(|| crate::names::order_captures(&message, &args, tail))
+            .flatten();
+        let (message, tail) = match &ordered {
+            Some((message, tail)) => (message.clone(), &tail[..]),
+            None => (message, tail),
+        };
         match crate::names::render(&message, &args, tail, Some(names)) {
             Some(rendered) => rendered,
             None => message + tail,

@@ -1314,6 +1314,7 @@ errors/void-value
 errors/where-clause-of-hidden-types
 errors/where-clause-record-type-variable
 errors/where-clauses
+errors/where-clauses-of-method-symbols
 errors/wildcard-bounds
 errors/wildcard-bounds-of-earlier-parameter
 errors/wildcard-bounds-of-other-parameter

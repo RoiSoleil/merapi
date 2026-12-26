@@ -399,6 +399,7 @@ impl UniqueClash {
 pub struct PendingSig {
     pub type_params: Box<[TypeVarId]>,
     pub params: Box<[Type]>,
+    pub ret: Type,
     pub varargs: bool,
 }
 
@@ -6189,11 +6190,13 @@ impl Sources {
                                 sym: PendingSig {
                                     type_params: mtype_params.clone().into(),
                                     params: params.clone().into(),
+                                    ret: ret.clone(),
                                     varargs,
                                 },
                                 other: PendingSig {
                                     type_params: methods[dup].type_params.clone(),
                                     params: methods[dup].params.clone(),
+                                    ret: methods[dup].ret.clone(),
                                     varargs: methods[dup].flags.contains(Flags::VARARGS),
                                 },
                             });
@@ -6375,11 +6378,13 @@ impl Sources {
                                 sym: PendingSig {
                                     type_params: ctype_params.clone().into(),
                                     params: params.clone().into(),
+                                    ret: Type::Void,
                                     varargs,
                                 },
                                 other: PendingSig {
                                     type_params: methods[dup].type_params.clone(),
                                     params: methods[dup].params.clone(),
+                                    ret: methods[dup].ret.clone(),
                                     varargs: methods[dup].flags.contains(Flags::VARARGS),
                                 },
                             });
@@ -7608,6 +7613,7 @@ impl Sources {
                             .iter()
                             .map(|v| Type::TypeVar(*v))
                             .chain(sig.params.iter().cloned())
+                            .chain([sig.ret.clone()])
                     })
                     .collect();
                 let sig = |sig: &PendingSig| {
@@ -7637,7 +7643,8 @@ impl Sources {
                         Some(name) => name.to_string(),
                         None => types.class_symbol(p.class),
                     };
-                    format!("{prefix}{name}({})", params.join(","))
+                    let ret = types.hidden(std::slice::from_ref(&sig.ret));
+                    format!("{prefix}{name}({}){ret}", params.join(","))
                 };
                 let d = out[p.diagnostic].clone();
                 out[p.diagnostic] = types.with_distinct_type_vars(&shown, || match p.clash {
@@ -14283,7 +14290,13 @@ impl TypeScope<'_> {
         let shown = if self.sources.syms.raw {
             self.sources.raw_site(self.model, qt)
         } else {
-            Types::new(self.model, &self.sources.syms).display(qt)
+            let shown = Types::new(self.model, &self.sources.syms).display(qt);
+            match self.class {
+                Some(own) if self.header && self.sources.syms.names => {
+                    merapi_diag::names::unattribute(&shown, own.index())
+                }
+                _ => shown,
+            }
         };
         format!("{kind} {shown}")
     }
