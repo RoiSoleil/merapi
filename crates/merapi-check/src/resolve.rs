@@ -4798,6 +4798,7 @@ impl Attr<'_, '_> {
         at: Span,
         ctor: bool,
     ) {
+        let access_error_first = self.access_error_first.take();
         if args
             .iter()
             .any(|a| crate::enter::is_erroneous_type(self.model(), &a.ty))
@@ -4846,11 +4847,14 @@ impl Attr<'_, '_> {
             return;
         }
         let all: Vec<usize> = (0..cands.len()).collect();
-        let listed: Vec<Cand> = scope_order(cands, &all)
-            .into_iter()
-            .rev()
-            .map(|i| cands[i].clone())
-            .collect();
+        let mut order = scope_order(cands, &all);
+        if let Some(applicable) = access_error_first
+            && let [first, next, ..] = order.as_mut_slice()
+            && cands[*first].method == Some(applicable)
+        {
+            std::mem::swap(first, next);
+        }
+        let listed: Vec<Cand> = order.into_iter().rev().map(|i| cands[i].clone()).collect();
         let cands = &listed[..];
         if cands.len() == 1 && compact && self.compress_mismatch(&cands[0], args) {
             return;

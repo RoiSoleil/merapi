@@ -960,6 +960,7 @@ errors/import-unqualified-name
 errors/imported-inner-class-arguments
 errors/improperly-formed-deep-param-missing
 errors/improperly-formed-types
+errors/inaccessible-candidates
 errors/inaccessible-inherited-field
 errors/inaccessible-receiver-members
 errors/inaccessible-varargs-element-type

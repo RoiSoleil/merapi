@@ -447,6 +447,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         )
     }
 
+    fn failure_reason(&self, c: &Cand, cargs: &CallArgs, e: &MethodCheckError) -> String {
+        match &c.bad_type_args {
+            Some(reason) if c.inaccessible => reason.clone(),
+            _ => self.check_error_message_diamond(cargs, e),
+        }
+    }
+
     fn check_error_message_diamond(&self, cargs: &CallArgs, e: &MethodCheckError) -> String {
         let Some(detail) = Self::arg_detail(e) else {
             return self.check_error_message(e);
@@ -1167,8 +1174,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         call_at: Span,
     ) -> Outcome {
         let mark = self.diags.len();
+        let hidden = self.hidden_candidates.take();
         let mut out = self.resolve_inferred_inner(
-            site_ty, cands, cargs, targs, ctx, diamond, name, site_class, at, call_at,
+            hidden.as_deref(),
+            site_ty,
+            cands,
+            cargs,
+            targs,
+            ctx,
+            diamond,
+            name,
+            site_class,
+            at,
+            call_at,
         );
         if let Outcome::Selected(c, _) = &mut out
             && c.flags.contains(merapi_model::Flags::ABSTRACT)
@@ -1197,6 +1215,66 @@ impl<'a, 'c> Attr<'a, 'c> {
             })
             .collect::<Option<_>>()
             .unwrap_or_else(|| inferred.into())
+    }
+
+    #[cold]
+    pub(crate) fn with_hidden_errors(
+        &self,
+        failing: Vec<(Cand, MethodCheckError)>,
+        hidden: &crate::resolve::HiddenCands,
+        site: &Type,
+        cargs: &CallArgs<'c>,
+        targs: Option<&[Type]>,
+    ) -> Vec<(Cand, MethodCheckError)> {
+        let Some(mt) = self.types().mt else {
+            return failing;
+        };
+        let mut out = Vec::new();
+        let mut basic = Vec::new();
+        for c in &hidden.cands {
+            if !c.inaccessible {
+                out.extend(failing.iter().find(|(f, _)| f.method == c.method).cloned());
+                continue;
+            }
+            let Some(m) = c.method else {
+                continue;
+            };
+            let mut error = None;
+            for phase in Phase::ALL {
+                if phase.varargs() && !c.varargs {
+                    continue;
+                }
+                match mt.check_method(site, m, &cargs.types, targs, phase, Target::None) {
+                    Ok(_) => {
+                        let mut c = c.clone();
+                        c.bad_type_args = Some(self.access_error_reason(&c));
+                        let applicable = MethodCheckError::ArityMismatch {
+                            infer_vars: Some(Vec::new()),
+                        };
+                        if phase == Phase::Basic {
+                            basic.push(c.method);
+                        }
+                        error = Some((c, applicable));
+                        break;
+                    }
+                    Err(e) => error = Some((c.clone(), e)),
+                }
+            }
+            out.extend(error);
+        }
+        if out.len() <= failing.len() {
+            return failing;
+        }
+        let cands: Vec<Cand> = out.iter().map(|(c, _)| c.clone()).collect();
+        let all: Vec<usize> = (0..cands.len()).collect();
+        let mut order = crate::resolve::scope_order(&cands, &all);
+        if let [first, next, ..] = order.as_mut_slice()
+            && basic.contains(&cands[*first].method)
+            && !basic.contains(&cands[*next].method)
+        {
+            std::mem::swap(first, next);
+        }
+        order.into_iter().rev().map(|i| out[i].clone()).collect()
     }
 
     fn assert_failure_reported(
@@ -1231,6 +1309,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     #[inline(always)]
     fn resolve_inferred_inner(
         &mut self,
+        hidden: Option<&crate::resolve::HiddenCands>,
         site_ty: &Type,
         cands: &[Cand],
         cargs: &mut CallArgs<'c>,
@@ -1753,7 +1832,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.finish_failed_call(None, false, cargs);
                     return Outcome::Failed;
                 }
-                let failing: Vec<(Cand, MethodCheckError)> = list
+                let mut failing: Vec<(Cand, MethodCheckError)> = list
                     .iter()
                     .filter_map(|m| {
                         let err = res.candidates.iter().rev().find_map(|c| {
@@ -1768,6 +1847,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Some((cand_of(*m)?, err))
                     })
                     .collect();
+                if let Some(hidden) = hidden {
+                    failing = self.with_hidden_errors(failing, hidden, site, cargs, targs);
+                }
                 if self.suppress_ctor_errors && cargs.has_poly() && !failing.is_empty() {
                     let phase = phase_number(res.phase);
                     let cands: Vec<&Cand> = failing.iter().map(|(c, _)| c).collect();
@@ -2721,7 +2803,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn report_inferred_inapplicable(
+    pub(crate) fn report_inferred_inapplicable(
         &mut self,
         failing: &[(Cand, MethodCheckError)],
         cargs: &CallArgs,
@@ -2929,7 +3011,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 let reason = format!(
                     "{}{}",
-                    self.check_error_message_diamond(cargs, e),
+                    self.failure_reason(c, cargs, e),
                     self.where_clause(&where_tys)
                 );
                 (required, reason, self.display(&owner_ty))
@@ -3034,7 +3116,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         for (c, e) in failing {
             let owner = self.types().class_display(c.owner);
             let (desc, _) = self.member_desc(c);
-            let reason = self.check_error_message_diamond(cargs, e);
+            let reason = self.failure_reason(c, cargs, e);
             details.push(self.inapplicable_detail(kind, &owner, &desc, &reason));
         }
         let details = self.inapplicable_details(details);

@@ -3608,13 +3608,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
             if let Some(hidden) = hidden {
-                if !ecj && !cargs.has_poly() && !cargs.has_error() {
-                    let found = self.select(&hidden.cands, &cargs.exprs);
-                    if matches!(found, Selection::None) {
-                        let (cands, args) = (&hidden.cands, &cargs.exprs);
-                        self.report_inapplicable(cands, args, &name, site_class, at, false);
-                        return Expr::error(pos);
-                    }
+                if self.report_hidden_only(
+                    &hidden,
+                    &site_ty,
+                    &cargs,
+                    targs.as_deref(),
+                    &name,
+                    site_class,
+                    at,
+                    false,
+                ) {
+                    return Expr::error(pos);
                 }
                 let flags = hidden.flags;
                 let mut owner = self.types().class_symbol(site_class);
@@ -3784,8 +3788,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             &cands
         };
-        let use_infer =
-            self.types().mt.is_some() && (cargs.has_poly() || cands.iter().any(|c| c.infer));
+        let use_infer = self.types().mt.is_some()
+            && (cargs.has_poly() || cands.iter().any(|c| c.infer))
+            || hidden.as_ref().is_some_and(|h| self.infers_hidden(h));
         let mut expected_saved = None;
         let (mut cand, phase, args, arg_unchecked): (
             std::borrow::Cow<'_, crate::resolve::Cand>,
@@ -3811,6 +3816,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.ecj_decl_name = Some(Span::new(self.cx.file, name_tok.text_range()));
             if self.cx.sources.options.ecj.active {
                 expected_saved = ctx.expected.clone();
+            } else if hidden.is_some() {
+                self.hidden_candidates.clone_from(&hidden);
             }
             match self.resolve_inferred(
                 &site_ty,
@@ -7841,32 +7848,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return (Expr::error(pos), Type::Error);
             }
             let chosen = hidden.as_ref().filter(|h| {
-                !self.syms().ecj && !diamond && !cargs.has_poly() && !h.cands.is_empty()
+                !self.syms().ecj && !diamond && !cargs.has_error() && !h.cands.is_empty()
             });
             if let Some(h) = chosen {
-                match self.select(&h.cands, &cargs.exprs) {
-                    Selection::Found(i, _) if h.cands.len() > 1 => {
-                        let mut cands = h.cands.clone();
-                        let (_, params) = self.declared_method_text(&cands[i]);
-                        let key = Self::access_error_key(cands[i].flags);
-                        let reason = key.javac.replace("{0}", &format!("{name}({params})"));
-                        cands[i].bad_type_args = Some(reason.replace("{1}", &name));
-                        self.report_inapplicable(&cands, &cargs.exprs, "<init>", site, at, true);
-                        return (Expr::error(pos), Type::Error);
-                    }
-                    Selection::Found(i, _) => {
-                        let cand = &h.cands[i];
-                        let (_, params) = self.declared_method_text(cand);
-                        let desc = format!("{name}({params})");
-                        self.error(Self::access_error_key(cand.flags), at, &[desc, name]);
-                        let created = site_ty.clone();
-                        return (Expr::new(ExprKind::Error, created.clone(), pos), created);
-                    }
-                    Selection::None if !cargs.has_error() => {
-                        self.report_inapplicable(&h.cands, &cargs.exprs, "<init>", site, at, true);
-                        return (Expr::error(pos), Type::Error);
-                    }
-                    _ => {}
+                if self.report_hidden_only(h, site_ty, &cargs, targs, "<init>", site, at, true) {
+                    return (Expr::error(pos), Type::Error);
+                }
+                if let [cand] = h.cands.as_slice() {
+                    let (_, params) = self.declared_method_text(cand);
+                    let desc = format!("{name}({params})");
+                    self.error(Self::access_error_key(cand.flags), at, &[desc, name]);
+                    let created = site_ty.clone();
+                    return (Expr::new(ExprKind::Error, created.clone(), pos), created);
                 }
             }
             match hidden.as_ref().map(|h| h.flags) {
@@ -7894,7 +7887,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             return (Expr::error(pos), Type::Error);
         }
         let use_infer = self.types().mt.is_some()
-            && (diamond || cargs.has_poly() || cands.iter().any(|c| c.infer));
+            && (diamond || cargs.has_poly() || cands.iter().any(|c| c.infer))
+            || hidden.as_ref().is_some_and(|h| self.infers_hidden(h));
         let mut created = site_ty.clone();
         if ecj_args_bail {
             let pseudo: Vec<Expr> = match &cargs.list {
@@ -7942,6 +7936,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             ) {
                 self.bad_arg_types.insert(pos, Type::class(class));
                 return (Expr::error(pos), Type::Error);
+            }
+            if !diamond && !self.syms().ecj && hidden.is_some() {
+                self.hidden_candidates = hidden.clone().map(std::rc::Rc::new);
             }
             match self.resolve_inferred(
                 site_ty,
@@ -10752,8 +10749,49 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn infers_hidden(&self, hidden: &crate::resolve::HiddenCands) -> bool {
+        !self.syms().ecj && self.types().mt.is_some() && hidden.cands.iter().any(|c| c.infer)
+    }
+
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn report_hidden_only(
+        &mut self,
+        hidden: &crate::resolve::HiddenCands,
+        site_ty: &Type,
+        cargs: &crate::infer::CallArgs<'c>,
+        targs: Option<&[Type]>,
+        name: &str,
+        site: ClassId,
+        at: Span,
+        ctor: bool,
+    ) -> bool {
+        if self.syms().ecj || cargs.has_error() || hidden.cands.is_empty() {
+            return false;
+        }
+        if !cargs.has_poly() && !self.infers_hidden(hidden) {
+            let found = self.select(&hidden.cands, &cargs.exprs);
+            if !matches!(found, Selection::None) && hidden.cands.len() == 1 {
+                return false;
+            }
+            let args = &cargs.exprs;
+            let listed = self.with_hidden(&[], Some(hidden), args);
+            self.report_inapplicable(&listed, args, name, site, at, ctor);
+            return true;
+        }
+        let list = self.with_hidden_errors(Vec::new(), hidden, site_ty, cargs, targs);
+        if let [(c, _)] = list.as_slice()
+            && c.bad_type_args.is_some()
+        {
+            return false;
+        }
+        self.report_inferred_inapplicable(&list, cargs, name, site, at, ctor, false, None, true);
+        self.javac_recover_poly_args(cargs);
+        true
+    }
+
     fn with_hidden<'l>(
-        &self,
+        &mut self,
         cands: &'l [crate::resolve::Cand],
         hidden: Option<&crate::resolve::HiddenCands>,
         args: &[Expr],
@@ -10762,20 +10800,38 @@ impl<'a, 'c> Attr<'a, 'c> {
             return std::borrow::Cow::Borrowed(cands);
         };
         let mut listed = hidden.cands.clone();
-        for cand in listed.iter_mut().filter(|c| c.inaccessible) {
-            if let Selection::Found(..) = self.select(std::slice::from_ref(cand), args) {
-                let (name, params) = self.declared_method_text(cand);
-                let owner = self.types().class_symbol(cand.owner);
-                let name = match name.strip_suffix("<init>") {
-                    Some(tvars) => format!("{tvars}{owner}"),
-                    None => name,
-                };
-                let reason = Self::access_error_key(cand.flags).javac;
-                let reason = reason.replace("{0}", &format!("{name}({params})"));
-                cand.bad_type_args = Some(reason.replace("{1}", &owner));
+        let all: Vec<usize> = (0..listed.len()).collect();
+        let first = crate::resolve::scope_order(&listed, &all);
+        let mut basic = Vec::new();
+        for (i, cand) in listed
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, c)| c.inaccessible)
+        {
+            if let Selection::Found(_, phase) = self.select(std::slice::from_ref(cand), args) {
+                cand.bad_type_args = Some(self.access_error_reason(cand));
+                if phase == 1 {
+                    basic.push(i);
+                }
             }
         }
+        self.access_error_first = match first.as_slice() {
+            [v, next, ..] if basic.contains(v) && !basic.contains(next) => listed[*v].method,
+            _ => None,
+        };
         std::borrow::Cow::Owned(listed)
+    }
+
+    pub(crate) fn access_error_reason(&self, cand: &crate::resolve::Cand) -> String {
+        let (name, params) = self.declared_method_text(cand);
+        let owner = self.types().class_symbol(cand.owner);
+        let name = match name.strip_suffix("<init>") {
+            Some(tvars) => format!("{tvars}{owner}"),
+            None => name,
+        };
+        let reason = Self::access_error_key(cand.flags).javac;
+        let reason = reason.replace("{0}", &format!("{name}({params})"));
+        reason.replace("{1}", &owner)
     }
 
     fn declared_method_text(&self, cand: &crate::resolve::Cand) -> (String, String) {
