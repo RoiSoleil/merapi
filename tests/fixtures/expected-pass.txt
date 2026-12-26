@@ -956,6 +956,7 @@ errors/header-cant-resolve
 errors/header-errors
 errors/header-validation-order
 errors/header-variable-modifiers
+errors/hidden-candidates-in-messages
 errors/hidden-constructors-and-members
 errors/illegal-forward-and-enum-static-ref
 errors/illegal-text-block-open
@@ -1087,6 +1088,7 @@ errors/modifiers
 errors/mref-capture-stable
 errors/mref-exact-static-form
 errors/mref-get-class-receiver
+errors/mref-lookup-details
 errors/mref-static-kind
 errors/mref-unchecked-erased-return
 errors/mref-unchecked-lint
@@ -1287,6 +1289,7 @@ errors/restricted-resource-release9
 errors/restricted-type-names
 errors/return-outside-method
 errors/returns
+errors/rewritten-argument-mismatches
 errors/safe-varargs-placement
 errors/same-erasure-methods
 errors/sealed-errors

@@ -1770,6 +1770,32 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn compact_selection(&self, r: &merapi_types::Resolution) -> Selection {
+        let options = &self.cx.sources.options;
+        if let Selection::Inapplicable(list) = &r.selection
+            && list.len() > 1
+            && options.compact_diags
+            && !options.ecj.active
+        {
+            let arity = |m: &MethodId| {
+                let last = r.candidates.iter().rev();
+                let mut last = last.filter(|c| c.method == *m && c.phase == r.phase);
+                last.next().is_some_and(|c| {
+                    use merapi_types::MethodCheckError::ArityMismatch;
+                    matches!(
+                        c.outcome,
+                        CandidateOutcome::Inapplicable(ArityMismatch { .. })
+                    )
+                })
+            };
+            let kept: Vec<MethodId> = list.iter().copied().filter(|m| !arity(m)).collect();
+            if !kept.is_empty() {
+                return Selection::Inapplicable(kept);
+            }
+        }
+        r.selection.clone()
+    }
+
     fn lookup_error(&self, s: &Search, name: &str, targs: Option<&[Type]>) -> LookupError {
         let args = self.types().display_list(&s.args);
         let class = self.site_class(&s.site).unwrap_or(self.syms().object);
@@ -1780,7 +1806,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             name.to_string()
         };
         let kind = if ctor { "constructor" } else { "method" };
-        match s.res.as_ref().map(|r| &r.selection) {
+        let owner_text = |m: MethodId| {
+            let types = self.types();
+            match types.syms.ecj {
+                true => types.class_symbol(m.class),
+                false => types.display(&types.this_type(m.class)),
+            }
+        };
+        let owner_kind = |m: MethodId| match self.syms().ecj {
+            true => self.types().kind_name(m.class),
+            false => self.types().symbol_kind_name(m.class),
+        };
+        match s.res.as_ref().map(|r| self.compact_selection(r)).as_ref() {
             Some(Selection::Inapplicable(list)) if list.len() == 1 => {
                 let r = s.res.as_ref().expect("resolution");
                 let err = r.candidates.iter().rev().find_map(|c| {
@@ -1814,10 +1851,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     ..
                 }) = &err
                 {
+                    let mut mentioned = params;
+                    mentioned.push(self.types().this_type(list[0].class));
                     return LookupError {
                         fragment: format!(
-                            "incompatible types: {}",
-                            self.detail_message_at(detail, 2)
+                            "incompatible types: {}{}",
+                            self.detail_message_at(detail, 2),
+                            self.types().hidden(&mentioned)
                         ),
                         target: true,
                         access: None,
@@ -1837,8 +1877,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                     return LookupError {
                         fragment: format!(
                             "{kind} {shown_name} in {} {} cannot be applied to given types\n  reason: {}",
-                            self.types().kind_name(list[0].class),
-                            self.types().class_symbol(list[0].class),
+                            owner_kind(list[0]),
+                            owner_text(list[0]),
                             crate::lambda::indent(&reason, 2)
                         ),
                         target: true,
@@ -1848,8 +1888,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 LookupError {
                     fragment: format!(
                         "{kind} {shown_name} in {} {} cannot be applied to given types\n  required: {required}\n  found:    {found}\n  reason: {}",
-                        self.types().kind_name(list[0].class),
-                        self.types().class_symbol(list[0].class),
+                        owner_kind(list[0]),
+                        owner_text(list[0]),
                         crate::lambda::indent(&reason, 2)
                     ),
                     target: true,
@@ -1973,7 +2013,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 format!(
                     "{tvars}{}({})",
                     i.name,
-                    self.types().display_list(&i.params)
+                    match self.syms().ecj {
+                        true => self.types().display_list(&i.params),
+                        false => self.types().method_params(None, &i.params, i.is_varargs()),
+                    }
                 )
             })
             .unwrap_or_else(|| name.to_string());
@@ -4320,6 +4363,42 @@ enum BadRef {
     Ambiguous(Box<Search>),
 }
 
+const NO_PARAMETER_MATCH: &str = "incompatible parameter types in method reference";
+const UNRESOLVED_MARK: char = '\u{4}';
+
+pub(crate) struct UnresolvedMref {
+    qual: Qual,
+    node: ast::MethodRef,
+    targs: Option<Vec<Type>>,
+    params: Vec<Type>,
+}
+
+impl Attr<'_, '_> {
+    pub(crate) fn unresolved_mref_text(&self, message: &str) -> Option<String> {
+        let index: usize = message.strip_prefix(UNRESOLVED_MARK)?.parse().ok()?;
+        let unresolved = self.cx.unresolved_mrefs.borrow();
+        let UnresolvedMref {
+            qual,
+            node,
+            targs,
+            params,
+        } = unresolved.get(index)?;
+        let found = self
+            .fork()
+            .mref_lookup(qual, node, params, targs.as_deref());
+        let detail = match found {
+            Err(e) => e.fragment,
+            Ok(_) => NO_PARAMETER_MATCH.to_string(),
+        };
+        let what = match node.is_constructor_ref() {
+            true => "constructor",
+            false => "method",
+        };
+        let detail = detail.replace('\n', "\n  ");
+        Some(format!("invalid {what} reference\n  {detail}"))
+    }
+}
+
 pub(crate) struct MethodRefArg<'a, 'c> {
     env: Attr<'a, 'c>,
     node: ast::MethodRef,
@@ -4409,6 +4488,22 @@ impl MethodRefArg<'_, '_> {
         Ok(())
     }
 
+    fn unresolved(&self, cx: &ArgCheck<'_, '_>, desc: &MethodType) -> MethodCheckDetail {
+        if self.env.syms().ecj {
+            return self.fail(NO_PARAMETER_MATCH);
+        }
+        let params = desc.params.iter().map(|p| cx.as_inst_type(p)).collect();
+        let mut unresolved = self.env.cx.unresolved_mrefs.borrow_mut();
+        unresolved.push(UnresolvedMref {
+            qual: self.qual.clone(),
+            node: self.node.clone(),
+            targs: self.targs.clone(),
+            params,
+        });
+        let message = format!("{UNRESOLVED_MARK}{}", unresolved.len() - 1);
+        MethodCheckDetail::functional(self.pos(), message)
+    }
+
     fn exact_check(
         &self,
         cx: &mut ArgCheck<'_, '_>,
@@ -4441,7 +4536,13 @@ impl MethodRefArg<'_, '_> {
             let sig = format!(
                 "{}({})",
                 info.name,
-                self.env.types().display_list(&info.params)
+                match self.env.syms().ecj {
+                    true => self.env.types().display_list(&info.params),
+                    false => self
+                        .env
+                        .types()
+                        .method_params(None, &info.params, info.is_varargs()),
+                }
             );
             return Err(self.fail(if !static_sel {
                 format!("unexpected static method {sig} found in bound lookup")
@@ -4452,10 +4553,10 @@ impl MethodRefArg<'_, '_> {
             }));
         }
         if !unbound && n != k {
-            return Err(self.fail("incompatible parameter types in method reference"));
+            return Err(self.unresolved(cx, desc));
         }
         if unbound && !cx.is_subtype_unchecked(&desc.params[0], &site) {
-            return Err(self.fail("incompatible parameter types in method reference"));
+            return Err(self.unresolved(cx, desc));
         }
         let strict = std::mem::replace(&mut cx.strict, false);
         let skip = usize::from(unbound);
@@ -4465,7 +4566,7 @@ impl MethodRefArg<'_, '_> {
             .all(|(p, f)| cx.compatible_with(p, f, &mut unchecked));
         cx.strict = strict;
         if !params_ok {
-            return Err(self.fail("incompatible parameter types in method reference"));
+            return Err(self.unresolved(cx, desc));
         }
         let is_unchecked = unchecked.has_non_silent_unchecked();
         if is_unchecked {

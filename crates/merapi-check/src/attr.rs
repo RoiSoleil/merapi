@@ -57,6 +57,7 @@ pub struct ClassCx<'a> {
     pub(crate) explicit_params: std::cell::RefCell<Vec<ExplicitParams>>,
     pub(crate) mref_captures:
         std::cell::RefCell<rustc_hash::FxHashMap<(TextSize, u32, Type), Type>>,
+    pub(crate) unresolved_mrefs: std::cell::RefCell<Vec<crate::mref::UnresolvedMref>>,
     pub(crate) mref_unchecked:
         std::cell::RefCell<std::collections::BTreeMap<u32, (merapi_model::MethodId, Vec<Type>)>>,
     pub(crate) ecj_inference_missing:
@@ -3121,6 +3122,7 @@ impl<'a> ClassCx<'a> {
             candidates: Default::default(),
             explicit_params: Default::default(),
             mref_captures: Default::default(),
+            unresolved_mrefs: Default::default(),
             mref_unchecked: Default::default(),
             ecj_inference_missing: Default::default(),
             members: std::cell::OnceCell::new(),

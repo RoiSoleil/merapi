@@ -4812,7 +4812,7 @@ impl Attr<'_, '_> {
                 (required, reason, self.display(&owner_ty))
             });
             let kind = self.types().symbol_kind_name(owner).to_string();
-            if c.bad_type_args.is_some() {
+            if c.bad_type_args.is_some() && !c.inaccessible {
                 let what = if ctor { "constructor" } else { "method" };
                 self.error(
                     messages::CANT_APPLY_REASON,

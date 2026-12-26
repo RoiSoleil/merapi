@@ -1928,8 +1928,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if nested_vars.is_none()
             && !inferred
-            && !self.cx.sources.options.compact_diags
-            && matches!(e, MethodCheckError::ArgMismatch { .. })
+            && match e {
+                MethodCheckError::ArgMismatch { .. } => !self.cx.sources.options.compact_diags,
+                MethodCheckError::VarargsMismatch {
+                    infer_vars: None, ..
+                } => !self.syms().ecj,
+                _ => false,
+            }
         {
             self.report_inferred_inapplicable(
                 &[(base.clone(), e)],
@@ -2736,6 +2741,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     {
                         return;
                     }
+                    if !self.syms().ecj && self.compressed_mismatch(c, e, cargs, at) {
+                        return;
+                    }
                     let tvars: Vec<Type> = self
                         .types()
                         .type_params(c.owner)
@@ -2987,6 +2995,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             details.push(self.inapplicable_detail(kind, &owner, &desc, &reason));
         }
         let details = self.inapplicable_details(details);
+        let found = match cargs.types.is_empty() {
+            true => "no arguments".to_string(),
+            false => found,
+        };
         let location = self.types().class_symbol(site);
         self.error(
             messages::CANT_APPLY_SYMBOLS,

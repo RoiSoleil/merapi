@@ -265,6 +265,7 @@ fn raw_fragment(text: &str, depth: usize) -> Option<String> {
                     None => out.push_str(value),
                 },
                 b'l' => raw_argument(&mut out, value, "loc"),
+                _ if *value == "no arguments" => out.push_str("compiler.misc.no.args"),
                 _ => out.push_str(value),
             }
         }

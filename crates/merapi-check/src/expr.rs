@@ -3417,6 +3417,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
             if let Some(hidden) = hidden {
+                if !ecj && !cargs.has_poly() && !cargs.has_error() {
+                    let found = self.select(&hidden.cands, &cargs.exprs);
+                    if matches!(found, Selection::None) {
+                        let (cands, args) = (&hidden.cands, &cargs.exprs);
+                        self.report_inapplicable(cands, args, &name, site_class, at, false);
+                        return Expr::error(pos);
+                    }
+                }
                 let flags = hidden.flags;
                 let mut owner = self.types().class_symbol(site_class);
                 let mut desc = format!("{name}({})", self.arg_list(&cargs.exprs));
@@ -3770,7 +3778,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 &[owner, name.to_string(), params, missing],
                             );
                         } else {
-                            self.report_inapplicable(&cands, &args, &name, site_class, at, false);
+                            let hidden = hidden.as_deref();
+                            let listed = self.with_hidden(&cands, hidden, &args);
+                            self.report_inapplicable(&listed, &args, &name, site_class, at, false);
                         }
                     }
                     return Expr::error(pos);
@@ -7855,7 +7865,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 &[owner, params, missing],
                             );
                         } else {
-                            self.report_inapplicable(&cands, &cargs.exprs, &name, site, at, true);
+                            let args = &cargs.exprs;
+                            let listed = self.with_hidden(&cands, hidden.as_ref(), args);
+                            self.report_inapplicable(&listed, args, &name, site, at, true);
                         }
                     }
                     None
@@ -10470,6 +10482,32 @@ impl<'a, 'c> Attr<'a, 'c> {
             true => Expr::error(pos),
             false => Expr::new(ExprKind::Error, cand.ret.clone(), pos),
         }
+    }
+
+    fn with_hidden<'l>(
+        &self,
+        cands: &'l [crate::resolve::Cand],
+        hidden: Option<&crate::resolve::HiddenCands>,
+        args: &[Expr],
+    ) -> std::borrow::Cow<'l, [crate::resolve::Cand]> {
+        let Some(hidden) = hidden.filter(|_| !self.syms().ecj) else {
+            return std::borrow::Cow::Borrowed(cands);
+        };
+        let mut listed = hidden.cands.clone();
+        for cand in listed.iter_mut().filter(|c| c.inaccessible) {
+            if let Selection::Found(..) = self.select(std::slice::from_ref(cand), args) {
+                let (name, params) = self.declared_method_text(cand);
+                let owner = self.types().class_symbol(cand.owner);
+                let name = match name.strip_suffix("<init>") {
+                    Some(tvars) => format!("{tvars}{owner}"),
+                    None => name,
+                };
+                let reason = Self::access_error_key(cand.flags).javac;
+                let reason = reason.replace("{0}", &format!("{name}({params})"));
+                cand.bad_type_args = Some(reason.replace("{1}", &owner));
+            }
+        }
+        std::borrow::Cow::Owned(listed)
     }
 
     fn declared_method_text(&self, cand: &crate::resolve::Cand) -> (String, String) {

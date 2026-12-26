@@ -94,7 +94,8 @@ pub(crate) fn render_detail(attr: &Attr<'_, '_>, d: &MethodCheckDetail, base: us
             {
                 return render_detail(attr, n, base);
             }
-            let head = indent(message, base);
+            let unresolved = attr.unresolved_mref_text(message);
+            let head = indent(unresolved.as_deref().unwrap_or(message), base);
             match nested {
                 Some(n) => format!(
                     "{head}\n{}{}",
@@ -503,6 +504,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn wrong_arity(&self, pt: &Type) -> String {
+        if !self.syms().ecj && self.cx.sources.options.javac < LAMBDA_PARAMETER_TYPES_SINCE {
+            return "incompatible parameter types in lambda expression".to_string();
+        }
         let shown = self
             .functional_class(pt)
             .map(|c| self.types().class_symbol(c))

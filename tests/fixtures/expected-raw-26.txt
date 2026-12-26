@@ -480,6 +480,7 @@ errors/abstract
 errors/abstract-default-erased-signature-ambiguous
 errors/abstract-overrider-thrown-intersection
 errors/abstract-same-signature-different-erasure
+errors/access-class
 errors/access-protected
 errors/already-defined
 errors/already-defined-owners
@@ -921,6 +922,7 @@ errors/header-cant-resolve
 errors/header-errors
 errors/header-validation-order
 errors/header-variable-modifiers
+errors/hidden-candidates-in-messages
 errors/hidden-constructors-and-members
 errors/illegal-forward-and-enum-static-ref
 errors/illegal-text-block-open
@@ -949,6 +951,7 @@ errors/inaccessible-receiver-members
 errors/inaccessible-varargs-element-type
 errors/incompatible-types
 errors/inexact-varargs-call
+errors/inference-campaign-negatives
 errors/inference-errors
 errors/inference-variables-in-mismatches
 errors/inferred-call-erroneous-argument
@@ -1195,6 +1198,7 @@ errors/restricted-record-starts-release8
 errors/restricted-resource-release9
 errors/restricted-type-names
 errors/return-outside-method
+errors/rewritten-argument-mismatches
 errors/safe-varargs-placement
 errors/same-erasure-methods
 errors/sealed-errors
