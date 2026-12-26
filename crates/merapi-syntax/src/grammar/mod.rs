@@ -1015,7 +1015,7 @@ fn import_decl(p: &mut Parser<'_>) {
         ident_or_error(p);
     }
     loop {
-        if p.at(DOT) && p.nth_at(1, STAR) {
+        if !module && p.at(DOT) && p.nth_at(1, STAR) {
             name.complete(p, NAME);
             p.bump(DOT);
             p.bump(STAR);

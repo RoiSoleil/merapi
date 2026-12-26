@@ -1102,6 +1102,8 @@ errors/missing-supertype-headers
 errors/missing-supertype-inference
 errors/missing-symbol
 errors/modifiers
+errors/module-import-not-read
+errors/module-import-star
 errors/module-in-another-file
 errors/mref-exact-static-form
 errors/mref-get-class-receiver

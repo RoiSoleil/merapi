@@ -335,6 +335,7 @@ pub struct FileScope {
     pub qualifiers: Vec<ClassId>,
     pub star_order: Vec<(bool, usize)>,
     pub module_packages: Vec<Symbol>,
+    pub(crate) ecj_module_packages: Vec<Vec<(Symbol, bool)>>,
     pub diagnostics: Vec<Diagnostic>,
     pub unobservable_packages: Vec<Diagnostic>,
     pub uses_preview: bool,
@@ -654,7 +655,69 @@ fn is_class_file_name(name: &str) -> bool {
     tokens.len() == 1 && tokens.kind(0) == IDENT
 }
 
-fn module_exports(model: &Model, root: ModuleId) -> Vec<Symbol> {
+fn is_exported_to(export: &merapi_model::ExportsInfo, module: Symbol) -> bool {
+    export.to.is_empty() || export.to.contains(&module)
+}
+
+fn ecj_module_exports(model: &Model, root: ModuleId, to: Symbol) -> Vec<(Symbol, bool)> {
+    let mut paths: Vec<(ModuleId, bool)> = Vec::new();
+    let mut todo = vec![root];
+    while let Some(m) = todo.pop() {
+        match paths.iter_mut().find(|(seen, _)| *seen == m) {
+            Some((_, true)) => continue,
+            Some((_, repeated)) => *repeated = true,
+            None => paths.push((m, false)),
+        }
+        let Ok(Some(info)) = model.module_info(m) else {
+            continue;
+        };
+        let transitive = info
+            .requires
+            .iter()
+            .filter(|r| r.flags.contains(Flags(0x0020)));
+        todo.extend(transitive.filter_map(|r| model.module(r.module.as_str())));
+    }
+    let mut out = Vec::new();
+    for (m, repeated) in paths {
+        if let Ok(Some(info)) = model.module_info(m) {
+            let exported = info.exports.iter().filter(|e| is_exported_to(e, to));
+            out.extend(exported.map(|e| (e.package, repeated)));
+        }
+    }
+    out
+}
+
+#[cold]
+fn ecj_module_type(
+    imports: &[Vec<(Symbol, bool)>],
+    class_in: impl Fn(Symbol) -> Option<ClassId>,
+) -> Lookup {
+    let mut found = None;
+    let mut ambiguous = None;
+    for packages in imports {
+        let mut first: Option<ClassId> = None;
+        let mut clash = None;
+        for &(package, repeated) in packages {
+            if let Some(c) = class_in(package) {
+                clash = clash.or(first.map(|f| (c, f)));
+                clash = clash.or(repeated.then_some((c, c)));
+                first = first.or(Some(c));
+            }
+        }
+        match (clash, first, found) {
+            (Some(clash), _, _) => ambiguous = ambiguous.or(Some(clash)),
+            (None, Some(c), Some(prev)) if prev != c => return Lookup::Ambiguous(c, prev),
+            (None, first, _) => found = found.or(first),
+        }
+    }
+    match (found, ambiguous) {
+        (Some(c), _) => Lookup::Found(c),
+        (None, Some((a, b))) => Lookup::Ambiguous(a, b),
+        (None, None) => Lookup::NotFound,
+    }
+}
+
+fn module_exports(model: &Model, root: ModuleId, to: Symbol) -> Vec<Symbol> {
     let mut out = Vec::new();
     let mut seen = vec![root];
     let mut todo = vec![root];
@@ -663,7 +726,7 @@ fn module_exports(model: &Model, root: ModuleId) -> Vec<Symbol> {
             continue;
         };
         for e in info.exports.iter() {
-            if e.to.is_empty() && !out.contains(&e.package) {
+            if is_exported_to(e, to) && !out.contains(&e.package) {
                 out.push(e.package);
             }
         }
@@ -3307,7 +3370,14 @@ impl Sources {
             && self.options.javac >= 23
             && let Some(base) = model.module("java.base")
         {
-            scope.module_packages = module_exports(model, base);
+            let to = model.module_name(file.module);
+            match self.options.ecj.active {
+                true => {
+                    let packages = ecj_module_exports(model, base, to);
+                    scope.ecj_module_packages.push(packages);
+                }
+                false => scope.module_packages = module_exports(model, base, to),
+            }
         }
         if let Some(pkg) = root.package()
             && root.module().is_none()
@@ -3367,18 +3437,51 @@ impl Sources {
             let texts = green_name_texts(name.syntax());
             if import.is_module() {
                 let mname = texts.join(".");
+                let reads = |m: ModuleId| m == file.module || model.reads(file.module).contains(&m);
                 match model.module(&mname) {
+                    Some(m)
+                        if self.options.ecj.active
+                            && (file.module == ModuleId::UNNAMED || reads(m)) =>
+                    {
+                        let to = model.module_name(file.module);
+                        let packages = ecj_module_exports(model, m, to);
+                        scope.ecj_module_packages.push(packages);
+                    }
                     Some(m) => {
-                        for p in module_exports(model, m) {
+                        let to = model.module_name(file.module);
+                        if !reads(m) {
+                            let at = import.syntax().text_range().start();
+                            let at = Span::new(fid, TextRange::empty(at));
+                            scope
+                                .diagnostics
+                                .push(match file.module == ModuleId::UNNAMED {
+                                    true => Diagnostic::error(
+                                        messages::IMPORT_MODULE_NOT_READ_BY_UNNAMED,
+                                    )
+                                    .arg(mname)
+                                    .at(at),
+                                    false => Diagnostic::error(messages::IMPORT_MODULE_NOT_READ)
+                                        .arg(to.to_string())
+                                        .arg(mname)
+                                        .at(at),
+                                });
+                        }
+                        if self.options.ecj.active {
+                            continue;
+                        }
+                        for p in module_exports(model, m, to) {
                             if !scope.module_packages.contains(&p) {
                                 scope.module_packages.push(p);
                             }
                         }
                     }
                     None => {
-                        let at = name.syntax().text_range();
+                        let at = match self.options.ecj.active {
+                            true => name.syntax().text_range(),
+                            false => TextRange::empty(import.syntax().text_range().start()),
+                        };
                         scope.diagnostics.push(
-                            Diagnostic::error(messages::MODULE_NOT_FOUND)
+                            Diagnostic::error(messages::IMPORTED_MODULE_NOT_FOUND)
                                 .arg(mname)
                                 .at(span(fid, at.start(), at.end())),
                         );
@@ -10972,6 +11075,19 @@ impl TypeScope<'_> {
                     Some(prev) if prev != c => return Lookup::Ambiguous(c, prev),
                     _ => found = Some(c),
                 }
+            }
+        }
+        if found.is_none() && !scope.ecj_module_packages.is_empty() {
+            let class_in = |p: Symbol| {
+                let internal = format!("{p}/{name}");
+                self.sources
+                    .find(self.model, self.file_index, &internal)
+                    .filter(importable)
+            };
+            match ecj_module_type(&scope.ecj_module_packages, class_in) {
+                Lookup::Found(c) => found = Some(c),
+                Lookup::NotFound => {}
+                ambiguous => return ambiguous,
             }
         }
         if found.is_none() {

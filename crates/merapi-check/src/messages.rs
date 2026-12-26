@@ -3003,12 +3003,28 @@ pub const BAD_FILE_NAME: MessageKey = MessageKey {
     raw: "compiler.err.bad.file.name: {0}",
 };
 
-pub const MODULE_NOT_FOUND: MessageKey = MessageKey {
+pub const IMPORT_MODULE_NOT_READ: MessageKey = MessageKey {
+    code: "M4761",
+    merapi: "module `{0}` does not read module `{1}`",
+    javac: "module {0} does not read: {1}",
+    ecj: "Module {0} does not read module {1}",
+    raw: "compiler.err.import.module.does.not.read: {0}, {1}",
+};
+
+pub const IMPORT_MODULE_NOT_READ_BY_UNNAMED: MessageKey = MessageKey {
+    code: "M4762",
+    merapi: "the unnamed module does not read module `{0}`",
+    javac: "unnamed module does not read: {0}",
+    ecj: "Module <unnamed> does not read module {0}",
+    raw: "compiler.err.import.module.does.not.read.unnamed: {0}",
+};
+
+pub const IMPORTED_MODULE_NOT_FOUND: MessageKey = MessageKey {
     code: "M2334",
     merapi: "module `{0}` not found",
-    javac: "module not found: {0}",
+    javac: "imported module not found: {0}",
     ecj: "The import {0} cannot be resolved",
-    raw: "compiler.err.module.not.found: {0}",
+    raw: "compiler.err.import.module.not.found: {0}",
 };
 
 pub const POSSIBLE_LOSS_IN_SWITCH_EXPRESSION: MessageKey = MessageKey {

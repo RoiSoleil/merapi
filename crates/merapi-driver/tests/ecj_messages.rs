@@ -28034,3 +28034,39 @@ fn ecj_compact_classes() {
     let found = ecj_problems(&files, &["-25", "-warn:none"]);
     assert!(found.is_none_or(|f| f.is_empty()));
 }
+
+#[test]
+fn ecj_module_imports() {
+    assert_ecj_errors(
+        &["-25"],
+        &[
+            (
+                "import module java.base; import module java.se; class Main { Date d; }",
+                &[],
+            ),
+            (
+                "import module java.se; class Main { Connection c; }",
+                &["The type Connection is ambiguous"],
+            ),
+            (
+                "import module java.sql; class Main { Connection c; Logger l; }",
+                &[],
+            ),
+            (
+                "import module java.base; import module java.sql; class Main { Date d; }",
+                &["The type Date is ambiguous"],
+            ),
+            (
+                "import module java.base.*; class Main { }",
+                &["Syntax error on token \"*\", Identifier expected"],
+            ),
+        ],
+    );
+    let files = [
+        ("module-info.java", "module m { }"),
+        ("p/A.java", "package p; import module java.sql; class A { }"),
+    ];
+    let found = ecj_problems(&files, &["-25", "-warn:none"]);
+    let expected = ["Module m does not read module java.sql"];
+    assert!(found.is_none_or(|f| f == expected));
+}
