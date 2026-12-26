@@ -1,0 +1,235 @@
+false
+----------
+1. WARNING in Appended.java (at line 1)
+	class Appended { private String f = ""; private static String g; private Object o = ""; private int n; private char c;
+	                                ^
+The value of the field Appended.f is not used
+----------
+2. WARNING in Appended.java (at line 1)
+	class Appended { private String f = ""; private static String g; private Object o = ""; private int n; private char c;
+	                                                              ^
+The value of the field Appended.g is not used
+----------
+3. WARNING in Appended.java (at line 1)
+	class Appended { private String f = ""; private static String g; private Object o = ""; private int n; private char c;
+	                                                                                ^
+The value of the field Appended.o is not used
+----------
+4. WARNING in Appended.java (at line 1)
+	class Appended { private String f = ""; private static String g; private Object o = ""; private int n; private char c;
+	                                                                                                    ^
+The value of the field Appended.n is not used
+----------
+5. WARNING in Appended.java (at line 1)
+	class Appended { private String f = ""; private static String g; private Object o = ""; private int n; private char c;
+	                                                                                                                    ^
+The value of the field Appended.c is not used
+----------
+6. WARNING in Appended.java (at line 3)
+	void b() { String s = "a"; String z = s += "b"; }
+	                                  ^
+The value of the local variable z is not used
+----------
+7. WARNING in Appended.java (at line 4)
+	void c(String p) { p += "b"; }
+	              ^
+The value of the parameter p is not used
+----------
+8. WARNING in Appended.java (at line 5)
+	void d(String p) { String z = p += 1; }
+	              ^
+The value of the parameter p is not used
+----------
+9. WARNING in Appended.java (at line 5)
+	void d(String p) { String z = p += 1; }
+	                          ^
+The value of the local variable z is not used
+----------
+10. WARNING in Appended.java (at line 6)
+	void e() { Object s = "a"; s += "b"; }
+	                  ^
+The value of the local variable s is not used
+----------
+11. WARNING in Appended.java (at line 9)
+	void h() { char s = 'a'; s += "b".length(); }
+	                ^
+The value of the local variable s is not used
+----------
+12. ERROR in Appended.java (at line 11)
+	void j() { CharSequence s = "a"; s += "b"; }
+	                                 ^^^^^^^^
+The operator += is undefined for the argument type(s) CharSequence, String
+----------
+13. WARNING in Appended.java (at line 14)
+	void m() { String s = ""; Runnable r = () -> { String t = ""; t += "x"; }; }
+	                  ^
+The value of the local variable s is not used
+----------
+14. WARNING in Appended.java (at line 14)
+	void m() { String s = ""; Runnable r = () -> { String t = ""; t += "x"; }; }
+	                                   ^
+The value of the local variable r is not used
+----------
+15. WARNING in Appended.java (at line 14)
+	void m() { String s = ""; Runnable r = () -> { String t = ""; t += "x"; }; }
+	                                                      ^
+The value of the local variable t is not used
+----------
+----------
+16. WARNING in Kinds.java (at line 1)
+	class Kinds { private String f = ""; private static String g; private Object o = ""; private int n; private Integer w = 1; private Kinds me; private Long[] arr; String pub;
+	                             ^
+The value of the field Kinds.f is not used
+----------
+17. WARNING in Kinds.java (at line 1)
+	class Kinds { private String f = ""; private static String g; private Object o = ""; private int n; private Integer w = 1; private Kinds me; private Long[] arr; String pub;
+	                                                           ^
+The value of the field Kinds.g is not used
+----------
+18. WARNING in Kinds.java (at line 1)
+	class Kinds { private String f = ""; private static String g; private Object o = ""; private int n; private Integer w = 1; private Kinds me; private Long[] arr; String pub;
+	                                                                             ^
+The value of the field Kinds.o is not used
+----------
+19. WARNING in Kinds.java (at line 1)
+	class Kinds { private String f = ""; private static String g; private Object o = ""; private int n; private Integer w = 1; private Kinds me; private Long[] arr; String pub;
+	                                                                                                 ^
+The value of the field Kinds.n is not used
+----------
+20. WARNING in Kinds.java (at line 1)
+	class Kinds { private String f = ""; private static String g; private Object o = ""; private int n; private Integer w = 1; private Kinds me; private Long[] arr; String pub;
+	                                                                                                                                                            ^^^
+The value of the field Kinds.arr is not used
+----------
+21. WARNING in Kinds.java (at line 4)
+	void b() { new Object() { void q() { String s = "an"; s += 1; } }; class L { void q() { String s = "lo"; s += 1; } } }
+	                               ^^^
+The method q() from the type new Object(){} is never used locally
+----------
+22. WARNING in Kinds.java (at line 4)
+	void b() { new Object() { void q() { String s = "an"; s += 1; } }; class L { void q() { String s = "lo"; s += 1; } } }
+	                                                                         ^
+The type L is never used locally
+----------
+23. WARNING in Kinds.java (at line 4)
+	void b() { new Object() { void q() { String s = "an"; s += 1; } }; class L { void q() { String s = "lo"; s += 1; } } }
+	                                                                                  ^^^
+The method q() from the type L is never used locally
+----------
+24. WARNING in Kinds.java (at line 5)
+	void c(Object x) { if (x instanceof String s) s += 1; }
+	                                           ^
+The value of the local variable s is not used
+----------
+25. WARNING in Kinds.java (at line 6)
+	void d() { try { } catch (RuntimeException e) { e = null; } String a = "", b = ""; a += 1; b += 2; int i = 0; i += 1; }
+	                                           ^
+The value of the exception parameter e is not used
+----------
+26. WARNING in Kinds.java (at line 6)
+	void d() { try { } catch (RuntimeException e) { e = null; } String a = "", b = ""; a += 1; b += 2; int i = 0; i += 1; }
+	                                                                                                       ^
+The value of the local variable i is not used
+----------
+27. WARNING in Kinds.java (at line 7)
+	void f(int p) { String s = ""; s += 1; int q = p++; }
+	           ^
+The value of the parameter p is not used
+----------
+28. WARNING in Kinds.java (at line 7)
+	void f(int p) { String s = ""; s += 1; int q = p++; }
+	                                           ^
+The value of the local variable q is not used
+----------
+29. WARNING in Kinds.java (at line 9)
+	void h() { String s; s = ""; s += 1; final String t; t = "a"; }
+	                                                  ^
+The value of the local variable t is not used
+----------
+30. WARNING in Kinds.java (at line 10)
+	void i() { var s = ""; s += 1; Object o = ""; o += ""; String u = ""; String v = u += u += 1; }
+	                                      ^
+The value of the local variable o is not used
+----------
+31. WARNING in Kinds.java (at line 10)
+	void i() { var s = ""; s += 1; Object o = ""; o += ""; String u = ""; String v = u += u += 1; }
+	                                                                             ^
+The value of the local variable v is not used
+----------
+32. WARNING in Kinds.java (at line 11)
+	void j(String p) { String q = ""; q += p; q += q; } void k() { String s = ""; s += 1; s += 2; String z = s; } void l() { String s = ""; Object z = s += 1; boolean b = (s += 1) == null; }
+	                                                                                                     ^
+The value of the local variable z is not used
+----------
+33. WARNING in Kinds.java (at line 11)
+	void j(String p) { String q = ""; q += p; q += q; } void k() { String s = ""; s += 1; s += 2; String z = s; } void l() { String s = ""; Object z = s += 1; boolean b = (s += 1) == null; }
+	                                                                                                                                               ^
+The value of the local variable z is not used
+----------
+34. WARNING in Kinds.java (at line 11)
+	void j(String p) { String q = ""; q += p; q += q; } void k() { String s = ""; s += 1; s += 2; String z = s; } void l() { String s = ""; Object z = s += 1; boolean b = (s += 1) == null; }
+	                                                                                                                                                                   ^
+The value of the local variable b is not used
+----------
+----------
+35. WARNING in Lambdas.java (at line 3)
+	void c() { Runnable r = () -> { String t = ""; new Object() { void q() { String u = ""; u += 1; } }; t += 1; }; r.run(); }
+	                                       ^
+The value of the local variable t is not used
+----------
+36. WARNING in Lambdas.java (at line 3)
+	void c() { Runnable r = () -> { String t = ""; new Object() { void q() { String u = ""; u += 1; } }; t += 1; }; r.run(); }
+	                                                                   ^^^
+The method q() from the type new Object(){} is never used locally
+----------
+37. WARNING in Lambdas.java (at line 4)
+	Runnable f = () -> { String t = ""; t += "x"; };
+	                            ^
+The value of the local variable t is not used
+----------
+38. WARNING in Lambdas.java (at line 6)
+	void e() { String s = ""; { s += 1; } if (s == null) { } }
+	                                                     ^^^
+Dead code
+----------
+39. WARNING in Lambdas.java (at line 8)
+	void h() { String s = ""; if (false) s += 1; }
+	                                     ^^^^^^
+Dead code
+----------
+40. WARNING in Lambdas.java (at line 9)
+	void i() { String s = ""; return; }
+	                  ^
+The value of the local variable s is not used
+----------
+41. WARNING in Lambdas.java (at line 10)
+	void j() { Runnable r = () -> { Runnable q = () -> { String t = ""; t += "x"; }; q.run(); }; r.run(); }
+	                                                            ^
+The value of the local variable t is not used
+----------
+42. WARNING in Lambdas.java (at line 11)
+	private static class P { String a = ""; private String b = ""; Integer c = 1; Object d; void m() { a += 1; b += 1; c += 1; d += ""; } }
+	                     ^
+The type Lambdas.P is never used locally
+----------
+43. WARNING in Lambdas.java (at line 11)
+	private static class P { String a = ""; private String b = ""; Integer c = 1; Object d; void m() { a += 1; b += 1; c += 1; d += ""; } }
+	                                ^
+The value of the field Lambdas.P.a is not used
+----------
+44. WARNING in Lambdas.java (at line 11)
+	private static class P { String a = ""; private String b = ""; Integer c = 1; Object d; void m() { a += 1; b += 1; c += 1; d += ""; } }
+	                                                       ^
+The value of the field Lambdas.P.b is not used
+----------
+45. WARNING in Lambdas.java (at line 11)
+	private static class P { String a = ""; private String b = ""; Integer c = 1; Object d; void m() { a += 1; b += 1; c += 1; d += ""; } }
+	                                                                                     ^
+The value of the field Lambdas.P.d is not used
+----------
+46. WARNING in Lambdas.java (at line 11)
+	private static class P { String a = ""; private String b = ""; Integer c = 1; Object d; void m() { a += 1; b += 1; c += 1; d += ""; } }
+	                                                                                             ^^^
+The method m() from the type Lambdas.P is never used locally
+----------
+46 problems (1 error, 45 warnings)

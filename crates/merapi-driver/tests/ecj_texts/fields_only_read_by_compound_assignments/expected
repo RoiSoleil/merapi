@@ -1,0 +1,360 @@
+true
+----------
+1. WARNING in Fields.java (at line 1)
+	import java.util.*; import java.util.function.*;
+	       ^^^^^^^^^
+The import java.util is never used
+----------
+2. WARNING in Fields.java (at line 3)
+	class F0 { private String s = ""; void m() { s += "b"; } }
+	                          ^
+The value of the field F0.s is not used
+----------
+3. WARNING in Fields.java (at line 4)
+	class F1 { private String s = ""; void m() { this.s += "b"; } }
+	                          ^
+The value of the field F1.s is not used
+----------
+4. WARNING in Fields.java (at line 6)
+	class F3 { private String s = ""; Runnable r = () -> { s += "b"; }; }
+	                          ^
+The value of the field F3.s is not used
+----------
+5. WARNING in Fields.java (at line 8)
+	class F5 { private String s = ""; Supplier<Runnable> r = () -> () -> { s += "b"; }; }
+	                          ^
+The value of the field F5.s is not used
+----------
+6. WARNING in Fields.java (at line 10)
+	class F7 { private String s = ""; void m(int k) { switch (k) { case 1 -> s += "b"; default -> { } } } }
+	                          ^
+The value of the field F7.s is not used
+----------
+7. WARNING in Fields.java (at line 11)
+	class F8 { private String s = ""; <U> void m(U u) { s += "b"; } }
+	                          ^
+The value of the field F8.s is not used
+----------
+8. WARNING in Fields.java (at line 12)
+	class F9 { private String s = ""; void m() { class L { void q() { s += "b"; } } new L().q(); } }
+	                          ^
+The value of the field F9.s is not used
+----------
+9. WARNING in Fields.java (at line 13)
+	class F10 { private String s = ""; void m() { new Object() { { s += "b"; } }; } }
+	                           ^
+The value of the field F10.s is not used
+----------
+10. WARNING in Fields.java (at line 14)
+	class F11 { class I { private String s = ""; void m() { s += "b"; } } }
+	                                     ^
+The value of the field F11.I.s is not used
+----------
+11. WARNING in Fields.java (at line 15)
+	class F12 { static class I { private String s = ""; void m() { s += "b"; } } }
+	                                            ^
+The value of the field F12.I.s is not used
+----------
+12. WARNING in Fields.java (at line 17)
+	class F14 { private String s = ""; class I { void m() { s += "b"; } } }
+	                           ^
+The value of the field F14.s is not used
+----------
+13. WARNING in Fields.java (at line 18)
+	class F15 { private String s = ""; static void m(F15 c) { c.s += "b"; } }
+	                           ^
+The value of the field F15.s is not used
+----------
+14. WARNING in Fields.java (at line 19)
+	class F16 { private String s = ""; void m() { for (int i = 0; i < 2; s += "b", i++) { } } }
+	                           ^
+The value of the field F16.s is not used
+----------
+15. WARNING in Fields.java (at line 24)
+	class F21 { void m() { class L { private String s = ""; void q() { s += "b"; } } new L().q(); new Object() { private String s = ""; { s += "b"; } }; } static <Z> void n() { class L { private String s = ""; void q() { s += "b"; } } new L().q(); } }
+	                                                ^
+The value of the field L.s is not used
+----------
+16. WARNING in Fields.java (at line 24)
+	class F21 { void m() { class L { private String s = ""; void q() { s += "b"; } } new L().q(); new Object() { private String s = ""; { s += "b"; } }; } static <Z> void n() { class L { private String s = ""; void q() { s += "b"; } } new L().q(); } }
+	                                                                                                                            ^
+The value of the field new Object(){}.s is not used
+----------
+17. WARNING in Fields.java (at line 24)
+	class F21 { void m() { class L { private String s = ""; void q() { s += "b"; } } new L().q(); new Object() { private String s = ""; { s += "b"; } }; } static <Z> void n() { class L { private String s = ""; void q() { s += "b"; } } new L().q(); } }
+	                                                                                                                                                                                                      ^
+The value of the field L.s is not used
+----------
+18. WARNING in Fields.java (at line 25)
+	class F22 { static void m() { class L { private String s = ""; void q() { s += "b"; } } new L().q(); new Object() { private String s = ""; { s += "b"; } }; } }
+	                                                       ^
+The value of the field L.s is not used
+----------
+19. WARNING in Fields.java (at line 25)
+	class F22 { static void m() { class L { private String s = ""; void q() { s += "b"; } } new L().q(); new Object() { private String s = ""; { s += "b"; } }; } }
+	                                                                                                                                   ^
+The value of the field new Object(){}.s is not used
+----------
+20. WARNING in Fields.java (at line 26)
+	class F23 { enum N { A; private String s = ""; void m() { s += "b"; } } record R(int a) { private static String s = ""; void m() { s += "b"; } } }
+	                                       ^
+The value of the field F23.N.s is not used
+----------
+21. WARNING in Fields.java (at line 26)
+	class F23 { enum N { A; private String s = ""; void m() { s += "b"; } } record R(int a) { private static String s = ""; void m() { s += "b"; } } }
+	                                                                                                                ^
+The value of the field F23.R.s is not used
+----------
+22. WARNING in Fields.java (at line 27)
+	class F24 { private String s = ""; class I { class K { private String s = ""; void m() { s += "b"; } } } F24 me; void z() { me.s += "b"; } }
+	                           ^
+The value of the field F24.s is not used
+----------
+23. WARNING in Fields.java (at line 27)
+	class F24 { private String s = ""; class I { class K { private String s = ""; void m() { s += "b"; } } } F24 me; void z() { me.s += "b"; } }
+	                                                                      ^
+The value of the field F24.I.K.s is not used
+----------
+24. WARNING in Fields.java (at line 28)
+	class F25 { private static String s = ""; void m() { s += "b"; } }
+	                                  ^
+The value of the field F25.s is not used
+----------
+25. WARNING in Fields.java (at line 29)
+	class F26 { private static String s = ""; void m() { F26.s += "b"; } }
+	                                  ^
+The value of the field F26.s is not used
+----------
+26. WARNING in Fields.java (at line 31)
+	class F28 { private static String s = ""; Runnable r = () -> { s += "b"; }; }
+	                                  ^
+The value of the field F28.s is not used
+----------
+27. WARNING in Fields.java (at line 33)
+	class F30 { private static String s = ""; Supplier<Runnable> r = () -> () -> { s += "b"; }; }
+	                                  ^
+The value of the field F30.s is not used
+----------
+28. WARNING in Fields.java (at line 35)
+	class F32 { private static String s = ""; void m(int k) { switch (k) { case 1 -> s += "b"; default -> { } } } }
+	                                  ^
+The value of the field F32.s is not used
+----------
+29. WARNING in Fields.java (at line 36)
+	class F33 { private static String s = ""; <U> void m(U u) { s += "b"; } }
+	                                  ^
+The value of the field F33.s is not used
+----------
+30. WARNING in Fields.java (at line 37)
+	class F34 { private static String s = ""; void m() { class L { void q() { s += "b"; } } new L().q(); } }
+	                                  ^
+The value of the field F34.s is not used
+----------
+31. WARNING in Fields.java (at line 38)
+	class F35 { private static String s = ""; void m() { new Object() { { s += "b"; } }; } }
+	                                  ^
+The value of the field F35.s is not used
+----------
+32. WARNING in Fields.java (at line 39)
+	class F36 { class I { private static String s = ""; void m() { s += "b"; } } }
+	                                            ^
+The value of the field F36.I.s is not used
+----------
+33. WARNING in Fields.java (at line 40)
+	class F37 { static class I { private static String s = ""; void m() { s += "b"; } } }
+	                                                   ^
+The value of the field F37.I.s is not used
+----------
+34. WARNING in Fields.java (at line 42)
+	class F39 { private static String s = ""; class I { void m() { s += "b"; } } }
+	                                  ^
+The value of the field F39.s is not used
+----------
+35. WARNING in Fields.java (at line 43)
+	class F40 { private static String s = ""; static void m(F40 c) { c.s += "b"; } }
+	                                  ^
+The value of the field F40.s is not used
+----------
+36. WARNING in Fields.java (at line 43)
+	class F40 { private static String s = ""; static void m(F40 c) { c.s += "b"; } }
+	                                                                   ^
+The static field F40.s should be accessed in a static way
+----------
+37. WARNING in Fields.java (at line 44)
+	class F41 { private static String s = ""; void m() { for (int i = 0; i < 2; s += "b", i++) { } } }
+	                                  ^
+The value of the field F41.s is not used
+----------
+38. WARNING in Fields.java (at line 60)
+	class F57<T> { static class I { private String s = ""; void m() { s += "b"; } } }
+	                                               ^
+The value of the field F57.I.s is not used
+----------
+39. WARNING in Fields.java (at line 63)
+	class F60<T> { private String s = ""; static void m(F60<String> c) { c.s += "b"; } }
+	                              ^
+The value of the field F60<T>.s is not used
+----------
+40. WARNING in Fields.java (at line 71)
+	class F68<T> { enum N { A; private String s = ""; void m() { s += "b"; } } record R(int a) { private static String s = ""; void m() { s += "b"; } } }
+	                                          ^
+The value of the field F68.N.s is not used
+----------
+41. WARNING in Fields.java (at line 71)
+	class F68<T> { enum N { A; private String s = ""; void m() { s += "b"; } } record R(int a) { private static String s = ""; void m() { s += "b"; } } }
+	                                                                                                                   ^
+The value of the field F68.R.s is not used
+----------
+42. WARNING in Fields.java (at line 72)
+	class F69<T> { private String s = ""; class I { class K { private String s = ""; void m() { s += "b"; } } } F69<T> me; void z() { me.s += "b"; } }
+	                              ^
+The value of the field F69<T>.s is not used
+----------
+43. WARNING in Fields.java (at line 74)
+	class F71<T> { private static String s = ""; void m() { F71.s += "b"; } }
+	                                     ^
+The value of the field F71<T>.s is not used
+----------
+44. WARNING in Fields.java (at line 85)
+	class F82<T> { static class I { private static String s = ""; void m() { s += "b"; } } }
+	                                                      ^
+The value of the field F82.I.s is not used
+----------
+45. WARNING in Fields.java (at line 88)
+	class F85<T> { private static String s = ""; static void m(F85<String> c) { c.s += "b"; } }
+	                                     ^
+The value of the field F85<T>.s is not used
+----------
+46. WARNING in Fields.java (at line 88)
+	class F85<T> { private static String s = ""; static void m(F85<String> c) { c.s += "b"; } }
+	                                                                              ^
+The static field F85<String>.s should be accessed in a static way
+----------
+47. WARNING in Fields.java (at line 93)
+	class F90 { private int s = 0; void m() { s++; } }
+	                        ^
+The value of the field F90.s is not used
+----------
+48. WARNING in Fields.java (at line 94)
+	class F91 { private int s = 0; void m() { this.s++; } }
+	                        ^
+The value of the field F91.s is not used
+----------
+----------
+49. WARNING in Hiding.java (at line 1)
+	class Qa { static void st(int a) { } static void only(int a) { } private static void pr(int a) { } } interface Iq { static void z() { } }
+	                                                                                     ^^^^^^^^^
+The method pr(int) from the type Qa is never used locally
+----------
+50. WARNING in Hiding.java (at line 2)
+	class Qp { Object o = new Qa() { static void st(int y) { } static void only(long y) { } static void pr(int y) { } static void z() { } }; Object p = new Iq() { static void z() { } }; void m() { class L extends Qa { static void st(int b) { } static void nw() { } } new L(); } private static class M extends Qa { static void st(int b) { } } }
+	                                                                       ^^^^^^^^^^^^
+The method only(long) from the type new Qa(){} is never used locally
+----------
+51. WARNING in Hiding.java (at line 2)
+	class Qp { Object o = new Qa() { static void st(int y) { } static void only(long y) { } static void pr(int y) { } static void z() { } }; Object p = new Iq() { static void z() { } }; void m() { class L extends Qa { static void st(int b) { } static void nw() { } } new L(); } private static class M extends Qa { static void st(int b) { } } }
+	                                                                                                    ^^^^^^^^^
+The method pr(int) from the type new Qa(){} is never used locally
+----------
+52. WARNING in Hiding.java (at line 2)
+	class Qp { Object o = new Qa() { static void st(int y) { } static void only(long y) { } static void pr(int y) { } static void z() { } }; Object p = new Iq() { static void z() { } }; void m() { class L extends Qa { static void st(int b) { } static void nw() { } } new L(); } private static class M extends Qa { static void st(int b) { } } }
+	                                                                                                                              ^^^
+The method z() from the type new Qa(){} is never used locally
+----------
+53. WARNING in Hiding.java (at line 2)
+	class Qp { Object o = new Qa() { static void st(int y) { } static void only(long y) { } static void pr(int y) { } static void z() { } }; Object p = new Iq() { static void z() { } }; void m() { class L extends Qa { static void st(int b) { } static void nw() { } } new L(); } private static class M extends Qa { static void st(int b) { } } }
+	                                                                                                                                                                           ^^^
+The method z() from the type new Iq(){} is never used locally
+----------
+54. WARNING in Hiding.java (at line 2)
+	class Qp { Object o = new Qa() { static void st(int y) { } static void only(long y) { } static void pr(int y) { } static void z() { } }; Object p = new Iq() { static void z() { } }; void m() { class L extends Qa { static void st(int b) { } static void nw() { } } new L(); } private static class M extends Qa { static void st(int b) { } } }
+	                                                                                                                                                                                                                                                            ^^^^
+The method nw() from the type L is never used locally
+----------
+55. WARNING in Hiding.java (at line 2)
+	class Qp { Object o = new Qa() { static void st(int y) { } static void only(long y) { } static void pr(int y) { } static void z() { } }; Object p = new Iq() { static void z() { } }; void m() { class L extends Qa { static void st(int b) { } static void nw() { } } new L(); } private static class M extends Qa { static void st(int b) { } } }
+	                                                                                                                                                                                                                                                                                                       ^
+The type Qp.M is never used locally
+----------
+----------
+56. WARNING in Receivers.java (at line 3)
+	class G2<T> { private String s = ""; G2<T> me; void a() { me.me.s += "b"; } }
+	                             ^
+The value of the field G2<T>.s is not used
+----------
+57. WARNING in Receivers.java (at line 4)
+	class G3<T> { private String s = ""; G3<T> me; static G3<String> st; void a() { G3.st.s += "b"; } }
+	                             ^
+The value of the field G3<T>.s is not used
+----------
+58. WARNING in Receivers.java (at line 6)
+	class G5<T> { private String s = ""; void a(G5 raw) { raw.s += "b"; } }
+	                             ^
+The value of the field G5<T>.s is not used
+----------
+59. WARNING in Receivers.java (at line 6)
+	class G5<T> { private String s = ""; void a(G5 raw) { raw.s += "b"; } }
+	                                            ^^
+G5 is a raw type. References to generic type G5<T> should be parameterized
+----------
+60. WARNING in Receivers.java (at line 7)
+	class G7<T> { private static String s = ""; void a(G7<T> p) { p.s += "b"; } }
+	                                    ^
+The value of the field G7<T>.s is not used
+----------
+61. WARNING in Receivers.java (at line 7)
+	class G7<T> { private static String s = ""; void a(G7<T> p) { p.s += "b"; } }
+	                                                                ^
+The static field G7<T>.s should be accessed in a static way
+----------
+62. WARNING in Receivers.java (at line 8)
+	class G8<T> { private static String s = ""; G8<T> get() { return this; } void a() { get().s += "b"; } }
+	                                                                                          ^
+The static field G8<T>.s should be accessed in a static way
+----------
+63. WARNING in Receivers.java (at line 9)
+	class G9<T> { private static String s = ""; void a() { this.s += "b"; } }
+	                                                            ^
+The static field G9<T>.s should be accessed in a static way
+----------
+64. WARNING in Receivers.java (at line 10)
+	class H0 { private static String s = ""; H0 get() { return this; } void a() { get().s += "b"; } }
+	                                 ^
+The value of the field H0.s is not used
+----------
+65. WARNING in Receivers.java (at line 10)
+	class H0 { private static String s = ""; H0 get() { return this; } void a() { get().s += "b"; } }
+	                                                                                    ^
+The static field H0.s should be accessed in a static way
+----------
+66. WARNING in Receivers.java (at line 11)
+	class H1 { private static String s = ""; void a() { this.s += "b"; } }
+	                                 ^
+The value of the field H1.s is not used
+----------
+67. WARNING in Receivers.java (at line 11)
+	class H1 { private static String s = ""; void a() { this.s += "b"; } }
+	                                                         ^
+The static field H1.s should be accessed in a static way
+----------
+68. WARNING in Receivers.java (at line 12)
+	class H2 { private String s = ""; H2 get() { return this; } void a() { get().s += "b"; } }
+	                          ^
+The value of the field H2.s is not used
+----------
+69. WARNING in Receivers.java (at line 14)
+	class H4 { private String s = ""; class I { void m() { H4.this.s += "b"; } } }
+	                          ^
+The value of the field H4.s is not used
+----------
+70. WARNING in Receivers.java (at line 18)
+	class H8 { private int s; void m(int k) { int j = switch (k) { case 1: yield s++; default: { s++; yield 2; } }; } }
+	                                              ^
+The value of the local variable j is not used
+----------
+71. WARNING in Receivers.java (at line 19)
+	class H9 { private int s; void m(int k) { boolean b = k > 1 && s++ > 1; if (s++ == 1) return; s++; } }
+	                                                  ^
+The value of the local variable b is not used
+----------
+71 problems (71 warnings)

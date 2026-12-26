@@ -7,7 +7,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ecj_messages as em;
 use crate::enter::{MethodSource, NestKind, Sources};
-use crate::ir::{ClassUnit, Expr, ExprKind, Initializer, Operand, Stmt, StmtKind, VarKind};
+use crate::ir::{
+    BinaryOp, ClassUnit, Expr, ExprKind, Initializer, LocalId, Operand, Stmt, StmtKind, VarKind,
+};
 use crate::lint_messages;
 use crate::messages;
 
@@ -1203,6 +1205,7 @@ struct Unused<'a> {
 
 #[derive(Clone, Copy, Default)]
 pub struct SignatureChecks {
+    pub preserved_locals: bool,
     pub parameters: bool,
     pub implementing_parameters: bool,
     pub overriding_parameters: bool,
@@ -1270,23 +1273,74 @@ pub fn unused_declarations(
 }
 
 impl Unused<'_> {
-    fn collect_writes(&mut self, unit: &ClassUnit) {
+    fn collect_writes<'u>(&mut self, unit: &'u ClassUnit) {
         let file = unit.file;
         let mut w = Writes {
             file,
             out: &mut self.writes,
             assigned: &mut self.assigned,
             dead: &self.tainted.dead_compounds,
+            symtab: self.types.syms,
+            model: self.model,
+            preserved: self.checks.preserved_locals,
+            locals: &[],
+            compounds: 0,
+            in_lambda: false,
+            appended: FxHashSet::default(),
+            initialized: Vec::new(),
+        };
+        let mut discarded: Vec<Discarded<'u>> = Vec::new();
+        let mut keep = |initialized: Vec<Initialized<'u>>, locals: &'u [crate::ir::LocalVar]| {
+            let named = initialized.into_iter().filter_map(|(id, init, in_lambda)| {
+                let var = locals.get(id.index()).filter(|v| !v.synthetic)?;
+                matches!(var.kind, VarKind::Local).then_some((var.pos, init, in_lambda, locals))
+            });
+            discarded.extend(named);
         };
         for m in &unit.methods {
             if let Some(body) = &m.body {
+                w.locals = &m.locals;
                 body.stmts.iter().for_each(|s| w.stmt(s));
+                keep(std::mem::take(&mut w.initialized), &m.locals);
+                w.appended.clear();
             }
         }
         for init in &unit.initializers {
-            match init {
-                Initializer::Field { value, .. } => w.expr(value, true),
-                Initializer::Block { body, .. } => body.stmts.iter().for_each(|s| w.stmt(s)),
+            let locals = match init {
+                Initializer::Field { value, locals, .. } => {
+                    w.locals = locals;
+                    w.expr(value, true);
+                    locals
+                }
+                Initializer::Block { body, locals, .. } => {
+                    w.locals = locals;
+                    body.stmts.iter().for_each(|s| w.stmt(s));
+                    locals
+                }
+            };
+            keep(std::mem::take(&mut w.initialized), locals);
+            w.appended.clear();
+        }
+        if self.checks.preserved_locals {
+            return;
+        }
+        loop {
+            let before = discarded.len();
+            discarded.retain(|&(pos, init, in_lambda, locals)| {
+                let none = TextRange::empty(pos);
+                let read = self
+                    .index
+                    .used_outside(Used::Local(file, pos), file, none, w.out);
+                if !read {
+                    w.in_lambda = in_lambda;
+                    w.locals = locals;
+                    w.appended.clear();
+                    w.discard(init);
+                }
+                read
+            });
+            if discarded.len() == before {
+                break;
             }
         }
     }
@@ -2111,9 +2165,6 @@ impl Unused<'_> {
     }
 
     fn overrides(&self, class: ClassId, mid: MethodId, m: &merapi_model::MethodInfo) -> bool {
-        if m.flags.contains(Flags::STATIC) {
-            return false;
-        }
         let this = self.mtypes.declared_type(class);
         for sup in self.mtypes.closure(&this).iter() {
             let Some(sc) = sup.class_id() else {
@@ -2128,9 +2179,8 @@ impl Unused<'_> {
             for (j, other) in info.methods.iter().enumerate() {
                 if other.name != m.name
                     || other.params.len() != m.params.len()
-                    || other
-                        .flags
-                        .intersects(Flags(Flags::PRIVATE.0 | Flags::STATIC.0))
+                    || other.flags.contains(Flags::PRIVATE)
+                    || other.flags.contains(Flags::STATIC) != m.flags.contains(Flags::STATIC)
                 {
                     continue;
                 }
@@ -2595,18 +2645,53 @@ fn unboxes(e: &Expr) -> bool {
     }
 }
 
-struct Writes<'o> {
+fn implicit(receiver: &Expr, field: &Expr) -> bool {
+    receiver.pos == field.pos
+        && matches!(receiver.kind, ExprKind::This | ExprKind::OuterThis { .. })
+}
+
+fn named(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Local(_) | ExprKind::Captured { .. } | ExprKind::StaticField { .. } => true,
+        ExprKind::Field { receiver, .. } => implicit(receiver, e) || named(receiver),
+        _ => false,
+    }
+}
+
+type Initialized<'u> = (LocalId, &'u Expr, bool);
+type Discarded<'u> = (TextSize, &'u Expr, bool, &'u [crate::ir::LocalVar]);
+
+struct Writes<'o, 'u> {
     file: FileId,
     out: &'o mut FxHashSet<(FileId, TextSize)>,
     assigned: &'o mut FxHashSet<(FileId, TextSize)>,
     dead: &'o FxHashSet<(FileId, TextSize)>,
+    symtab: &'o crate::types::Symtab,
+    model: &'o Model,
+    preserved: bool,
+    locals: &'u [crate::ir::LocalVar],
+    compounds: usize,
+    in_lambda: bool,
+    appended: FxHashSet<LocalId>,
+    initialized: Vec<Initialized<'u>>,
 }
 
-impl Writes<'_> {
-    fn stmt(&mut self, s: &Stmt) {
-        if let StmtKind::Expr(e) = &s.kind {
-            self.expr(e, false);
-            return;
+impl<'u> Writes<'_, 'u> {
+    fn stmt(&mut self, s: &'u Stmt) {
+        match &s.kind {
+            StmtKind::Expr(e) => return self.expr(e, false),
+            StmtKind::Local {
+                local,
+                init: Some(init),
+            } => {
+                let before = self.compounds;
+                self.expr(init, true);
+                if self.compounds != before {
+                    self.initialized.push((*local, init, self.in_lambda));
+                }
+                return;
+            }
+            _ => {}
         }
         let mut exprs: Vec<&Expr> = Vec::new();
         let mut stmts: Vec<&Stmt> = Vec::new();
@@ -2619,7 +2704,80 @@ impl Writes<'_> {
         }
     }
 
+    fn discard(&mut self, e: &'u Expr) {
+        match &e.kind {
+            ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. } => self.expr(e, false),
+            ExprKind::Binary {
+                op: BinaryOp::Div | BinaryOp::Rem,
+                operand: merapi_model::PrimitiveType::Int | merapi_model::PrimitiveType::Long,
+                ..
+            } => {}
+            ExprKind::Binary { lhs, rhs, .. } | ExprKind::RefCompare { lhs, rhs, .. } => {
+                self.discard(lhs);
+                self.discard(rhs);
+            }
+            ExprKind::Conditional {
+                then, otherwise, ..
+            } => {
+                self.discard(then);
+                self.discard(otherwise);
+            }
+            ExprKind::Unary { operand, .. } => self.discard(operand),
+            ExprKind::Not(expr)
+            | ExprKind::Convert { expr, .. }
+            | ExprKind::Box { expr, .. }
+            | ExprKind::Guarded(expr) => self.discard(expr),
+            _ => {}
+        }
+    }
+
+    fn restarts(&mut self, target: &Expr) -> bool {
+        match target.kind {
+            ExprKind::Local(id)
+                if !self.preserved
+                    && self.symtab.is_string(&target.ty)
+                    && matches!(self.locals[id.index()].kind, VarKind::Local) =>
+            {
+                !self.in_lambda || !self.appended.insert(id)
+            }
+            _ => false,
+        }
+    }
+
+    fn parameterized(&self, target: &Expr) -> bool {
+        let mut class = match &target.kind {
+            ExprKind::Field {
+                receiver, field, ..
+            } if implicit(receiver, target) || !named(receiver) => field.owner,
+            ExprKind::StaticField {
+                field,
+                simple: true,
+                ..
+            } => field.owner,
+            ExprKind::Seq { first, then } if !named(first) => match &then.kind {
+                ExprKind::StaticField { field, .. } => field.owner,
+                _ => return false,
+            },
+            _ => return false,
+        };
+        while let Ok(info) = self.model.complete(class) {
+            if !info.type_params.is_empty() {
+                return true;
+            }
+            class = match info.nesting {
+                Nesting::Member { outer } if !info.flags.contains(Flags::STATIC) => outer,
+                Nesting::Local { enclosing } | Nesting::Anonymous { enclosing } => enclosing,
+                _ => return false,
+            };
+        }
+        false
+    }
+
     fn target(&mut self, t: &Expr) {
+        let t = match &t.kind {
+            ExprKind::Seq { then, .. } => then,
+            _ => t,
+        };
         if matches!(
             t.kind,
             ExprKind::Field { .. }
@@ -2631,25 +2789,34 @@ impl Writes<'_> {
         }
     }
 
-    fn expr(&mut self, e: &Expr, value: bool) {
+    fn expr(&mut self, e: &'u Expr, value: bool) {
+        if matches!(
+            e.kind,
+            ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. }
+        ) {
+            self.compounds += 1;
+        }
         match &e.kind {
             ExprKind::Assign { target, value } if target.pos != value.pos => {
                 self.assigned.insert((self.file, target.pos));
                 self.target(target)
             }
             ExprKind::CompoundAssign { target, .. } | ExprKind::IncDec { target, .. }
-                if !value
+                if !self.restarts(target)
+                    && !value
+                    && !self.parameterized(target)
                     && !self.dead.contains(&(self.file, target.pos))
-                    && (matches!(target.ty, Type::Primitive(_))
-                        || matches!(
-                            target.kind,
-                            ExprKind::Local(_) | ExprKind::Captured { .. }
-                        ) && !unboxes(e)) =>
+                    && !unboxes(e) =>
             {
                 self.target(target)
             }
             ExprKind::Lambda(l) => {
-                l.body.stmts.iter().for_each(|s| self.stmt(s));
+                let enclosing = std::mem::replace(&mut self.in_lambda, true);
+                l.body.stmts.iter().for_each(|s| match &s.kind {
+                    StmtKind::Expr(e) if l.expression => self.expr(e, true),
+                    _ => self.stmt(s),
+                });
+                self.in_lambda = enclosing;
                 return;
             }
             ExprKind::Let { stmts, expr } => {

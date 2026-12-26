@@ -1,0 +1,2 @@
+class Qa { static void st(int a) { } static void only(int a) { } private static void pr(int a) { } } interface Iq { static void z() { } }
+class Qp { Object o = new Qa() { static void st(int y) { } static void only(long y) { } static void pr(int y) { } static void z() { } }; Object p = new Iq() { static void z() { } }; void m() { class L extends Qa { static void st(int b) { } static void nw() { } } new L(); } private static class M extends Qa { static void st(int b) { } } }

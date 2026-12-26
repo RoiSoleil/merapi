@@ -2859,6 +2859,16 @@ fn attempt(
                     .iter()
                     .flatten()
                     .flat_map(|(flow, _)| flow)
+                    .chain(
+                        attributed
+                            .iter()
+                            .flat_map(|(_, a)| &a.diagnostics)
+                            .filter(|d| {
+                                ecj_flow_error(d)
+                                    && d.key
+                                        != merapi_check::ecj_messages::MISSING_ENCLOSING_INSTANCE
+                            }),
+                    )
                     .filter(|d| d.severity == merapi_diag::Severity::Error)
                     .filter_map(|d| d.primary.as_ref())
                     .map(|l| (l.span.file, l.span.range.start())),
@@ -2869,6 +2879,8 @@ fn attempt(
             let flag = |k: &str| c.get(&key(k)) == "enabled";
             let docs = c.get("org.eclipse.jdt.core.compiler.doc.comment.support") == "enabled";
             merapi_check::unused::SignatureChecks {
+                preserved_locals: c.get("org.eclipse.jdt.core.compiler.codegen.unusedLocal")
+                    == "preserve",
                 parameters: c.enabled(&key("unusedParameter")),
                 implementing_parameters: flag("unusedParameterWhenImplementingAbstract"),
                 overriding_parameters: flag("unusedParameterWhenOverridingConcrete"),
