@@ -52,6 +52,7 @@ fn lowered_start(e: &Expr, javac: u32) -> Option<TextSize> {
             ExprKind::CheckCast(inner) => return (!inner.is_parenthesized()).then_some(e.pos),
             ExprKind::Let { .. } => return (javac < LET_START_SINCE).then_some(e.pos),
             _ if e.is_parenthesized() => return None,
+            ExprKind::StringConcat(parts) => e = parts.first()?,
             _ => e = e.leading()?,
         }
     }

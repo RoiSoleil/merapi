@@ -1216,7 +1216,7 @@ impl<'a, 't> Tp<'a, 't> {
         let needs_null_check = !has_null && !seltype.is_primitive();
         let init = if needs_null_check {
             let ty = selector.ty.clone();
-            Expr::new(ExprKind::NullCheck(Box::new(selector)), ty, pos)
+            Expr::new(ExprKind::NullCheck(Box::new(selector)), ty, sw.info.paren)
         } else {
             selector
         };

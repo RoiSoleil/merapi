@@ -836,6 +836,7 @@ pub struct SwitchInfo {
     pub no_null_check: bool,
     pub endpos_lost: bool,
     pub reference_result: bool,
+    pub paren: TextSize,
 }
 
 #[derive(Clone, Debug, Default)]

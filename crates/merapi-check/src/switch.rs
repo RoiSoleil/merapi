@@ -1202,6 +1202,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             .last_token()
             .map(|t| t.text_range().start())
             .unwrap_or(node.text_range().end());
+        let paren = node
+            .descendants_with_tokens()
+            .find(|e| e.kind() == L_PAREN)
+            .map_or(start(node), |e| e.text_range().start());
         let selector = match kind {
             SelKind::Int => {
                 let sel = self.coerce(selector, &label_ty);
@@ -1213,7 +1217,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     None if !self.local_enum(ec) => self.enum_map_field(ec, start(node)),
                     None => None,
                 };
-                self.enum_selector(selector, ec, map)
+                self.enum_selector(selector, ec, map, start(node))
             }
             _ => selector,
         };
@@ -1235,6 +1239,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 no_null_check: false,
                 endpos_lost: matches!(kind, SelKind::String | SelKind::Enum(_)),
                 reference_result: false,
+                paren,
             },
             missing,
         }

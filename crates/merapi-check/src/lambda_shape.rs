@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 use crate::ir::*;
 use crate::walk::PartMut;
 
-const IGNORED: [&str; 15] = [
+const IGNORED: [&str; 16] = [
     "id",
     "pos",
     "start",
@@ -21,6 +21,7 @@ const IGNORED: [&str; 15] = [
     "missing",
     "expression",
     "parens",
+    "paren",
 ];
 
 pub(crate) fn shape(method: &MethodUnit, model: &Model, names: bool) -> Option<String> {

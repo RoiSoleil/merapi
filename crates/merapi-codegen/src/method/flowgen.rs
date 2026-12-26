@@ -937,10 +937,16 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 .enter_class(ModuleId::UNNAMED, "java/lang/String"),
         );
         let int = Type::Primitive(PrimitiveType::Int);
+        if !self.opts.ecj {
+            self.stat_begin(sw.pos);
+        }
         let declared = (!self.opts.ecj).then(|| self.declare(s_var, false));
         self.gen_expr(&sw.selector);
         let s = declared.unwrap_or_else(|| self.declare(s_var, false));
         self.store_local(s, &string);
+        if !self.opts.ecj {
+            self.stat_begin(sw.pos);
+        }
         self.push_const(&Const::Int(-1), &int);
         let tmp = self.declare(tmp_var, false);
         self.store_local(tmp, &int);

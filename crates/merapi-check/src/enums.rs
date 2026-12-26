@@ -681,8 +681,12 @@ impl Attr<'_, '_> {
         selector: Expr,
         enum_class: ClassId,
         map: Option<MemberRef>,
+        at: TextSize,
     ) -> Expr {
-        let pos = selector.pos;
+        let pos = match self.syms().ecj {
+            true => selector.pos,
+            false => at,
+        };
         let int = Type::Primitive(PrimitiveType::Int);
         let owner = self
             .types()
