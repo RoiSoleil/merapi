@@ -279,6 +279,34 @@ pub(super) fn pick_stuck(
     })
 }
 
+fn solve_node(
+    ic: &InferenceContext,
+    types: &Types,
+    warn: &mut Warner,
+    vars: &[InferVar],
+    unchecked_exceptions: &mut bool,
+) -> Result<(), InferenceError> {
+    let may_throw = types.ecj && vars.len() > 1 && !*unchecked_exceptions;
+    'outer: while vars.iter().any(|&v| ic.is_rest(v)) {
+        for steps in STEP_SETS {
+            if may_throw
+                && steps.contains(&Step::Throws)
+                && ic.ecj_next_exception(types, vars)?.is_some()
+            {
+                *unchecked_exceptions = true;
+                ic.do_incorporation(types, warn)?;
+                continue 'outer;
+            }
+            if !ic.solve_basic(types, vars, steps)?.is_empty() {
+                ic.do_incorporation(types, warn)?;
+                continue 'outer;
+            }
+        }
+        return Err(InferenceError::NoProgress);
+    }
+    Ok(())
+}
+
 pub(super) fn solve(
     ic: &InferenceContext,
     types: &Types,
@@ -299,21 +327,14 @@ pub(super) fn solve(
             return Err(InferenceError::NoProgress);
         };
         let vars_to_solve = std::mem::take(&mut graph.nodes[node].data);
-        let saved = ic.save();
-        let attempt = (|| -> Result<(), InferenceError> {
-            'outer: loop {
-                if !vars_to_solve.iter().any(|&v| ic.is_rest(v)) {
-                    return Ok(());
-                }
-                for steps in STEP_SETS {
-                    if !ic.solve_basic(types, &vars_to_solve, steps)?.is_empty() {
-                        ic.do_incorporation(types, warn)?;
-                        continue 'outer;
-                    }
-                }
-                return Err(InferenceError::NoProgress);
-            }
-        })();
+        let mut saved = ic.save();
+        let mut unchecked_exceptions = false;
+        let mut attempt = solve_node(ic, types, warn, &vars_to_solve, &mut unchecked_exceptions);
+        if attempt.is_err() && std::mem::take(&mut unchecked_exceptions) {
+            ic.rollback(saved);
+            saved = ic.save();
+            attempt = solve_node(ic, types, warn, &vars_to_solve, &mut true);
+        }
         if attempt.is_err() {
             ic.rollback(saved);
             ic.instantiate_as_uninferred(types, &vars_to_solve)?;

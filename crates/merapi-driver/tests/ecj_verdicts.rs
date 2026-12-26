@@ -12913,3 +12913,50 @@ class A {
         &[(26, "Type mismatch: cannot convert from Object to String")],
     );
 }
+
+#[test]
+fn nested_calls_infer_unchecked_exceptions_like_ecj() {
+    check(
+        r#"import java.io.*; import java.util.*; import java.util.function.*;
+class A {
+ interface R<E extends Exception> { void r() throws E; }
+ static class C<E extends Exception> implements R<E> { public void r() throws E { } }
+ static class I<E extends IOException> implements R<E> { public void r() throws E { } }
+ static <E extends Exception> void run(R<E> r) throws E { }
+ static <E extends Exception> void no(R<E> r) { }
+ static <E extends Exception> void rw(R<? extends E> r) throws E { }
+ static <E extends Exception> void su(Supplier<R<E>> s) throws E { }
+ static <E extends Exception> void two(R<E> a, R<E> b) throws E { }
+ static <E extends Exception, F extends E> void ef(R<F> r) throws F { }
+ static <E extends Exception> R<E> mk() { return null; }
+ static <E extends Exception> R<E> mkt() throws E { return null; }
+ static <E extends Exception> R<E> id(R<E> r) { return r; }
+ static <T> T any(T t) { return t; }
+ void m() {
+  run(new R<>() { public void r() { } });
+  run(new C<>());
+  run(mk());
+  run(id(new C<>()));
+  run(any(mk()));
+  rw(new C<>());
+  su(() -> mk());
+  su(C::new);
+  two(mk(), new C<>());
+  ef(mk());
+  Object o = mkt();
+ }
+ void n() {
+  no(mk());
+  two(mk(), (R<IOException>) null);
+  run(new I<>());
+  R<Exception> r = mkt();
+ }
+}
+"#,
+        &[
+            (31, "Unhandled exception type IOException"),
+            (32, "Unhandled exception type IOException"),
+            (33, "Unhandled exception type Exception"),
+        ],
+    );
+}

@@ -1538,6 +1538,43 @@ impl InferenceContext {
         Ok(solved)
     }
 
+    fn ecj_next_exception(&self, types: &Types, vars: &[InferVar]) -> IResult<Option<InferVar>> {
+        let unchecked = Type::class(types.syms.runtime_exception);
+        let trivial = |t: &Type| types.is_subtype(&unchecked, t) && !types.is_interface_type(t);
+        let next = {
+            let all = self.vars.borrow();
+            let rest = || {
+                all.iter()
+                    .filter(|d| d.inst.is_none() && vars.contains(&d.var))
+                    .filter(|d| d.kind != VarKind::Captured)
+            };
+            let throws = |d: &VarData| {
+                d.kind == VarKind::Throws
+                    && d.bounds(BoundKind::Upper)
+                        .iter()
+                        .all(|b| self.free(b) || trivial(b))
+            };
+            if !rest().any(throws) {
+                return Ok(None);
+            }
+            rest()
+                .min_by_key(|d| d.bounds(BoundKind::Lower).is_empty())
+                .map(|d| (d.var, throws(d)))
+        };
+        let Some((v, throws)) = next else {
+            return Ok(None);
+        };
+        let inst = match throws {
+            true => unchecked,
+            false if self.has_proper_bound(v, BoundKind::Upper) => {
+                self.step_solve(types, v, Step::Upper)?
+            }
+            false => return Ok(None),
+        };
+        self.set_inst(v, inst);
+        Ok(Some(v))
+    }
+
     fn step_bound(step: Step) -> BoundKind {
         match step {
             Step::Eq => BoundKind::Eq,
