@@ -4578,8 +4578,13 @@ pub fn attribute_with<'a>(
     diagnostics.extend(crate::annotate::take_deferred());
     crate::annotate::restore_deferred(outer_deferred);
     let member = sources.classes()[index].kind == crate::enter::NestKind::Member;
-    if sources.options.javac <= 25 || !member {
+    if sources.options.javac <= 25 {
         let tail = diagnostics.split_off(if defers { class_at } else { signature_at });
+        diagnostics.append(&mut signature);
+        diagnostics.extend(tail);
+    }
+    if local && !signature.is_empty() {
+        let tail = diagnostics.split_off(signature_at);
         diagnostics.append(&mut signature);
         diagnostics.extend(tail);
     }

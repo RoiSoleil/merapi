@@ -2864,6 +2864,18 @@ fn attempt(
             });
         let mut lowered: Vec<Vec<Diagnostic>> = vec![Vec::new(); results.len()];
         let pending_bad = late_bad_sources.len();
+        if options.ecj.is_none() {
+            for &k in &schedule.envs {
+                if let Some(Some((((_, a), _), _))) = results.get_mut(k) {
+                    let signature = std::mem::take(&mut a.signature_diagnostics);
+                    let (entered, queued): (Vec<_>, Vec<_>) = signature
+                        .into_iter()
+                        .partition(|d| d.key == merapi_check::lint_messages::SUN_PROPRIETARY);
+                    reporter.emit(&entered);
+                    a.signature_diagnostics = queued;
+                }
+            }
+        }
         let mut generated_units: Vec<(usize, Vec<merapi_check::ir::ClassUnit>)> = Vec::new();
         while let Some((k, attr_part)) = schedule.next(|| {
             silent
@@ -3001,7 +3013,12 @@ fn attempt(
                 continue;
             };
             let i = *i;
-            let attributed_diagnostics = std::mem::take(&mut a.diagnostics);
+            let mut attributed_diagnostics = std::mem::take(&mut a.diagnostics);
+            if !a.signature_diagnostics.is_empty() {
+                let mut signature = std::mem::take(&mut a.signature_diagnostics);
+                signature.append(&mut attributed_diagnostics);
+                attributed_diagnostics = signature;
+            }
             if !deferred_lints.is_empty()
                 && let Some(node) = sources_db.class_node(i)
             {
