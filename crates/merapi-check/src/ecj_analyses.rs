@@ -4,6 +4,7 @@ use merapi_span::{FileId, Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
+use rowan::{NodeOrToken, WalkEvent};
 use rustc_hash::FxHashMap;
 
 use crate::ecj_messages as em;
@@ -519,4 +520,236 @@ fn super_interfaces(decl: &ast::TypeDecl) -> Option<Vec<ast::Type>> {
         _ => None,
     };
     clause.map(|c| c.types().collect())
+}
+
+pub fn string_literals(sources: &Sources) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for (index, file) in sources.files.iter().enumerate() {
+        let root = sources.root(index);
+        let text = root.syntax().text().to_string();
+        for (key, range) in unmatched_literals(root.syntax(), &text) {
+            out.push(Diagnostic::warning(key).at(Span::new(file.file, range)));
+        }
+    }
+    out
+}
+
+fn unmatched_literals(root: &SyntaxNode, text: &str) -> Vec<(merapi_diag::MessageKey, TextRange)> {
+    let breaks: Vec<usize> = text.match_indices('\n').map(|(i, _)| i).collect();
+    let line = |at: usize| breaks.partition_point(|&b| b < at);
+    let mut literals: Vec<(usize, TextRange)> = Vec::new();
+    let mut tags: Vec<Option<(usize, usize, TextRange)>> = Vec::new();
+    let mut recorded = true;
+    for event in root.preorder_with_tokens() {
+        match event {
+            WalkEvent::Enter(NodeOrToken::Node(n)) => {
+                if matches!(n.kind(), ANNOTATION | DEFAULT_VALUE) {
+                    recorded = false;
+                }
+            }
+            WalkEvent::Leave(NodeOrToken::Node(n)) => {
+                if matches!(n.kind(), ANNOTATION | DEFAULT_VALUE) {
+                    recorded = true;
+                }
+            }
+            WalkEvent::Enter(NodeOrToken::Token(t)) => match t.kind() {
+                STRING_LITERAL | TEXT_BLOCK if recorded => {
+                    let range = t.text_range();
+                    literals.push((line(usize::from(range.end()) - 1), range));
+                }
+                LINE_COMMENT | DOC_LINE_COMMENT => {
+                    let start = usize::from(t.text_range().start());
+                    let row = line(start);
+                    let begin = row.checked_sub(1).map_or(0, |i| breaks[i] + 1);
+                    if !text[begin..start].trim().is_empty() {
+                        nls_tags(t.text(), start, row, &mut tags);
+                    }
+                }
+                _ => {}
+            },
+            WalkEvent::Leave(NodeOrToken::Token(_)) => {}
+        }
+    }
+    let mut out = Vec::new();
+    let (mut position, mut current) = (0, None);
+    let mut next = 0;
+    for (row, range) in literals {
+        position = if current == Some(row) {
+            position + 1
+        } else {
+            1
+        };
+        current = Some(row);
+        while let Some(tag) = tags.get(next) {
+            match tag {
+                Some((at, _, tag)) if *at < row => {
+                    out.push((em::UNNECESSARY_NLS_TAG, *tag));
+                    next += 1;
+                }
+                Some(_) => break,
+                None => next += 1,
+            }
+        }
+        let found = tags
+            .iter_mut()
+            .skip(next)
+            .filter(|t| t.is_some())
+            .take_while(|t| t.is_some_and(|(at, _, _)| at == row))
+            .find(|t| t.is_some_and(|(_, index, _)| index == position));
+        match found {
+            Some(tag) => *tag = None,
+            None => out.push((em::NON_EXTERNALIZED_STRING_LITERAL, range)),
+        }
+    }
+    let left = tags.into_iter().skip(next).flatten();
+    out.extend(left.map(|(_, _, tag)| (em::UNNECESSARY_NLS_TAG, tag)));
+    out
+}
+
+fn nls_tags(
+    comment: &str,
+    start: usize,
+    row: usize,
+    tags: &mut Vec<Option<(usize, usize, TextRange)>>,
+) {
+    const PREFIX: &str = "//$NON-NLS-";
+    let mut from = 0;
+    while let Some(found) = comment[from..].find(PREFIX) {
+        let at = from + found;
+        let number = at + PREFIX.len();
+        from = number;
+        if let Some(length) = comment[number..].find('$') {
+            let end = number + length;
+            let digits = &comment[number..end];
+            let index = match digits.is_empty() {
+                true => 0,
+                false => digits.parse().unwrap_or(usize::MAX),
+            };
+            let position = |at: usize| TextSize::from((start + at) as u32);
+            let range = TextRange::new(position(at), position(end + 1));
+            tags.push(Some((row, index, range)));
+            from = end;
+        }
+    }
+}
+
+pub struct TaskTags {
+    tags: Vec<String>,
+    case_sensitive: bool,
+}
+
+impl TaskTags {
+    pub fn new(tags: &str, case_sensitive: bool) -> Option<TaskTags> {
+        let mut tags: Vec<String> = tags.split(',').map(|t| t.trim().to_string()).collect();
+        tags.retain(|t| !t.is_empty());
+        tags.sort_by(|a, b| b.cmp(a));
+        (!tags.is_empty()).then_some(TaskTags {
+            tags,
+            case_sensitive,
+        })
+    }
+
+    pub fn find(&self, file: FileId, tree: &crate::Green) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        for element in SyntaxNode::new_root(tree.clone()).descendants_with_tokens() {
+            let Some(token) = element.as_token().filter(|t| {
+                matches!(
+                    t.kind(),
+                    LINE_COMMENT | DOC_LINE_COMMENT | BLOCK_COMMENT | DOC_COMMENT
+                )
+            }) else {
+                continue;
+            };
+            let start = token.text_range().start();
+            for (tag, message, range) in self.comment(token.text()) {
+                out.push(
+                    Diagnostic::warning(em::TASK)
+                        .arg(tag)
+                        .arg(message)
+                        .at(Span::new(file, range + start)),
+                );
+            }
+        }
+        out
+    }
+
+    fn matched(&self, text: &str, previous: Option<char>) -> Option<&String> {
+        self.tags.iter().find(|tag| {
+            let first = tag.chars().next();
+            if first.is_some_and(is_identifier_start) && previous.is_some_and(is_identifier_part) {
+                return false;
+            }
+            let Some(found) = text.get(..tag.len()) else {
+                return false;
+            };
+            let same = match self.case_sensitive {
+                true => found == tag.as_str(),
+                false => found.to_lowercase() == tag.to_lowercase(),
+            };
+            let last = tag.chars().next_back();
+            let after = text[tag.len()..].chars().next();
+            same && !(last.is_some_and(is_identifier_part) && after.is_some_and(is_identifier_part))
+        })
+    }
+
+    fn comment(&self, text: &str) -> Vec<(String, String, TextRange)> {
+        let mut found: Vec<(usize, &String)> = Vec::new();
+        let mut previous = text[..2].chars().next_back();
+        let mut skipped = 2;
+        for (i, c) in text.char_indices().skip(2) {
+            if i < skipped {
+                continue;
+            }
+            if previous != Some('@')
+                && let Some(tag) = self.matched(&text[i..], previous)
+            {
+                found.push((i, tag));
+                skipped = i + tag.len();
+                previous = tag.chars().next_back();
+                continue;
+            }
+            previous = Some(c);
+        }
+        let bytes = text.as_bytes();
+        let byte = |i: usize| bytes.get(i).copied().unwrap_or(b'\n');
+        let limit = text.len() + usize::from(text.starts_with("//"));
+        let mut read: Vec<(String, usize)> = Vec::new();
+        let mut shared = false;
+        for (n, &(at, tag)) in found.iter().enumerate() {
+            let begin = at + tag.len();
+            let last = found.get(n + 1).map_or(limit, |&(next, _)| next);
+            let last = last.max(begin + 1);
+            let broken = (begin..last - 1).find(|&i| matches!(byte(i), b'\n' | b'\r'));
+            let starred = || (begin + 1..last).rev().find(|&i| byte(i) == b'*');
+            let end = broken.or_else(starred).unwrap_or(last);
+            if end == begin + 1 {
+                shared = true;
+                read.push((String::new(), begin));
+                continue;
+            }
+            let message = text[begin..end.min(text.len())].trim_end();
+            read.push((message.to_string(), begin + message.len()));
+        }
+        let size = |at: usize| TextSize::from(at as u32);
+        let tasks = found.iter().enumerate().map(|(n, &(at, tag))| {
+            let mut own = &read[n];
+            if shared && own.0.is_empty() {
+                own = read[n + 1..]
+                    .iter()
+                    .find(|r| !r.0.is_empty())
+                    .unwrap_or(own);
+            }
+            let range = TextRange::new(size(at), size(own.1));
+            (tag.clone(), own.0.clone(), range)
+        });
+        tasks.collect()
+    }
+}
+
+fn is_identifier_start(c: char) -> bool {
+    c.is_alphabetic() || matches!(c, '_' | '$')
+}
+
+fn is_identifier_part(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '$')
 }

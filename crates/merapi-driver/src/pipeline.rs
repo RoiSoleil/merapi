@@ -2831,6 +2831,11 @@ fn attempt(
                 &sources_db,
             ));
         }
+        if options.ecj.as_ref().is_some_and(|c| {
+            c.enabled("org.eclipse.jdt.core.compiler.problem.nonExternalizedStringLiteral")
+        }) {
+            reporter.emit(&merapi_check::ecj_analyses::string_literals(&sources_db));
+        }
         if ecj_flow.is_some_and(|o| o.empty_statement) {
             reporter.emit(&merapi_check::ecjflow::compilation_unit_empty_statements(
                 &sources_db,

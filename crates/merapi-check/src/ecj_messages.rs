@@ -891,6 +891,12 @@ pub const MISSING_ENUM_CONSTANT_CASE_DESPITE_DEFAULT: MessageKey = ecj(
     "W4967",
     "The enum constant {1} should have a corresponding case label in this enum switch on {0}. To suppress this problem, add a comment //$CASES-OMITTED$ on the line above the 'default:'",
 );
+pub const NON_EXTERNALIZED_STRING_LITERAL: MessageKey = ecj(
+    "W4968",
+    "Non-externalized string literal; it should be followed by //$NON-NLS-<n>$",
+);
+pub const UNNECESSARY_NLS_TAG: MessageKey = ecj("W4969", "Unnecessary $NON-NLS$ tag");
+pub const TASK: MessageKey = ecj("W4970", "{0}{1}");
 pub const UNSTABLE_AUTOMATIC_MODULE: MessageKey = ecj(
     "W4850",
     "Name of automatic module '{0}' is unstable, it is derived from the module's file name.",

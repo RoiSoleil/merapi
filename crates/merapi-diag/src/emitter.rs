@@ -116,6 +116,7 @@ pub struct Emitter {
     errors: usize,
     warnings: usize,
     infos: usize,
+    tasks: (usize, usize),
     notes: usize,
     ecj_unit: Option<Option<FileId>>,
     names: Option<std::sync::Arc<dyn crate::names::Resolve + Send + Sync>>,
@@ -131,6 +132,7 @@ impl Emitter {
             errors: 0,
             warnings: 0,
             infos: 0,
+            tasks: (0, 0),
             notes: 0,
             ecj_unit: None,
             names: None,
@@ -228,6 +230,18 @@ impl Emitter {
         self.errors
     }
 
+    pub fn count_task(&mut self, severity: Severity) {
+        match severity {
+            Severity::Error => {}
+            Severity::Warning => self.tasks.0 += 1,
+            _ => self.tasks.1 += 1,
+        }
+    }
+
+    pub fn problem_warning_count(&self) -> usize {
+        self.warnings - self.tasks.0
+    }
+
     pub fn warning_count(&self) -> usize {
         self.warnings
     }
@@ -301,7 +315,13 @@ impl Emitter {
             Format::Human { color } => render::human::summary(self.errors, self.warnings, color),
             Format::Javac | Format::Raw => render::javac::summary(self.errors, self.warnings),
             Format::Ecj => {
-                render::ecj::summary(self.errors, self.warnings, self.infos + self.notes)
+                let (warned, noted) = self.tasks;
+                render::ecj::summary(
+                    self.errors,
+                    self.warnings - warned,
+                    self.infos + self.notes - noted,
+                    warned + noted,
+                )
             }
         }
     }

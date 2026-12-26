@@ -1,0 +1,140 @@
+true
+----------
+1. WARNING in Literals.java (at line 1)
+	package t; // TODO file level
+	              ^^^^^^^^^^^^^^^
+TODO file level
+----------
+2. WARNING in Literals.java (at line 2)
+	/* TODO: head
+	   ^^^^^^^^^^
+TODO: head
+----------
+3. WARNING in Literals.java (at line 3)
+	second FIXME a TODO b */
+	       ^^^^^^^
+FIXME a
+----------
+4. WARNING in Literals.java (at line 3)
+	second FIXME a TODO b */
+	               ^^^^^^
+TODO b
+----------
+5. WARNING in Literals.java (at line 4)
+	import java.util.*;
+	       ^^^^^^^^^
+The import java.util is never used
+----------
+6. WARNING in Literals.java (at line 5)
+	@SuppressWarnings("a") // TODOx no XXX yes
+	                                   ^^^^^^^
+XXX yes
+----------
+7. WARNING in Literals.java (at line 6)
+	class Literals { // FIXME TODO same message
+	                    ^^^^^^^^^^^^^^^^^^^^^^^
+FIXME same message
+----------
+8. WARNING in Literals.java (at line 6)
+	class Literals { // FIXME TODO same message
+	                          ^^^^^^^^^^^^^^^^^
+TODO same message
+----------
+9. WARNING in Literals.java (at line 9)
+	@A(v = "1", b = @B("2"), w = "3") String f = "4" + "5"; //$NON-NLS-1$
+	                                             ^^^
+Non-externalized string literal; it should be followed by //$NON-NLS-<n>$
+----------
+10. WARNING in Literals.java (at line 9)
+	@A(v = "1", b = @B("2"), w = "3") String f = "4" + "5"; //$NON-NLS-1$
+	                                                   ^^^
+Non-externalized string literal; it should be followed by //$NON-NLS-<n>$
+----------
+11. WARNING in Literals.java (at line 10)
+	@Deprecated(since = "1") String g = "6"; //$NON-NLS-1$ //$NON-NLS-2$
+	                                                       ^^^^^^^^^^^^^
+Unnecessary $NON-NLS$ tag
+----------
+12. WARNING in Literals.java (at line 15)
+	String i = """
+		text
+		""" + "k"; //$NON-NLS-2$
+	           ^^^^^^^^^^^^^^^^
+Non-externalized string literal; it should be followed by //$NON-NLS-<n>$
+----------
+13. WARNING in Literals.java (at line 18)
+	/** TODO doc task
+	    ^^^^^^^^^^^^^
+TODO doc task
+----------
+14. WARNING in Literals.java (at line 19)
+	* @todo lower TODO */
+	              ^^^^
+TODO
+----------
+15. WARNING in Literals.java (at line 20)
+	void m(String s) { m("a"); m("b"); /* //$NON-NLS-1$ */ } //$NON-NLS-1$ TODO after
+	                             ^^^
+Non-externalized string literal; it should be followed by //$NON-NLS-<n>$
+----------
+16. WARNING in Literals.java (at line 20)
+	void m(String s) { m("a"); m("b"); /* //$NON-NLS-1$ */ } //$NON-NLS-1$ TODO after
+	                                                                       ^^^^^^^^^^
+TODO after
+----------
+17. WARNING in Literals.java (at line 21)
+	void n(String s) { switch (s) { case "c": /**/ m("\n\t"); } char c = 'x'; } //$NON-NLS-x$
+	                                     ^^^
+Non-externalized string literal; it should be followed by //$NON-NLS-<n>$
+----------
+18. WARNING in Literals.java (at line 21)
+	void n(String s) { switch (s) { case "c": /**/ m("\n\t"); } char c = 'x'; } //$NON-NLS-x$
+	                                                 ^^^^^^
+Non-externalized string literal; it should be followed by //$NON-NLS-<n>$
+----------
+19. WARNING in Literals.java (at line 21)
+	void n(String s) { switch (s) { case "c": /**/ m("\n\t"); } char c = 'x'; } //$NON-NLS-x$
+	                                                                            ^^^^^^^^^^^^^
+Unnecessary $NON-NLS$ tag
+----------
+20. WARNING in Literals.java (at line 22)
+	int p; //$NON-NLS-1$
+	       ^^^^^^^^^^^^^
+Unnecessary $NON-NLS$ tag
+----------
+21. WARNING in Literals.java (at line 23)
+	void q() { Runnable r = () -> m("lam"); Object o = new Object() { String z = "an"; }; assert o != null : "as"; } //$NON-NLS-3$ //$NON-NLS-1$
+	                                                                             ^^^^
+Non-externalized string literal; it should be followed by //$NON-NLS-<n>$
+----------
+22. WARNING in Literals.java (at line 24)
+	// todo lower, Todo mixed, TODO
+	                           ^^^^
+TODO
+----------
+23. WARNING in Literals.java (at line 25)
+	/* TODO*/ /*TODO x*/ // TODO	tab	
+	   ^^^^^^
+TODO*/
+----------
+24. WARNING in Literals.java (at line 25)
+	/* TODO*/ /*TODO x*/ // TODO	tab	
+	            ^^^^^^
+TODO x
+----------
+25. WARNING in Literals.java (at line 25)
+	/* TODO*/ /*TODO x*/ // TODO	tab	
+	                        ^^^^^^^^
+TODO	tab
+----------
+26. WARNING in Literals.java (at line 26)
+	enum E { X("e"); E(String s) { } } record R(String s) { static String t = "r"; } //$NON-NLS-1$
+	                                                                          ^^^
+Non-externalized string literal; it should be followed by //$NON-NLS-<n>$
+----------
+27. WARNING in Literals.java (at line 28)
+	//TODO end
+	  ^^^^^^^^
+TODO end
+----------
+27 problems (null, 27 warnings)

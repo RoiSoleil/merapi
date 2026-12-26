@@ -81,7 +81,8 @@ pub(crate) fn render(
     out
 }
 
-pub(crate) fn summary(errors: usize, warnings: usize, infos: usize) -> String {
+pub(crate) fn summary(errors: usize, reported: usize, infos: usize, tasks: usize) -> String {
+    let warnings = reported + tasks;
     let problems = errors + warnings + infos;
     if problems == 0 {
         return String::new();
@@ -102,7 +103,7 @@ pub(crate) fn summary(errors: usize, warnings: usize, infos: usize) -> String {
             .or(warning_message)
             .unwrap_or_default();
         format!("1 problem ({what})")
-    } else if problems == infos || problems == errors || problems == warnings {
+    } else if problems == infos || problems == errors || problems == reported {
         let what = error_message
             .or(warning_message)
             .or(info_message)
@@ -111,7 +112,7 @@ pub(crate) fn summary(errors: usize, warnings: usize, infos: usize) -> String {
     } else if infos == 0 {
         format!(
             "{problems} problems ({}, {})",
-            error_message.unwrap_or_default(),
+            error_message.unwrap_or_else(|| "null".to_string()),
             warning_message.unwrap_or_default()
         )
     } else {

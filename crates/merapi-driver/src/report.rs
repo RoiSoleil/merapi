@@ -1133,12 +1133,16 @@ impl Reporter<'_, '_, '_> {
             })
             .collect();
         ecj.set_module_info_files(module_info_files);
-        for d in ecj.drain(|file| self.trees.get(&file)) {
+        for d in ecj.drain(&self.trees) {
+            if d.key == merapi_check::ecj_messages::TASK {
+                self.emitter.count_task(d.severity);
+            }
             let text = self.emitter.emit(&d, self.sources);
             let _ = write!(self.out.stderr, "{text}");
         }
         let _ = write!(self.out.stderr, "{}", self.emitter.summary());
-        let fail_on_warning = ecj.config().fail_on_warning && self.emitter.warning_count() > 0;
+        let fail_on_warning =
+            ecj.config().fail_on_warning && self.emitter.problem_warning_count() > 0;
         if fail_on_warning {
             let _ = writeln!(
                 self.out.stderr,

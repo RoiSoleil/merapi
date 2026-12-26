@@ -513,10 +513,35 @@ impl EcjReport {
         }
     }
 
-    pub fn drain<'t>(
-        &mut self,
-        tree: impl Fn(FileId) -> Option<&'t merapi_check::Green>,
+    fn tasks<'t>(
+        &self,
+        trees: impl Iterator<Item = (FileId, &'t merapi_check::Green)>,
     ) -> Vec<Diagnostic> {
+        let option = "org.eclipse.jdt.core.compiler.problem.tasks";
+        if !self.config.enabled(option) {
+            return Vec::new();
+        }
+        let sensitive = "org.eclipse.jdt.core.compiler.taskCaseSensitive";
+        let Some(tags) = merapi_check::ecj_analyses::TaskTags::new(
+            self.config.get("org.eclipse.jdt.core.compiler.taskTags"),
+            self.config.get(sensitive) != DISABLED,
+        ) else {
+            return Vec::new();
+        };
+        let severity = match self.config.get(option) {
+            ERROR => Severity::Error,
+            INFO => Severity::Info,
+            _ => Severity::Warning,
+        };
+        let mut found: Vec<Diagnostic> = trees.flat_map(|(f, t)| tags.find(f, t)).collect();
+        for task in &mut found {
+            task.severity = severity;
+        }
+        found
+    }
+
+    pub fn drain(&mut self, trees: &FxHashMap<FileId, merapi_check::Green>) -> Vec<Diagnostic> {
+        let tree = |file| trees.get(&file);
         self.report_unused_suppressions();
         let mut all = std::mem::take(&mut self.buffered);
         let _ = std::mem::take(&mut self.buffered_mandatory);
@@ -624,6 +649,15 @@ impl EcjReport {
             }
             out.push(d);
         }
+        let tasks = self.tasks(trees.iter().map(|(file, tree)| (*file, tree)));
+        if !tasks.is_empty() {
+            out.extend(tasks);
+            out.sort_by_key(|d| {
+                let (unplaced, module, file, start, ..) = rank(d);
+                let task = d.key == merapi_check::ecj_messages::TASK;
+                (unplaced, module, file, start, !task)
+            });
+        }
         out
     }
 }
@@ -657,7 +691,7 @@ mod tests {
             report.collect(&at(plain), None);
             report.collect(&at(module_info), None);
             let drained: Vec<FileId> = report
-                .drain(|_| None)
+                .drain(&FxHashMap::default())
                 .iter()
                 .map(|d| d.primary.as_ref().unwrap().span.file)
                 .collect();
