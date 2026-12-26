@@ -2104,12 +2104,33 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 );
             }
         }
-        if let Some(md) = root.module()
-            && unit
-                .path
+        let module_decl = root.module().filter(|_| {
+            unit.path
                 .file_name()
                 .is_some_and(|n| n == "module-info.java")
+        });
+        if let Some(pd) = root.package()
+            && !options.ecj.active
         {
+            let start = pd
+                .syntax()
+                .children_with_tokens()
+                .find(|e| e.kind() == PACKAGE_KW)
+                .map_or(pd.syntax().text_range().start(), |t| t.text_range().start());
+            let at = node_span(unit.file, start, pd.syntax());
+            if module_decl.is_some() {
+                discover
+                    .diagnostics
+                    .push(Diagnostic::error(messages::NO_PKG_IN_MODULE_INFO).at(at));
+            } else if let Some(other) = model.package_in_dependency(unit.module, &package) {
+                discover.diagnostics.push(
+                    Diagnostic::error(messages::PACKAGE_IN_OTHER_MODULE)
+                        .arg(model.module_name(other).to_string())
+                        .at(at),
+                );
+            }
+        }
+        if let Some(md) = module_decl {
             let index = discover.class(
                 md.syntax(),
                 NestKind::Top,

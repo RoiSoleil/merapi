@@ -3093,6 +3093,25 @@ impl Model {
         }
     }
 
+    pub fn package_in_dependency(&self, from: ModuleId, package: &str) -> Option<ModuleId> {
+        if !self.modular || package.is_empty() {
+            return None;
+        }
+        let package = Symbol::intern(package);
+        let candidates = self.candidates(package);
+        if candidates.iter().all(|&m| m == from) {
+            return None;
+        }
+        let reads = self.reads(from);
+        candidates.iter().copied().find(|&m| {
+            m != from
+                && m != ModuleId::UNNAMED
+                && self.in_graph(m)
+                && reads.contains(&m)
+                && self.exports(m, package, from)
+        })
+    }
+
     fn visible_owner(&self, from: ModuleId, package: Symbol) -> Option<ModuleId> {
         let candidates = self.candidates(package);
         if candidates.contains(&from) {

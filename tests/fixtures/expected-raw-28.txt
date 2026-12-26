@@ -1611,6 +1611,7 @@ modules/module-deprecated-javadoc
 modules/module-modifier
 modules/module-name-digits
 modules/module-name-digits-suppressed
+modules/module-package
 modules/module-release8
 modules/msp-illegal
 modules/multi
@@ -1624,6 +1625,8 @@ modules/package-clash-add-reads-all-unnamed
 modules/package-clash-binary-requires
 modules/package-clash-from-requires
 modules/package-clash-recovered-mention
+modules/package-in-dependency
+modules/package-in-dependency-named
 modules/patch-module
 modules/patch-module-missing
 modules/patch-module-name-mismatch
