@@ -505,13 +505,6 @@ fn global_visible(sources: &Sources, model: &Model, file_index: usize, sym: Symb
             return Visible::Found(sources.classes()[i].id);
         }
     }
-    for &i in &tops {
-        if let Some(c) = sources.member_classes_named(i, sym)
-            && !member_collides_with_enclosing(sources, i, sym)
-        {
-            return Visible::Found(c);
-        }
-    }
     Visible::None
 }
 

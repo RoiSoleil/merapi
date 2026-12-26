@@ -1,0 +1,23 @@
+false
+----------
+1. WARNING in A.java (at line 10)
+	class R {
+	      ^
+The type R is never used locally
+----------
+2. WARNING in A.java (at line 12)
+	enum E {
+	     ^
+The type E is never used locally
+----------
+3. WARNING in A.java (at line 15)
+	class L {
+	      ^
+The type L is never used locally
+----------
+4. ERROR in A.java (at line 20)
+	class I {
+	      ^
+The nested type I cannot hide an enclosing type
+----------
+4 problems (1 error, 3 warnings)
