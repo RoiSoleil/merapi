@@ -163,6 +163,15 @@ fn ecj_rejects_the_values_of_options() {
             &["--patch-module", "a=x", "--patch-module", "b=x", "A.java"],
             "location x is specified more than once in --patch-module",
         ),
+        (
+            &["A.java", "L.java", "A.java"],
+            "File A.java is specified more than once",
+        ),
+        (
+            &["-proc:only", "A.java", "A.java"],
+            "File A.java is specified more than once",
+        ),
+        (&["A.java", "./A.java"], "The type A is already defined"),
     ];
     for (args, expected) in cases {
         let Some((code, text)) = run("ecj", args) else {

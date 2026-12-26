@@ -227,6 +227,20 @@ fn last_format(args: &[String]) -> DiagnosticsFormat {
         .unwrap_or(DiagnosticsFormat::Auto)
 }
 
+fn repeated_source(paths: &[std::path::PathBuf]) -> Option<&std::path::PathBuf> {
+    let mut ordered: Vec<_> = paths.iter().collect();
+    ordered.sort_by_cached_key(|path| {
+        let name = path.as_os_str().to_string_lossy();
+        (!name.ends_with("module-info.java"), name.into_owned())
+    });
+    let mut pairs = ordered.windows(2);
+    let repeated = pairs.position(|pair| pair[0].as_os_str() == pair[1].as_os_str())?;
+    let mut before = ordered[..=repeated].iter();
+    before
+        .all(|path| path.exists())
+        .then_some(ordered[repeated])
+}
+
 fn argfile_diagnostic(error: argfile::ArgfileError) -> Diagnostic {
     if error.error.kind() == std::io::ErrorKind::NotFound {
         Diagnostic::error(messages::FILE_NOT_FOUND).arg(merapi_diag::display_path_str(&error.path))
@@ -677,6 +691,14 @@ fn compile(
     }
     pipeline::build_pool(options);
     let ecj = options.mode == Mode::Ecj;
+    if ecj
+        && options.modules.module.is_none()
+        && let Some(path) = repeated_source(&paths)
+    {
+        let path = path.display().to_string();
+        let _ = writeln!(out.stderr, "{}", ecj::bind("unit.more", &[&path]));
+        return ExitCode::Error;
+    }
     let file_charset = |index: usize| {
         options
             .ecj

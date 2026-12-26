@@ -1103,7 +1103,8 @@ fn configure_with(
                         return Err(invalid("configure.unrecognizedOption", &[&directory]));
                     }
                     let mut found = Vec::new();
-                    find_java_files(Path::new(&directory), &mut found);
+                    let root = std::env::current_dir().unwrap_or_default();
+                    find_java_files(&root.join(&directory), &mut found);
                     for file in found {
                         config.files.push(file);
                         config.encodings.push(custom_encoding.clone());
