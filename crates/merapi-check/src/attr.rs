@@ -191,6 +191,12 @@ pub(crate) enum MissingLookup {
     Chain(usize),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum TypeEnterPhase {
+    Hierarchy,
+    Header,
+}
+
 pub struct Attr<'a, 'c> {
     pub cx: &'c ClassCx<'a>,
     pub diags: Vec<Diagnostic>,
@@ -239,6 +245,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) ecj_casting: Option<Box<crate::ecjcast::Casting>>,
     pub(crate) bad_arg_types: rustc_hash::FxHashMap<TextSize, Type>,
     pub signature_types: bool,
+    pub(crate) type_enter: Option<TypeEnterPhase>,
     pub(crate) identity_new: Option<SyntaxNode>,
     pub(crate) ecj_decl_ctor: Option<(bool, Option<Span>, bool)>,
     pub(crate) ecj_canonical: bool,
@@ -506,6 +513,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ecj_casting: None,
             bad_arg_types: Default::default(),
             signature_types: false,
+            type_enter: None,
             identity_new: None,
             ecj_decl_ctor: None,
             ecj_canonical: false,

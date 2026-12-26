@@ -98,11 +98,13 @@ pub(crate) fn supertype_deprecations(
         })
         .collect();
     attr.diags.clear();
+    attr.type_enter = Some(crate::attr::TypeEnterPhase::Hierarchy);
     for (t, ty) in &types {
         if let (ast::Type::ClassType(ct), Type::Class(c)) = (t, ty) {
             attr.lint_deprecated_type(c.class, ct.syntax());
         }
     }
+    attr.type_enter = Some(crate::attr::TypeEnterPhase::Header);
     let parameterized = |t: &ast::Type| {
         let mut below = t.syntax().descendants();
         below.any(|n| n.kind() == SyntaxKind::TYPE_ARGUMENTS)
@@ -1995,6 +1997,9 @@ impl Attr<'_, '_> {
         if !public && model.class_package(class) != model.class_package(self.cx.class) {
             return;
         }
+        if !self.is_marked_auxiliary(class) {
+            return;
+        }
         let at = self.span_at(pos, node);
         let shown = if self.types().syms.raw {
             self.types().class_symbol(class)
@@ -2009,6 +2014,23 @@ impl Attr<'_, '_> {
             d.args = args.to_vec();
             self.diags.push(d);
         }
+    }
+
+    fn is_marked_auxiliary(&self, class: ClassId) -> bool {
+        let sources = self.cx.sources;
+        let (Some(phase), Some(named), Some(current)) = (
+            self.type_enter,
+            sources.class_index(class),
+            sources.class_index(self.cx.class),
+        ) else {
+            return true;
+        };
+        let times = &crate::todo::completion(self.model(), sources).times;
+        let now = match phase {
+            crate::attr::TypeEnterPhase::Hierarchy => times.hierarchies[current],
+            crate::attr::TypeEnterPhase::Header => times.headers[current],
+        };
+        times.headers[named] < now
     }
 
     fn warn_deprecated_class(

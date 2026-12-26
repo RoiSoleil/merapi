@@ -47,6 +47,7 @@ struct Sim<'a> {
 #[derive(Default)]
 pub(crate) struct CompletionTimes {
     pub(crate) imports: Vec<usize>,
+    pub(crate) hierarchies: Vec<usize>,
     pub(crate) headers: Vec<usize>,
 }
 
@@ -88,6 +89,7 @@ fn simulate<'a>(model: &'a Model, sources: &'a Sources) -> Sim<'a> {
         clock: 0,
         times: CompletionTimes {
             imports: vec![usize::MAX; sources.files.len()],
+            hierarchies: vec![usize::MAX; count],
             headers: vec![usize::MAX; count],
         },
     };
@@ -195,6 +197,7 @@ impl Sim<'_> {
                 }
             },
             Phase::Hierarchy => {
+                self.times.hierarchies[i] = self.clock;
                 for t in self.supertypes(i) {
                     self.complete_type(&t, false);
                 }

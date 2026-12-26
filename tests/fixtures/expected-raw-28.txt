@@ -1422,6 +1422,7 @@ errors/yield-call
 lints/anonymous-class-positions
 lints/anonymous-constructor-deprecations
 lints/autocloseable-classes
+lints/auxiliary-supertypes
 lints/auxiliaryclass
 lints/capture-fbound-where
 lints/cast-polymorphic
