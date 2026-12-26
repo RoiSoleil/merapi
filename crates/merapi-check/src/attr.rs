@@ -3760,7 +3760,16 @@ pub fn attribute_with<'a>(
     let info = cx.info;
     let header = cx.header;
     let decl = sources.decl(index);
-    let decl_mods = decl.as_ref().and_then(crate::enter::decl_modifiers);
+    let decl_mods = match &decl {
+        Some(d) => crate::enter::decl_modifiers(d),
+        None if sources.classes()[index].node.kind == merapi_syntax::SyntaxKind::MODULE_DECL => {
+            sources
+                .class_node(index)
+                .and_then(ast::ModuleDecl::cast)
+                .and_then(|m| m.modifiers())
+        }
+        None => None,
+    };
     let mut diagnostics = Vec::new();
     let defers = sources.options.defers_lints();
     if sources.classes()[index].kind == crate::enter::NestKind::Local

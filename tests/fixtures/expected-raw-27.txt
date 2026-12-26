@@ -1576,6 +1576,7 @@ modules/implicit-not-read
 modules/implicit-outside
 modules/implicit-source-path
 modules/limit-modules
+modules/module-deprecated-javadoc
 modules/msp-illegal
 modules/multi
 modules/multi-braces
