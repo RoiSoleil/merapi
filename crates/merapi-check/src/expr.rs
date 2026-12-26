@@ -2134,15 +2134,25 @@ impl<'a, 'c> Attr<'a, 'c> {
         let inner = crate::lambda::strip_parens(node);
         let mut text = inner.syntax().text().to_string();
         let start = inner.syntax().text_range().start();
-        let mut lambdas: Vec<ast::LambdaExpr> = inner
+        let mut lambdas: Vec<ast::LambdaExpr> = Vec::new();
+        for lambda in inner
             .syntax()
             .descendants()
             .filter_map(ast::LambdaExpr::cast)
-            .collect();
-        lambdas.reverse();
-        for lambda in lambdas {
+        {
+            let range = lambda.syntax().text_range();
+            let nested =
+                |outer: &ast::LambdaExpr| outer.syntax().text_range().contains_range(range);
+            if !lambdas.last().is_some_and(nested) {
+                lambdas.push(lambda);
+            }
+        }
+        for lambda in lambdas.into_iter().rev() {
             let range = lambda.syntax().text_range() - start;
-            let body = lambda.body_expr().map(|b| b.syntax().to_string());
+            let body = match lambda.body_expr() {
+                Some(body) => Some(Self::ecj_uninferred_text(&body)?),
+                None => None,
+            };
             let shown = Self::ecj_poly_text(&ast::Expr::LambdaExpr(lambda), &Type::Error)?;
             let shown = body.map_or(shown.clone(), |b| shown.replacen("{}", &b, 1));
             text.replace_range(std::ops::Range::<usize>::from(range), &shown);
