@@ -2074,7 +2074,13 @@ impl<'a> ClassCx<'a> {
                 } else {
                     self.class_pos()
                 };
+                let from = out.len();
                 self.check_override_pair(&mut out, pos, &imp, &abs, None);
+                for d in &mut out[from..] {
+                    if matches!(d.lint, Some("unchecked" | "overrides")) {
+                        d.declared_at = Some(self.class_pos());
+                    }
+                }
             }
         }
         out

@@ -1554,6 +1554,7 @@ lints/sun-proprietary
 lints/sun-proprietary-release
 lints/suppress
 lints/suppress-notes
+lints/suppressed-implementation-checks
 lints/text-block-unicode-whitespace
 lints/text-blocks
 lints/this-escape
