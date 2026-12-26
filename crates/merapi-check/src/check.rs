@@ -4299,11 +4299,8 @@ pub(crate) fn ecj_member_header_range(member: &ast::Member) -> Option<TextRange>
         .syntax()
         .descendants_with_tokens()
         .filter_map(|e| e.into_token())
-        .filter(|t| {
-            t.text_range().start() < limit
-                && !t.kind().is_trivia()
-                && t.kind() != merapi_syntax::SyntaxKind::SEMICOLON
-        })
+        .take_while(|t| t.text_range().start() < limit)
+        .filter(|t| !t.kind().is_trivia() && t.kind() != merapi_syntax::SyntaxKind::SEMICOLON)
         .map(|t| t.text_range().end())
         .max()
         .unwrap_or_else(|| name.text_range().end());
