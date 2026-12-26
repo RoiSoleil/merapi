@@ -4756,6 +4756,7 @@ fn ecj_eof_after_present_resource_initializer_inserts_closers() {
     assert!(!text.contains("insert"), "{text}");
     assert!(!text.contains("AutoCloseable"), "{text}");
 }
+
 #[test]
 fn ecj_broken_invocation_arguments_report_insert_and_no_cascade() {
     let expr = "Syntax error, insert \")\" to complete Expression";
@@ -6080,6 +6081,7 @@ fn ecj_module_source_path_deep_class_module_compiles() {
 }
 
 #[cfg(unix)]
+
 #[test]
 fn ecj_module_source_path_deep_symlink_duplicate_is_deduplicated() {
     let Some(jdk) = jdk::latest() else {
@@ -6614,6 +6616,7 @@ fn ecj_module_source_path_module_info_name_is_exact_and_source_wins() {
 }
 
 #[cfg(unix)]
+
 #[test]
 fn ecj_module_source_path_symlink_alias_name_mismatch_aborts() {
     let Some(jdk) = jdk::latest() else {
@@ -18234,6 +18237,7 @@ No exception of type T can be thrown; an exception type must be a subclass of Th
 "#
     );
 }
+
 #[test]
 fn interface_method_modifiers_are_checked_like_ecj() {
     ecj_exact(
@@ -28188,5 +28192,36 @@ fn ecj_constants_after_primitive_patterns() {
         let found = ecj_errors(&unit, &args).unwrap_or_default();
         assert_eq!(found.contains(&dominated.to_string()), refused, "{unit}");
         assert_eq!(found.is_empty(), !refused, "{unit}");
+    }
+}
+
+#[test]
+fn ecj_only_takes_the_module_of_a_given_source() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(work.path().join(name), text).unwrap();
+    write("module-info.java", "module m { }\n");
+    write("A.java", "class A { java.sql.Date date; }\n");
+    let compile = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=ecj", "-21", "-d", "out"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(compile(&["module-info.java"]).status.success());
+    assert!(work.path().join("out/module-info.class").is_file());
+    for args in [&["A.java"][..], &["-sourcepath", ".", "A.java"]] {
+        let output = compile(args);
+        assert!(
+            output.status.success(),
+            "{args:?} {}",
+            decode(&output.stderr)
+        );
     }
 }

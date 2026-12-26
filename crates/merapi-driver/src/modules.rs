@@ -475,7 +475,7 @@ pub fn setup(
             diagnostics.extend(check_source_location(options, units, &patch_dirs, &info));
             single_module(options, units, info, false, &mut out, &mut file_modules);
         }
-    } else if let Some(found) = allowed
+    } else if let Some(found) = (allowed && !ecj)
         .then(|| find_single_module(options, max_major, parse, &mut diagnostics))
         .flatten()
     {
