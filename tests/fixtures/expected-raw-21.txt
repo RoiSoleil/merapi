@@ -4,6 +4,7 @@ basic/access-ctor-args-release8
 basic/access-method-boolean-compound-assignment
 basic/access-numbering-release8
 basic/accessible-receiver-sites
+basic/annotated-reference-qualifiers
 basic/annotated-static-member-of-parameterized
 basic/annotations
 basic/anon-ctor-return-line

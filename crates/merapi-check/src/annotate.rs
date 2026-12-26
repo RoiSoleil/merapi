@@ -1723,6 +1723,11 @@ impl Attr<'_, '_> {
         self.collect_type_annos_parts(parent, ty, resolved, base).0
     }
 
+    pub(crate) fn inner_path(&self, ty: &Type) -> Vec<(u8, u8)> {
+        let depth = ty.class_id().map_or(0, |c| inner_depth(self.cx, c));
+        vec![(1u8, 0u8); depth]
+    }
+
     pub(crate) fn preceding_path(&self, ty: &ast::Type, resolved: &Type) -> Vec<(u8, u8)> {
         let dims = type_array_depth(Some(ty));
         let mut path = vec![(0u8, 0u8); dims];
@@ -4217,6 +4222,13 @@ pub(crate) fn annotated(node: &SyntaxNode) -> bool {
     node.green()
         .children()
         .any(|c| c.as_node().is_some_and(|n| n.kind().0 == ANNOTATION as u16))
+}
+
+pub(crate) fn annotates_reference(leftmost: &SyntaxNode) -> bool {
+    leftmost
+        .ancestors()
+        .find(|a| !ast::Type::can_cast(a.kind()))
+        .is_some_and(|a| a.kind() == METHOD_REF)
 }
 
 pub(crate) fn tested_type_annotations(

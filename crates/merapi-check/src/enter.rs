@@ -14330,6 +14330,7 @@ impl TypeScope<'_> {
         options.javac < 27
             && !options.ecj.active
             && (crate::annotate::annotated(ct.syntax())
+                && !(options.javac < 26 && crate::annotate::annotates_reference(ct.syntax()))
                 || crate::annotate::tested_type_annotations(ct.syntax())
                     .next()
                     .is_some())

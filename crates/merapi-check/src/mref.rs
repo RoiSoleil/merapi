@@ -2473,19 +2473,26 @@ impl<'a, 'c> Attr<'a, 'c> {
                         .into_iter()
                         .map(|(c, p, _)| (c, p, code, 0)),
                 );
-                if matches!(qual_ty, ast::Type::ArrayType(_)) {
-                    let type_dims = crate::annotate::type_array_depth(Some(&qual_ty));
-                    let segment = &mut mref_annos[start..];
-                    if self.cx.sources.options.javac < 26 {
-                        for entry in segment.iter_mut() {
-                            if entry.1.len() == type_dims
-                                && entry.1.iter().all(|step| *step == (0u8, 0u8))
-                            {
-                                entry.1.clear();
-                            }
+                let type_dims = crate::annotate::type_array_depth(Some(&qual_ty));
+                let segment = &mut mref_annos[start..];
+                if self.cx.sources.options.javac < 26 && !self.syms().ecj {
+                    let whole = match type_dims {
+                        0 => self.inner_path(q.ty()),
+                        _ => Vec::new(),
+                    };
+                    for entry in segment.iter_mut() {
+                        let (dims, inner) = entry.1.split_at(type_dims.min(entry.1.len()));
+                        if dims.len() == type_dims
+                            && dims.iter().all(|step| *step == (0u8, 0u8))
+                            && inner.iter().all(|step| *step == (1u8, 0u8))
+                        {
+                            entry.1.clone_from(&whole);
                         }
                     }
-                    segment.sort_by_key(|entry| entry.1.len());
+                }
+                match type_dims {
+                    0 => segment.sort_by_key(|entry| entry.1.iter().any(|step| step.0 > 1)),
+                    _ => segment.sort_by_key(|entry| entry.1.len()),
                 }
             }
             if let Some(name @ ast::Expr::FieldAccess(_)) = m.qualifier()
