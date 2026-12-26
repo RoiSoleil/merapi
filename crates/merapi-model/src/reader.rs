@@ -1930,7 +1930,10 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
         packages: packages.into_boxed_slice(),
         main_class,
         resolution,
-        since: deprecated_since(cp, &cf.attributes).map(|s| Symbol::intern(&s)),
+        since: (deprecated != 0)
+            .then(|| deprecated_since(cp, &cf.attributes))
+            .flatten()
+            .map(|s| Symbol::intern(&s)),
     })
 }
 
