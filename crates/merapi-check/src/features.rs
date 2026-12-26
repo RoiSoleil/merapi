@@ -1046,6 +1046,7 @@ impl Scan {
                 if let Some(call) = ast::MethodCall::cast(n.clone())
                     && call.receiver().is_none()
                     && let Some(name) = call.name().filter(|t| t.text() == "yield")
+                    && (!self.lang.ecj || Feature::SwitchExpressions.allowed_in(self.source))
                 {
                     let at = Span::new(self.file, name.text_range());
                     self.out
