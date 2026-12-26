@@ -1945,7 +1945,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         let group = cases.first().is_some_and(|c| !c.rule);
-        if group {
+        if group && self.syms().ecj {
+            self.ecj_pattern_fall_through(cases, nodes, positions);
+        } else if group {
             let mut previous_completes = false;
             for (i, c) in cases.iter().enumerate() {
                 let first_pattern = match c.pats.first() {
@@ -1970,6 +1972,49 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.error(messages::FLOWS_THROUGH_FROM_PATTERN, at, &[]);
                 }
                 previous_completes = c.completes;
+            }
+        }
+    }
+
+    fn ecj_pattern_fall_through(
+        &mut self,
+        cases: &[Case],
+        nodes: &[SyntaxNode],
+        positions: &[Vec<TextSize>],
+    ) {
+        let binds: Vec<bool> = cases
+            .iter()
+            .map(|c| {
+                c.pats
+                    .iter()
+                    .any(|(l, _)| matches!(l, CaseLabel::Pattern(p) if pattern_has_bindings(p)))
+                    || c.guard.is_some() && self.guard_has_bindings(c)
+            })
+            .collect();
+        let mut labels = cases.iter().flat_map(|c| &c.pats);
+        let patterns = labels.any(|(l, _)| matches!(l, CaseLabel::Pattern(_)));
+        for i in 1..cases.len() {
+            let at = |k: usize| positions[k].first().copied().unwrap_or(cases[k].pos);
+            let previous = &cases[i - 1];
+            if previous.stmts.is_empty() && binds[i - 1] {
+                let start = at(i - 1);
+                let label = nodes[i - 1].descendants().find(|n| {
+                    n.kind() == merapi_syntax::SyntaxKind::SWITCH_LABEL
+                        && n.text_range().contains(start)
+                });
+                let at = match label {
+                    Some(n) => Span::new(self.cx.file, crate::unused::trimmed_range(&n)),
+                    None => self.span_at(start, &nodes[i - 1]),
+                };
+                self.error(messages::FLOWS_THROUGH_FROM_PATTERN, at, &[]);
+            }
+            let falls = match previous.stmts.is_empty() {
+                true => patterns,
+                false => previous.completes,
+            };
+            if falls && binds[i] {
+                let at = self.span_at(at(i), &nodes[i]);
+                self.error(messages::FLOWS_THROUGH_TO_PATTERN, at, &[]);
             }
         }
     }

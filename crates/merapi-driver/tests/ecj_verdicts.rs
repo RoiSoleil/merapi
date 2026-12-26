@@ -12740,6 +12740,26 @@ class A<T> {
 }
 
 #[test]
+fn groups_do_not_fall_through_to_a_pattern_like_ecj() {
+    check(
+        r#"class A {
+ void f() { }
+ void a(Object v) { switch (v) { case null: f(); case Object o: } }
+ void b(Object v) { switch (v) { case null: case Object o: } }
+ void c(Object v) { switch (v) { case String s: case Object o: } }
+ void d(Object v) { switch (v) { case null: f(); break; case Object o: } }
+}
+"#,
+        &[
+            (3, "Illegal fall-through to a pattern"),
+            (4, "Illegal fall-through to a pattern"),
+            (5, "Illegal fall-through from a case label pattern"),
+            (5, "Illegal fall-through to a pattern"),
+        ],
+    );
+}
+
+#[test]
 fn type_annotations_are_placed_like_ecj() {
     check(
         r#"import java.lang.annotation.*;
