@@ -1,0 +1,88 @@
+true
+----------
+1. WARNING in A.java (at line 5)
+	void c() { R r = new R(); AutoCloseable k = r::close; }
+	                                        ^
+Resource leak: 'k' is never closed
+----------
+2. WARNING in A.java (at line 5)
+	void c() { R r = new R(); AutoCloseable k = r::close; }
+	                                        ^
+The value of the local variable k is not used
+----------
+3. WARNING in A.java (at line 6)
+	void d() { AutoCloseable k = mk()::close; Runnable q = mk()::close; }
+	                         ^
+Resource leak: 'k' is never closed
+----------
+4. WARNING in A.java (at line 6)
+	void d() { AutoCloseable k = mk()::close; Runnable q = mk()::close; }
+	                         ^
+The value of the local variable k is not used
+----------
+5. WARNING in A.java (at line 6)
+	void d() { AutoCloseable k = mk()::close; Runnable q = mk()::close; }
+	                                                   ^
+The value of the local variable q is not used
+----------
+6. WARNING in A.java (at line 7)
+	void e() { Supplier<R> s = new R()::self; AutoCloseable t = (AutoCloseable) new R()::close; Runnable u = (Runnable) new R()::close; }
+	                       ^
+The value of the local variable s is not used
+----------
+7. WARNING in A.java (at line 7)
+	void e() { Supplier<R> s = new R()::self; AutoCloseable t = (AutoCloseable) new R()::close; Runnable u = (Runnable) new R()::close; }
+	                           ^^^^^^^
+Resource leak: '<unassigned Closeable value>' is never closed
+----------
+8. WARNING in A.java (at line 7)
+	void e() { Supplier<R> s = new R()::self; AutoCloseable t = (AutoCloseable) new R()::close; Runnable u = (Runnable) new R()::close; }
+	                                                        ^
+Resource leak: 't' is never closed
+----------
+9. WARNING in A.java (at line 7)
+	void e() { Supplier<R> s = new R()::self; AutoCloseable t = (AutoCloseable) new R()::close; Runnable u = (Runnable) new R()::close; }
+	                                                        ^
+The value of the local variable t is not used
+----------
+10. WARNING in A.java (at line 7)
+	void e() { Supplier<R> s = new R()::self; AutoCloseable t = (AutoCloseable) new R()::close; Runnable u = (Runnable) new R()::close; }
+	                                                                                                     ^
+The value of the local variable u is not used
+----------
+11. WARNING in A.java (at line 8)
+	void f(boolean b) { AutoCloseable t = b ? new R()::close : null; Runnable u = b ? new R()::close : new R()::close; }
+	                                  ^
+Resource leak: 't' is never closed
+----------
+12. WARNING in A.java (at line 8)
+	void f(boolean b) { AutoCloseable t = b ? new R()::close : null; Runnable u = b ? new R()::close : new R()::close; }
+	                                  ^
+The value of the local variable t is not used
+----------
+13. WARNING in A.java (at line 8)
+	void f(boolean b) { AutoCloseable t = b ? new R()::close : null; Runnable u = b ? new R()::close : new R()::close; }
+	                                                                          ^
+The value of the local variable u is not used
+----------
+14. WARNING in A.java (at line 10)
+	void i() { Supplier<R> s = R::new; Object o = (Runnable) new R()::close; x(new R()::close); y(new R()::close); }
+	                       ^
+The value of the local variable s is not used
+----------
+15. WARNING in A.java (at line 10)
+	void i() { Supplier<R> s = R::new; Object o = (Runnable) new R()::close; x(new R()::close); y(new R()::close); }
+	                                          ^
+The value of the local variable o is not used
+----------
+16. WARNING in A.java (at line 12)
+	void z() throws Exception { try (AutoCloseable k = new R()::close) { } AutoCloseable l = () -> { }; AutoCloseable m = new R()::close; m.close(); }
+	                                                                                     ^
+Resource leak: 'l' is never closed
+----------
+17. WARNING in A.java (at line 12)
+	void z() throws Exception { try (AutoCloseable k = new R()::close) { } AutoCloseable l = () -> { }; AutoCloseable m = new R()::close; m.close(); }
+	                                                                                     ^
+The value of the local variable l is not used
+----------
+17 problems (17 warnings)

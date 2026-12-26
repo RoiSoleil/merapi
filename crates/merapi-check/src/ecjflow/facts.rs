@@ -60,6 +60,7 @@ pub struct Facts {
     pub primitive_compares: FxHashSet<TextSize>,
     pub frame_sizes: FxHashMap<u32, u32>,
     pub closeables: FxHashMap<TextSize, u8>,
+    pub closeable_refs: FxHashMap<TextSize, u8>,
     pub null_typed: FxHashSet<TextSize>,
     pub silent_missing: FxHashMap<TextSize, ClassId>,
     missing_super: FxHashMap<ClassId, Option<ClassId>>,
@@ -1355,6 +1356,11 @@ impl Collect<'_> {
     fn leak_facts(&mut self, e: &Expr) {
         if matches!(e.ty, Type::Null) {
             self.facts.null_typed.insert(e.pos);
+        }
+        if matches!(e.kind, ExprKind::MethodRef(_)) {
+            let bits = self.closeable_bits(&e.ty);
+            self.facts.closeable_refs.insert(e.pos, bits);
+            return;
         }
         let new_class = match &e.kind {
             ExprKind::New { class, .. } => Some(*class),
