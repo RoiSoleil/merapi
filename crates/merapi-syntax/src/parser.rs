@@ -633,6 +633,10 @@ impl<'t> Parser<'t> {
         self.token_range(cm.op.unwrap_or(cm.start) as usize).start()
     }
 
+    pub(crate) fn annotated_before(&self, cm: &CompletedMarker, end: usize) -> bool {
+        (cm.start as usize..end).any(|i| self.input.kind(i) == AT)
+    }
+
     pub(crate) fn node_range(&self, cm: &CompletedMarker) -> TextRange {
         let start = self.node_pos(cm);
         TextRange::new(start, self.prev_end().max(start))

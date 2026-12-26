@@ -527,6 +527,7 @@ errors/ambiguous-methods-in-lookup-order
 errors/ambiguous-static-import-field
 errors/annotated-class-literal
 errors/annotated-qualified-method-references
+errors/annotated-twice-method-references
 errors/annotated-type-qualifier
 errors/annotation-decl-modifier-position
 errors/annotation-decls
@@ -944,6 +945,7 @@ errors/functional-target-inaccessible-type
 errors/functional-target-out-of-bounds
 errors/functional-thrown-nested-generic
 errors/generic-array-initializer
+errors/generic-array-method-references
 errors/generic-call-argument-mismatch
 errors/generic-class-static-context
 errors/generic-method-same-signature
@@ -1088,6 +1090,7 @@ errors/min-context-op-wrapped
 errors/missing-return
 errors/missing-symbol
 errors/modifiers
+errors/module-in-another-file
 errors/mref-capture-stable
 errors/mref-exact-static-form
 errors/mref-get-class-receiver

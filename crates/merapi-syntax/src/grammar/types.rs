@@ -630,7 +630,7 @@ fn javac_skip_annotation(p: &Parser<'_>, lookahead: usize) -> usize {
     lookahead
 }
 
-fn scan_type_arguments(p: &Parser<'_>, mut n: usize) -> Option<usize> {
+pub(crate) fn scan_type_arguments(p: &Parser<'_>, mut n: usize) -> Option<usize> {
     n += 1;
     if p.nth_at(n, GT) {
         return Some(n + 1);

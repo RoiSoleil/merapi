@@ -2,8 +2,8 @@ use super::decls::{BodyCtx, BodyKind, ParamCtx, annotation, class_body, formal_p
 use super::stmts::{block_named, par_expr, switch_block};
 use super::types::{
     EcjUnnamedLambda, ParensResult, analyze_parens, at_dims, class_type_rest, dims_opt,
-    ecj_unnamed_lambda_scan, is_parameterized_type_prefix, parse_type, skip_annotations,
-    type_annotations, type_arguments,
+    ecj_unnamed_lambda_scan, is_parameterized_type_prefix, parse_type, scan_type_arguments,
+    skip_annotations, type_annotations, type_arguments,
 };
 use super::{ident_or_error, is_lax_ident};
 use crate::SyntaxKind::{self, *};
@@ -811,6 +811,12 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
         NEW_KW => creator(p),
         AT => {
             let start = p.current_range();
+            if annotated_twice(p) {
+                let m = p.start();
+                type_annotations(p);
+                primary(p, ctx);
+                return Some(m.complete(p, ERROR));
+            }
             let ty = match annotated_class_literal(p) {
                 true => class_literal_type(p),
                 false => parse_type(p)?,
@@ -899,6 +905,27 @@ fn postfix(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {
     cm
 }
 
+fn annotated_twice(p: &Parser<'_>) -> bool {
+    if p.ecj || p.errs_since(28) {
+        return false;
+    }
+    let mut n = skip_annotations(p, 0);
+    while p.nth_at(n, IDENT) {
+        n += 1;
+        if p.nth_at(n, LT) {
+            match scan_type_arguments(p, n) {
+                Some(end) => n = end,
+                None => return false,
+            }
+        }
+        if !p.nth_at(n, DOT) {
+            return false;
+        }
+        n += 1;
+    }
+    p.nth_at(n, AT)
+}
+
 fn annotated_class_literal(p: &Parser<'_>) -> bool {
     if p.ecj {
         return false;
@@ -943,6 +970,9 @@ fn brackets_suffix(p: &mut Parser<'_>, ty: CompletedMarker, type_allowed: bool) 
                 p.bump_any();
             }
             return m.complete(p, ERROR);
+        }
+        if !p.ecj && ty.kind() == ARRAY_TYPE && p.annotated_before(&ty, op) {
+            p.error_here(messages::NO_ANNOTATIONS_ON_DOT_CLASS);
         }
         return m.complete_op(p, CLASS_LITERAL, op);
     }

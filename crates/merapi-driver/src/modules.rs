@@ -222,6 +222,32 @@ fn is_module_info(unit: &ParsedFile) -> bool {
         .is_some_and(|n| n == "module-info.java")
 }
 
+fn declares_module(unit: &ParsedFile, ecj: bool) -> bool {
+    is_module_info(unit)
+        || !ecj
+            && unit.green.children().any(|child| {
+                child.as_node().is_some_and(|node| {
+                    node.kind().0 == merapi_syntax::SyntaxKind::MODULE_DECL as u16
+                })
+            })
+}
+
+fn misnamed_module(unit: &ParsedFile) -> Option<Diagnostic> {
+    if is_module_info(unit) || !declares_module(unit, false) {
+        return None;
+    }
+    let module = root(unit).module()?;
+    let keyword = module
+        .syntax()
+        .children_with_tokens()
+        .find(|e| e.kind() == merapi_syntax::SyntaxKind::MODULE_KW)?;
+    let at = TextRange::empty(keyword.text_range().start());
+    Some(
+        Diagnostic::error(merapi_check::messages::MODULE_DECL_SB_IN_MODULE_INFO)
+            .at(Span::new(unit.file, at)),
+    )
+}
+
 fn root(unit: &ParsedFile) -> ast::CompilationUnit {
     ast::CompilationUnit::cast_root(merapi_syntax::SyntaxNode::new_root(unit.green.clone()))
 }
@@ -285,7 +311,11 @@ pub fn setup(
             .collect(),
         ..ModuleOptions::default()
     };
+    let ecj = options.mode == merapi_diag::Mode::Ecj;
     let mut diagnostics = Vec::new();
+    if !ecj {
+        diagnostics.extend(units.iter().filter_map(misnamed_module));
+    }
     let mut unparsable = None;
     let mut file_modules: Vec<Option<String>> = vec![None; units.len()];
     let version = options.module_version.as_deref().map(Symbol::intern);
@@ -297,7 +327,6 @@ pub fn setup(
     let multi = !m.module_source_path.is_empty();
 
     if multi {
-        let ecj = options.mode == merapi_diag::Mode::Ecj;
         let dirs = if ecj {
             ecj_module_dirs(options, &m.module_source_path)
         } else {
@@ -358,7 +387,7 @@ pub fn setup(
             let mut info = units
                 .iter()
                 .enumerate()
-                .find(|(i, u)| file_modules[*i].as_deref() == Some(name) && is_module_info(u))
+                .find(|(i, u)| file_modules[*i].as_deref() == Some(name) && declares_module(u, ecj))
                 .and_then(|(_, u)| merapi_check::modules::module_info_from_syntax(&root(u)))
                 .or_else(|| {
                     dirs.iter().filter(|(n, _)| n == name).find_map(|(_, d)| {
@@ -426,7 +455,7 @@ pub fn setup(
     let declared: Vec<usize> = units
         .iter()
         .enumerate()
-        .filter(|(i, u)| *i < explicit && is_module_info(u) && root(u).module().is_some())
+        .filter(|(i, u)| *i < explicit && declares_module(u, ecj) && root(u).module().is_some())
         .map(|(i, _)| i)
         .collect();
     if let Some(&first) = declared.first() {
@@ -876,7 +905,7 @@ pub fn graph_diagnostics(
     }
     let required: Vec<Symbol> = units
         .iter()
-        .filter(|u| is_module_info(u))
+        .filter(|u| declares_module(u, options.mode == merapi_diag::Mode::Ecj))
         .filter_map(|u| merapi_check::modules::module_info_from_syntax(&root(u)))
         .flat_map(|info| info.requires.iter().map(|r| r.module).collect::<Vec<_>>())
         .collect();
@@ -1175,7 +1204,7 @@ pub fn structure_and_completed_diagnostics(
     }
     let mut parts: Vec<(merapi_model::ModuleId, Vec<Diagnostic>, Vec<Diagnostic>)> = Vec::new();
     for unit in units {
-        if is_module_info(unit) && unit.module != merapi_model::ModuleId::UNNAMED {
+        if declares_module(unit, false) && unit.module != merapi_model::ModuleId::UNNAMED {
             let (directives, clashes) = merapi_check::modules::structure_diagnostics_parts(
                 model,
                 unit.module,

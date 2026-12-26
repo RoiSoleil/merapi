@@ -10,4 +10,6 @@ class Main {
     Object qualified = @A java.lang.String.class;
     Object primitive = @A int.class;
     Object array = @A Object[].class;
+    Object dimension = int @A [].class;
+    Object dimensions = String[] @A [].class;
 }

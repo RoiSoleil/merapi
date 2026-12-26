@@ -198,12 +198,42 @@ impl<'a, 'c> Attr<'a, 'c> {
         matches!(site, Resolved::Type(o) if o == outer).then_some(marker)
     }
 
+    fn array_type_pos(&self, ty: &ast::Type) -> TextSize {
+        let mut array = ty.syntax().clone();
+        let mut element = Some(ty.clone());
+        while let Some(ast::Type::ArrayType(a)) = &element {
+            array = a.syntax().clone();
+            element = a.element();
+        }
+        let leading = array
+            .first_token()
+            .is_some_and(|t| t.kind() == merapi_syntax::SyntaxKind::AT);
+        let bracket = array
+            .children_with_tokens()
+            .find(|e| e.kind() == merapi_syntax::SyntaxKind::L_BRACK)
+            .map(|e| e.text_range().start());
+        match bracket {
+            Some(at) if !leading || self.cx.sources.options.javac >= 26 => at,
+            _ => start(ty.syntax()),
+        }
+    }
+
     pub(crate) fn mref_qualifier(&mut self, m: &ast::MethodRef) -> Option<Qual> {
         let q = m.qualifier()?;
         match &q {
             ast::Expr::ClassType(_) | ast::Expr::ArrayType(_) | ast::Expr::PrimitiveType(_) => {
                 let t = ast::Type::cast(q.syntax().clone())?;
                 let ty = self.resolve_type_node(&t);
+                if let Type::Array(element) = &ty
+                    && !self.syms().ecj
+                    && m.is_constructor_ref()
+                    && !self.types().is_reifiable(element)
+                {
+                    let at = self.span_at(self.array_type_pos(&t), q.syntax());
+                    let shown = self.display(element);
+                    self.error(messages::GENERIC_ARRAY_CREATION, at, &[shown]);
+                    return None;
+                }
                 (!matches!(ty, Type::Error)).then_some(Qual::Type(ty))
             }
             ast::Expr::SuperExpr(s) => {
