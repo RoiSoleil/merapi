@@ -397,7 +397,9 @@ impl Attr<'_, '_> {
                     info.is_ok_and(|i| i.fields.iter().any(|f| f.name == field.name))
                 };
                 self.types().is_raw(&e.ty)
-                    && !(field.owner == self.cx.class && declares(self.cx.class))
+                    && (field.owner != self.cx.class
+                        || !declares(self.cx.class)
+                        || crate::enter::needs_signature(&self.cx.this_type))
             }
             ExprKind::Local(local) => self
                 .locals

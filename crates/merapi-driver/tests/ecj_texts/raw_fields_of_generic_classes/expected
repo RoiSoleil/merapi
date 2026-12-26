@@ -1,0 +1,123 @@
+true
+----------
+1. WARNING in A.java (at line 3)
+	static List S = null; List I = null; static W K = null;
+	       ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+2. WARNING in A.java (at line 3)
+	static List S = null; List I = null; static W K = null;
+	                      ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+3. WARNING in A.java (at line 3)
+	static List S = null; List I = null; static W K = null;
+	                                            ^
+W is a raw type. References to generic type W<T> should be parameterized
+----------
+4. WARNING in A.java (at line 4)
+	void a(List<T> l, List<String> m) { l = S; l = I; m = S; m = I; W<T> w = K; W<String> v = K; l = this.I; l = W.S; }
+	                                                                     ^
+The value of the local variable w is not used
+----------
+5. WARNING in A.java (at line 4)
+	void a(List<T> l, List<String> m) { l = S; l = I; m = S; m = I; W<T> w = K; W<String> v = K; l = this.I; l = W.S; }
+	                                                                                      ^
+The value of the local variable v is not used
+----------
+6. WARNING in A.java (at line 5)
+	static void b(List<Object> l) { l = S; l = W.S; W<Object> w = K; }
+	                                                          ^
+The value of the local variable w is not used
+----------
+7. WARNING in A.java (at line 6)
+	class In { List J; void c(List<T> l) { l = I; l = J; } }
+	           ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+8. WARNING in A.java (at line 7)
+	static class Sn { List J; static List L; void c(List<String> l) { l = S; l = J; l = L; } }
+	                  ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+9. WARNING in A.java (at line 7)
+	static class Sn { List J; static List L; void c(List<String> l) { l = S; l = J; l = L; } }
+	                                 ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+10. WARNING in A.java (at line 7)
+	static class Sn { List J; static List L; void c(List<String> l) { l = S; l = J; l = L; } }
+	                                                                             ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+11. WARNING in A.java (at line 7)
+	static class Sn { List J; static List L; void c(List<String> l) { l = S; l = J; l = L; } }
+	                                                                                    ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+12. WARNING in A.java (at line 11)
+	static List S = null; List I = null; static W K = null;
+	       ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+13. WARNING in A.java (at line 11)
+	static List S = null; List I = null; static W K = null;
+	                      ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+14. WARNING in A.java (at line 11)
+	static List S = null; List I = null; static W K = null;
+	                                            ^
+W is a raw type. References to generic type W<T> should be parameterized
+----------
+15. WARNING in A.java (at line 12)
+	void a(List<String> m) { m = S; m = I; W<String> v = K; m = this.I; m = N.S; Runnable r = () -> { List<String> q = I; }; }
+	                             ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+16. WARNING in A.java (at line 12)
+	void a(List<String> m) { m = S; m = I; W<String> v = K; m = this.I; m = N.S; Runnable r = () -> { List<String> q = I; }; }
+	                                    ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+17. WARNING in A.java (at line 12)
+	void a(List<String> m) { m = S; m = I; W<String> v = K; m = this.I; m = N.S; Runnable r = () -> { List<String> q = I; }; }
+	                                                 ^
+The value of the local variable v is not used
+----------
+18. WARNING in A.java (at line 12)
+	void a(List<String> m) { m = S; m = I; W<String> v = K; m = this.I; m = N.S; Runnable r = () -> { List<String> q = I; }; }
+	                                                     ^
+Type safety: The expression of type W needs unchecked conversion to conform to W<String>
+----------
+19. WARNING in A.java (at line 12)
+	void a(List<String> m) { m = S; m = I; W<String> v = K; m = this.I; m = N.S; Runnable r = () -> { List<String> q = I; }; }
+	                                                            ^^^^^^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+20. WARNING in A.java (at line 12)
+	void a(List<String> m) { m = S; m = I; W<String> v = K; m = this.I; m = N.S; Runnable r = () -> { List<String> q = I; }; }
+	                                                                        ^^^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+21. WARNING in A.java (at line 12)
+	void a(List<String> m) { m = S; m = I; W<String> v = K; m = this.I; m = N.S; Runnable r = () -> { List<String> q = I; }; }
+	                                                                                      ^
+The value of the local variable r is not used
+----------
+22. WARNING in A.java (at line 12)
+	void a(List<String> m) { m = S; m = I; W<String> v = K; m = this.I; m = N.S; Runnable r = () -> { List<String> q = I; }; }
+	                                                                                                               ^
+The value of the local variable q is not used
+----------
+23. WARNING in A.java (at line 12)
+	void a(List<String> m) { m = S; m = I; W<String> v = K; m = this.I; m = N.S; Runnable r = () -> { List<String> q = I; }; }
+	                                                                                                                   ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+24. WARNING in A.java (at line 13)
+	static <T> void c(List<T> m) { m = S; }
+	                                   ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<T>
+----------
+24 problems (24 warnings)
