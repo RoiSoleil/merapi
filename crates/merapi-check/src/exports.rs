@@ -5,6 +5,11 @@ use merapi_syntax::{SyntaxKind, SyntaxNode};
 use crate::attr::{Attr, ClassCx};
 use crate::lint_messages as lm;
 
+fn qualified(ty: &ast::ClassType) -> bool {
+    let mut children = ty.syntax().children();
+    children.any(|n| n.kind() == SyntaxKind::CLASS_TYPE)
+}
+
 struct Exports {
     current: ModuleId,
 }
@@ -295,6 +300,172 @@ impl Attr<'_, '_> {
                 }
             }
             self.exported_expr_types(ex, &child);
+        }
+    }
+
+    fn ecj_exported(&self, class: ClassId) -> bool {
+        let model = self.model();
+        let name = model.class_name(class);
+        let package = name.as_str().rsplit_once('/').map_or("", |(p, _)| p);
+        self.export_of(model.class_module(class), package).is_some()
+    }
+
+    fn ecj_fully_public(&self, class: ClassId) -> bool {
+        let Ok(info) = self.model().complete(class) else {
+            return true;
+        };
+        let outer = match info.nesting {
+            Nesting::Member { outer } if self.cx.sources.class_index(class).is_some() => outer,
+            _ => return info.flags.contains(Flags::PUBLIC),
+        };
+        info.flags.contains(Flags::PUBLIC) && self.ecj_fully_public(outer)
+    }
+
+    fn ecj_leaks_in(
+        &mut self,
+        current: ModuleId,
+        node: &ast::Type,
+        ty: &Type,
+        owner: Option<&SyntaxNode>,
+    ) {
+        if matches!(ty, Type::Array(_)) {
+            let (mut leaf, mut dimensions) = (ty, 0);
+            while let Type::Array(element) = leaf {
+                leaf = element;
+                dimensions += 1;
+            }
+            let (mut base, mut written) = (node.clone(), 0);
+            while let ast::Type::ArrayType(array) = &base {
+                let Some(element) = array.element() else {
+                    return;
+                };
+                base = element;
+                written += 1;
+            }
+            match (&base, leaf) {
+                (ast::Type::ClassType(ct), Type::Class(c)) if ct.type_arguments().is_none() => {
+                    let whole = written > 0 && dimensions > written;
+                    let mut at = crate::unused::trimmed_range(ct.syntax());
+                    if whole {
+                        let dims =
+                            owner.and_then(|o| o.children().find(|n| n.kind() == SyntaxKind::DIMS));
+                        let start = crate::unused::trimmed_range(node.syntax());
+                        at = dims.map_or(start, |d| start.cover(crate::unused::trimmed_range(&d)));
+                    }
+                    if !qualified(ct) {
+                        self.ecj_leaked_class(current, c.class, leaf, at);
+                    }
+                }
+                _ => self.ecj_leaks_in(current, &base, leaf, None),
+            }
+            return;
+        }
+        match (node, ty) {
+            (ast::Type::ClassType(ct), Type::Class(c)) => match ct.type_arguments() {
+                Some(args) => {
+                    for (n, a) in args.args().zip(c.args.iter()) {
+                        self.ecj_leaks_in(current, &n, a, None);
+                    }
+                }
+                None => self.ecj_leaked_class(
+                    current,
+                    c.class,
+                    ty,
+                    crate::unused::trimmed_range(ct.syntax()),
+                ),
+            },
+            (ast::Type::WildcardType(w), Type::Wildcard(wt)) => {
+                if let (
+                    Some(b),
+                    merapi_model::Wildcard::Extends(t) | merapi_model::Wildcard::Super(t),
+                ) = (w.bound(), &**wt)
+                {
+                    self.ecj_leaks_in(current, &b, t, None);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn ecj_leaked_class(
+        &mut self,
+        current: ModuleId,
+        class: ClassId,
+        ty: &Type,
+        range: merapi_span::TextRange,
+    ) {
+        use crate::ecj_messages as em;
+        let model = self.model();
+        let module = model.class_module(class);
+        let from = model.module_name(module);
+        if from.as_str() == "java.base" || crate::enter::is_unresolved_class(model, class) {
+            return;
+        }
+        let key = if !self.ecj_fully_public(class) {
+            em::TYPE_NOT_PUBLIC_IN_API
+        } else if !self.ecj_exported(class) {
+            em::TYPE_NOT_EXPORTED_IN_API
+        } else if module != current && !self.reaches_transitively(current, module) {
+            em::TYPE_NOT_REQUIRED_IN_API
+        } else {
+            return;
+        };
+        let mut args = vec![self.ecj_short_type(ty)];
+        if key == em::TYPE_NOT_REQUIRED_IN_API {
+            args.push(from.to_string());
+        }
+        let at = merapi_span::Span::new(self.cx.file, range);
+        let mut d = merapi_diag::Diagnostic::warning(key).at(at);
+        d.args = args;
+        self.diags.push(d);
+    }
+
+    pub(crate) fn ecj_api_leaks(&mut self, cx: &ClassCx<'_>, members: &[ast::Member]) {
+        let current = self.model().class_module(cx.class);
+        if current == ModuleId::UNNAMED
+            || !cx.info.flags.contains(Flags::PUBLIC)
+            || !self.ecj_exported(cx.class)
+        {
+            return;
+        }
+        for (mi, member) in members.iter().enumerate() {
+            if let ast::Member::FieldDecl(f) = member {
+                let sources = cx.header.fields.iter().zip(cx.info.fields.iter());
+                let public = sources
+                    .filter(|(source, _)| source.member == mi)
+                    .filter(|(_, field)| field.flags.contains(Flags::PUBLIC));
+                if let Some(node) = f.ty() {
+                    for (_, field) in public {
+                        let declarator = f.declarators().next();
+                        let owner = declarator.as_ref().map(|d| d.syntax());
+                        self.ecj_leaks_in(current, &node, &field.ty, owner);
+                    }
+                }
+                continue;
+            }
+            let (parameters, result) = match member {
+                ast::Member::MethodDecl(m) => (m.parameters(), m.return_type()),
+                ast::Member::ConstructorDecl(c) => (c.parameters(), None),
+                _ => continue,
+            };
+            let source = crate::enter::MethodSource::Declared { member: mi };
+            let declared = cx.header.methods.iter().position(|m| *m == source);
+            let Some(method) = declared.and_then(|i| cx.info.methods.get(i)) else {
+                continue;
+            };
+            if !method.flags.contains(Flags::PUBLIC) {
+                continue;
+            }
+            let nodes = parameters.iter().flat_map(|l| l.params());
+            for (parameter, ty) in nodes.zip(method.params.iter()) {
+                let Some(node) = parameter.ty() else {
+                    continue;
+                };
+                self.ecj_leaks_in(current, &node, ty, Some(parameter.syntax()));
+            }
+            if let Some(node) = result {
+                self.ecj_leaks_in(current, &node, &method.ret, None);
+            }
         }
     }
 

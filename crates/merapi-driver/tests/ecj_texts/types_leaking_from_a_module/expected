@@ -1,0 +1,216 @@
+true
+----------
+1. WARNING in module-info.java (at line 1)
+	module m1 { exports x; exports z to other; opens nopk; opens y; requires java.sql; requires transitive java.logging; }
+	                                                 ^^^^
+The package nopk does not exist or is empty
+----------
+----------
+2. WARNING in E.java (at line 1)
+	package y; public class E extends Exception { }
+	                        ^
+The serializable class E does not declare a static final serialVersionUID field of type long
+----------
+----------
+3. WARNING in X.java (at line 4)
+	public y.Y leak() { return null; }
+	       ^^^
+The type Y is not exported from this module
+----------
+4. WARNING in X.java (at line 5)
+	public Y f;
+	       ^
+The type Y is not exported from this module
+----------
+5. WARNING in X.java (at line 6)
+	public List<y.Y> g(Y p, Y[] q, y.Y[] r, Y... s) throws y.E { return null; }
+	            ^^^
+The type Y is not exported from this module
+----------
+6. WARNING in X.java (at line 6)
+	public List<y.Y> g(Y p, Y[] q, y.Y[] r, Y... s) throws y.E { return null; }
+	                   ^
+The type Y is not exported from this module
+----------
+7. WARNING in X.java (at line 6)
+	public List<y.Y> g(Y p, Y[] q, y.Y[] r, Y... s) throws y.E { return null; }
+	                        ^
+The type Y is not exported from this module
+----------
+8. WARNING in X.java (at line 6)
+	public List<y.Y> g(Y p, Y[] q, y.Y[] r, Y... s) throws y.E { return null; }
+	                                        ^
+The type Y is not exported from this module
+----------
+9. WARNING in X.java (at line 7)
+	class NP { } public NP np; protected Y prot; Y pack; private Y priv;
+	                    ^^
+The type X<T>.NP is not accessible to clients that require this module
+----------
+10. WARNING in X.java (at line 7)
+	class NP { } public NP np; protected Y prot; Y pack; private Y priv;
+	                                                               ^^^^
+The value of the field X<T>.priv is not used
+----------
+11. WARNING in X.java (at line 8)
+	public static class PN { static class Deep { } public Deep d; }
+	                                                      ^^^^
+The type X.PN.Deep is not accessible to clients that require this module
+----------
+12. WARNING in X.java (at line 9)
+	public PN.Deep deep; public PN ok;
+	       ^^^^^^^
+The type X.PN.Deep is not accessible to clients that require this module
+----------
+13. WARNING in X.java (at line 10)
+	public Connection c() { return null; }
+	       ^^^^^^^^^^
+The type Connection from module java.sql may not be accessible to clients due to missing 'requires transitive'
+----------
+14. WARNING in X.java (at line 11)
+	public Map<String, ? extends Connection> w; public java.sql.Statement[] st;
+	                             ^^^^^^^^^^
+The type Connection from module java.sql may not be accessible to clients due to missing 'requires transitive'
+----------
+15. WARNING in X.java (at line 13)
+	public X(Y y) { } protected X(int i, Y y) { } X() { }
+	         ^
+The type Y is not exported from this module
+----------
+16. WARNING in X.java (at line 14)
+	public z.Z zz; public int prim; public Y[][] dims, more;
+	                                       ^
+The type Y is not exported from this module
+----------
+17. WARNING in X.java (at line 14)
+	public z.Z zz; public int prim; public Y[][] dims, more;
+	                                       ^
+The type Y is not exported from this module
+----------
+18. WARNING in X.java (at line 15)
+	public interface In { Y m(); Y K = null; } interface Hid { Y m(); }
+	                      ^
+The type Y is not exported from this module
+----------
+19. WARNING in X.java (at line 15)
+	public interface In { Y m(); Y K = null; } interface Hid { Y m(); }
+	                             ^
+The type Y is not exported from this module
+----------
+20. WARNING in X.java (at line 16)
+	public record Rec(Y y, Connection c) { public Rec { } } public enum En { A; public Y y; }
+	                                                                                   ^
+The type Y is not exported from this module
+----------
+21. WARNING in X.java (at line 17)
+	public y.G<Y> gen; public y.G raw; public @Deprecated Y ann; public y.Y.Inner in;
+	           ^
+The type Y is not exported from this module
+----------
+22. WARNING in X.java (at line 17)
+	public y.G<Y> gen; public y.G raw; public @Deprecated Y ann; public y.Y.Inner in;
+	                          ^^^
+G is a raw type. References to generic type G<T> should be parameterized
+----------
+23. WARNING in X.java (at line 17)
+	public y.G<Y> gen; public y.G raw; public @Deprecated Y ann; public y.Y.Inner in;
+	                          ^^^
+The type G is not exported from this module
+----------
+24. WARNING in X.java (at line 17)
+	public y.G<Y> gen; public y.G raw; public @Deprecated Y ann; public y.Y.Inner in;
+	                                                      ^
+The type Y is not exported from this module
+----------
+25. WARNING in X.java (at line 17)
+	public y.G<Y> gen; public y.G raw; public @Deprecated Y ann; public y.Y.Inner in;
+	                                                                    ^^^^^^^^^
+The type Y.Inner is not exported from this module
+----------
+26. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	       ^^^^^^^^^^^^^^^^^^^^
+The type DataSource from module java.sql may not be accessible to clients due to missing 'requires transitive'
+----------
+27. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                       ^
+The type Y is not exported from this module
+----------
+28. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                       ^
+The type Y is not exported from this module
+----------
+29. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                       ^
+The type Y is not exported from this module
+----------
+30. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                                                  ^^^
+The type Y is not exported from this module
+----------
+31. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                                                                       ^^^^^^^^
+The type Y is not exported from this module
+----------
+32. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                                                                       ^
+The type Y is not exported from this module
+----------
+33. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                                                                       ^^^^^^^^
+The type Y is not exported from this module
+----------
+34. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                                                                                                                   ^^^^^^^
+The type Y is not exported from this module
+----------
+35. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                                                                                                                            ^^^^^^^^
+The type Y is not exported from this module
+----------
+36. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                                                                                                                                                       ^
+The type Y is not exported from this module
+----------
+37. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                                                                                                                                                                                    ^^^
+The type Y is not exported from this module
+----------
+38. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                                                                                                                                                                                            ^
+Type safety: Potential heap pollution via varargs parameter a
+----------
+39. WARNING in X.java (at line 18)
+	public javax.sql.DataSource ds; public Y fa[], fb, fc[][]; public y.Y ga[], gb; public Y[] ha[], hb, hc[][] = null; public void vz(Y[] a[], Y[] b [] ) { } public List<Y>[] la; public void vd(List<y.Y>... a) { } public Y[] ma()[] { return null; } public y.Y mb()[] { return null; }
+	                                                                                                                                                                                                                          ^^^
+The type Y is not exported from this module
+----------
+40. WARNING in X.java (at line 19)
+	public void va(y.Y... a) { } public void vb(Y[]... a) { } public void vc(Y a[], y.Y b[]) { }
+	                                            ^^^
+The type Y is not exported from this module
+----------
+41. WARNING in X.java (at line 19)
+	public void va(y.Y... a) { } public void vb(Y[]... a) { } public void vc(Y a[], y.Y b[]) { }
+	                                                                         ^
+The type Y is not exported from this module
+----------
+----------
+42. WARNING in Z.java (at line 1)
+	package z; public class Z { public y.Y q; }
+	                                   ^^^
+The type Y is not exported from this module
+----------
+42 problems (42 warnings)

@@ -4630,7 +4630,13 @@ pub fn attribute_with<'a>(
         attr.lint_equals_hashcode(at);
         diagnostics.extend(attr.diags);
     }
-    if sources.options.lints & crate::lint::category_bit("exports") != 0 {
+    if ecj {
+        if sources.options.ecj.api_leak {
+            let mut attr = Attr::new(&cx, false);
+            attr.ecj_api_leaks(&cx, members);
+            diagnostics.extend(attr.diags);
+        }
+    } else if sources.options.lints & crate::lint::category_bit("exports") != 0 {
         let mut attr = Attr::new(&cx, false);
         attr.lint_exports(&cx, members);
         diagnostics.extend(attr.diags);

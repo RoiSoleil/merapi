@@ -879,6 +879,16 @@ pub const REMOVED_MODULE_SINCE: MessageKey = ecj(
     "W4854",
     "The module {0} has been deprecated since version {1} and marked for removal",
 );
+pub const TYPE_NOT_PUBLIC_IN_API: MessageKey = ecj(
+    "W4855",
+    "The type {0} is not accessible to clients that require this module",
+);
+pub const TYPE_NOT_EXPORTED_IN_API: MessageKey =
+    ecj("W4856", "The type {0} is not exported from this module");
+pub const TYPE_NOT_REQUIRED_IN_API: MessageKey = ecj(
+    "W4857",
+    "The type {0} from module {1} may not be accessible to clients due to missing 'requires transitive'",
+);
 
 pub const ILLEGAL_MODIFIER_FOR_MODULE: MessageKey = ecj(
     "M4610",

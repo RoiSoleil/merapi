@@ -2013,6 +2013,7 @@ fn attempt(
                             avoidable_generics_only: c
                                 .get(&problem("unavoidableGenericTypeProblems"))
                                 == "disabled",
+                            api_leak: c.enabled(&problem("APILeak")),
                             unused_type_arguments: c
                                 .enabled(&problem("unusedTypeArgumentsForMethodInvocation")),
                             deprecation_everywhere: c.get(&problem("deprecationInDeprecatedCode"))

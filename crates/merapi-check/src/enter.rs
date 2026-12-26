@@ -301,6 +301,7 @@ pub struct EcjChecks {
     pub unused_type_arguments: bool,
     pub avoidable_generics_only: bool,
     pub unnecessary_type_check: bool,
+    pub api_leak: bool,
 }
 
 impl CheckOptions {
