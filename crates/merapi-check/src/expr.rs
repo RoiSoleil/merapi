@@ -9917,6 +9917,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.error(messages::CANT_ASSIGN_VAL_TO_THIS, at, &[]);
                 return None;
             }
+            ExprKind::ArrayLength(_) if !self.syms().ecj => {
+                let args = ["final".to_string(), "length".to_string()];
+                self.error(messages::CANT_ASSIGN_FINAL, at, &args);
+                return Some(e);
+            }
             ExprKind::ClassLit(_) => {
                 self.error(
                     messages::CANT_ASSIGN_FINAL,
@@ -11440,16 +11445,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if op == EQ {
             let target_ty = target.ty.clone();
+            let length = !self.syms().ecj && matches!(target.kind, ExprKind::ArrayLength(_));
             if is_cast(l.syntax()) && !target.is_error()
-                || !matches!(
-                    target.kind,
-                    ExprKind::Error
-                        | ExprKind::Local(_)
-                        | ExprKind::Field { .. }
-                        | ExprKind::StaticField { .. }
-                        | ExprKind::ArrayElement { .. }
-                        | ExprKind::Captured { .. }
-                ) && !matches!(&target.kind, ExprKind::Seq { then, .. } if matches!(then.kind, ExprKind::StaticField { .. }))
+                || !length
+                    && !matches!(
+                        target.kind,
+                        ExprKind::Error
+                            | ExprKind::Local(_)
+                            | ExprKind::Field { .. }
+                            | ExprKind::StaticField { .. }
+                            | ExprKind::ArrayElement { .. }
+                            | ExprKind::Captured { .. }
+                    )
+                    && !matches!(&target.kind, ExprKind::Seq { then, .. } if matches!(then.kind, ExprKind::StaticField { .. }))
             {
                 let this = matches!(target.kind, ExprKind::This);
                 let _ = self.lvalue(target, l.syntax());
