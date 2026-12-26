@@ -1,0 +1,18 @@
+true
+----------
+1. WARNING in A.java (at line 2)
+	void A() { }
+	     ^^^
+This method has a constructor name
+----------
+2. WARNING in A.java (at line 3)
+	interface A2 { void A2(); }
+	                    ^^^^
+This method has a constructor name
+----------
+3. WARNING in A.java (at line 4)
+	class B { int B(int i) { return i; } }
+	              ^^^^^^^^
+This method has a constructor name
+----------
+3 problems (3 warnings)

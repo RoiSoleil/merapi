@@ -1021,6 +1021,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.boolean_value(value, e)
     }
 
+
+
+
     pub fn boolean_value(&mut self, value: Expr, node: &ast::Expr) -> Expr {
         let boolean = Type::Primitive(PrimitiveType::Boolean);
         self.assign_convert(value, &boolean, node.syntax())

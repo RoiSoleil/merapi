@@ -3760,6 +3760,15 @@ impl<'a> ClassCx<'a> {
         } else {
             Span::new(self.file, TextRange::empty(pos))
         };
+        if self.sources.options.ecj.active
+            && *minfo.name.as_str() == *self.types.simple_name(self.class)
+            && !self
+                .sources
+                .root(self.sources.classes()[self.index].file)
+                .is_implicitly_declared_class()
+        {
+            out.push(Diagnostic::warning(crate::ecj_messages::METHOD_WITH_CONSTRUCTOR_NAME).at(at));
+        }
         let f = minfo.flags;
         match decl.body() {
             None if !self.info.is_interface()

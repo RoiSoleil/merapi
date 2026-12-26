@@ -835,6 +835,24 @@ pub const ILLEGAL_TYPE_ANNOTATION_FOR_VOID_METHOD: MessageKey = ecj(
     "M3147",
     "Type annotation is illegal for a method that returns void",
 );
+pub const METHOD_WITH_CONSTRUCTOR_NAME: MessageKey =
+    ecj("W4721", "This method has a constructor name");
+pub const ANNOTATION_AS_SUPERINTERFACE: MessageKey = ecj(
+    "W4722",
+    "The annotation type {0} should not be used as a superinterface for {1}",
+);
+pub const ACCIDENTAL_BOOLEAN_ASSIGNMENT: MessageKey = ecj(
+    "W4723",
+    "Possible accidental assignment in place of a comparison. A condition expression should not be reduced to an assignment",
+);
+pub const METHOD_VARARGS_NEED_CAST: MessageKey = ecj(
+    "W4724",
+    "Type {0} of the last argument to method {2}({3}) doesn't exactly match the vararg parameter type. Cast to {1} to confirm the non-varargs invocation, or pass individual arguments of type {5} for a varargs invocation.",
+);
+pub const CONSTRUCTOR_VARARGS_NEED_CAST: MessageKey = ecj(
+    "W4725",
+    "Type {0} of the last argument to constructor {2}({3}) doesn't exactly match the vararg parameter type. Cast to {1} to confirm the non-varargs invocation, or pass individual arguments of type {4} for a varargs invocation.",
+);
 pub const UNDOCUMENTED_EMPTY_BLOCK: MessageKey = ecj("W4720", "Empty block should be documented");
 
 #[cfg(test)]
