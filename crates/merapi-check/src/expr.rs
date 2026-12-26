@@ -4635,7 +4635,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 None,
             );
         }
-        if is_static && matches!(site, Site::Value(_)) && self.types().is_interface(cand.owner) {
+        if is_static
+            && matches!(site, Site::Value(_) | Site::Super)
+            && self.types().is_interface(cand.owner)
+        {
             let shown = self.types().class_symbol(cand.owner);
             let call_at = match self
                 .syms()

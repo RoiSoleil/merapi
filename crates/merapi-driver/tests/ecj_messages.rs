@@ -28070,3 +28070,35 @@ fn ecj_module_imports() {
     let expected = ["Module m does not read module java.sql"];
     assert!(found.is_none_or(|f| f == expected));
 }
+
+#[test]
+fn ecj_resources_escapes_and_static_calls() {
+    let resource = "class R implements AutoCloseable { public void close() { } } class Main";
+    let parentheses = format!("{resource} {{ void m(R r) {{ try ((r)) {{ }} }} }}");
+    if let Some(found) = ecj_errors(&parentheses, &["-21"]) {
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+    assert_ecj_errors(
+        &["-21"],
+        &[
+            (
+                "class Main { void m() throws Exception { try (var r = null) { } } }",
+                &["Cannot infer type for local variable initialized to 'null'"],
+            ),
+            (
+                "interface I { static void m() { } } class Main implements I { void n() { I.super.m(); } }",
+                &["This static method of interface I can only be accessed as I.m"],
+            ),
+            ("class Main { String s = \"\\s\"; }", &[]),
+        ],
+    );
+    let escape =
+        "Invalid escape sequence (valid ones are  \\b  \\t  \\n  \\f  \\r  \\\"  \\'  \\\\ )";
+    assert_ecj_errors(
+        &["--release", "11"],
+        &[
+            ("class Main { String s = \"a\\s\"; }", &[escape]),
+            ("class Main { String s = \"a\\\\s\"; }", &[]),
+        ],
+    );
+}
