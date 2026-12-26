@@ -637,7 +637,7 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
         alive: Liveness::Alive,
         pending: Vec::new(),
         facts: FlowFacts::default(),
-        legacy_exhaustive: types.syms.javac < 26,
+        legacy_exhaustive: types.syms.javac < 27,
         missing_cases: types.syms.javac >= 28,
         live_breaks: Vec::new(),
         ecj: types.syms.ecj,

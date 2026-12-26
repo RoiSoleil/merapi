@@ -5,6 +5,9 @@ use crate::attr::Attr;
 use crate::generics::TypeOps;
 use crate::ir::*;
 
+const DIAMOND_HIERARCHIES_SINCE: u32 = 26;
+const COVERED_PERMITTED_SINCE: u32 = 27;
+
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum Pd {
     Binding(Type),
@@ -275,6 +278,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         out
     }
 
+    fn permitted_closure(&self, root: &Type) -> Vec<ClassId> {
+        let mut out = Vec::new();
+        let mut todo = self.base_classes(root);
+        while let Some(cur) = todo.pop() {
+            if self.is_sealed_abstract(cur) {
+                for p in self.permitted(cur) {
+                    if !out.contains(&p) {
+                        todo.push(p);
+                        out.push(p);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn leaf_permitted(&self, root: &Type, target: &Type) -> Vec<ClassId> {
         let mut out = Vec::new();
         let mut todo = self.base_classes(root);
@@ -347,6 +366,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                         continue;
                     };
                     pending.retain(|p| !self.sub_erasure(&Type::class(*p), ot));
+                    if !self.syms().ecj && self.cx.sources.options.javac < DIAMOND_HIERARCHIES_SINCE
+                    {
+                        let closure = self.permitted_closure(ot);
+                        pending.retain(|p| {
+                            let pending = Type::class(*p);
+                            !closure
+                                .iter()
+                                .any(|c| self.sub_erasure(&Type::class(*c), &pending))
+                        });
+                        continue;
+                    }
                     let abstract_other = ot.class_id().is_some_and(|c| {
                         let f = self.class_flags(c);
                         f.contains(Flags::ABSTRACT) || f.contains(Flags::INTERFACE)
@@ -585,11 +615,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         if depth > 32 {
             return false;
         }
+        let recursive = self.syms().ecj || self.cx.sources.options.javac >= COVERED_PERMITTED_SINCE;
         for p in patterns {
             if self.bp_covered(sel, p) {
                 return true;
             }
-            if let Some(c) = self.erased(sel).class_id()
+            if recursive
+                && let Some(c) = self.erased(sel).class_id()
                 && self.is_sealed_abstract(c)
             {
                 return self
