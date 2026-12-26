@@ -20,6 +20,12 @@ impl Warner {
         self.silent_unchecked = true;
     }
 
+    pub(crate) fn leave_unchecked(&mut self) {
+        self.unchecked = false;
+        self.silent_unchecked = true;
+        self.incorporated = true;
+    }
+
     pub fn has_unchecked(&self) -> bool {
         self.unchecked || self.silent_unchecked
     }

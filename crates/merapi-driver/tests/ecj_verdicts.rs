@@ -12383,3 +12383,32 @@ fn inherited_varargs_methods_without_arguments_lose_like_ecj() {
         ],
     );
 }
+
+#[test]
+fn nested_calls_with_raw_arguments_keep_the_outer_result_like_ecj() {
+    check(
+        r#"import java.util.*;
+import java.util.stream.*;
+class A {
+ static <T extends Comparable<? super T>> T max(Collection<? extends T> c) { return null; }
+ static <T, C extends Collection<T>> C into(C c, T t) { return c; }
+ static <T> T id(T t) { return t; }
+ static <T> List<T> copy(Collection<T> c) { return null; }
+ static List raw() { return null; }
+ static Stream stream() { return null; }
+ void m() {
+  String a = max(into(raw(), raw().get(0)));
+  CharSequence b = max(id(stream().toList()));
+  String c = max(copy(raw()));
+  List<String> d = List.of(max(id(raw())));
+  Object e = max(id(raw()));
+  String f = max(raw());
+ }
+}
+"#,
+        &[(
+            16,
+            "Type mismatch: cannot convert from Comparable to String",
+        )],
+    );
+}

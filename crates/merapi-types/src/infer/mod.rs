@@ -914,9 +914,7 @@ impl InferenceContext {
             let kept = warn.keeps_bounds && !warn.unchecked;
             let r = types.is_subtype_unchecked_in(a, b, warn, &ics);
             if kept && warn.unchecked {
-                warn.unchecked = false;
-                warn.silent_unchecked = true;
-                warn.incorporated = true;
+                warn.leave_unchecked();
             }
             r
         } else {
