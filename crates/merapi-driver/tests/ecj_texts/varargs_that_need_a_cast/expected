@@ -1,0 +1,118 @@
+true
+----------
+1. WARNING in A.java (at line 4)
+	static <T> void g(T... t) { }
+	                       ^
+Type safety: Potential heap pollution via varargs parameter t
+----------
+2. WARNING in A.java (at line 10)
+	v(s); v(null); v((Object[]) s); v(c); v(i); v(o); v(oo); v(n); v(l); g(s); g(null); g(c); p(null); p(i); q(null); q(oo);
+	^^^^
+Type String[] of the last argument to method v(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+3. WARNING in A.java (at line 10)
+	v(s); v(null); v((Object[]) s); v(c); v(i); v(o); v(oo); v(n); v(l); g(s); g(null); g(c); p(null); p(i); q(null); q(oo);
+	      ^^^^^^^
+Type null of the last argument to method v(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+4. WARNING in A.java (at line 10)
+	v(s); v(null); v((Object[]) s); v(c); v(i); v(o); v(oo); v(n); v(l); g(s); g(null); g(c); p(null); p(i); q(null); q(oo);
+	                                                  ^^^^^
+Type Object[][] of the last argument to method v(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+5. WARNING in A.java (at line 10)
+	v(s); v(null); v((Object[]) s); v(c); v(i); v(o); v(oo); v(n); v(l); g(s); g(null); g(c); p(null); p(i); q(null); q(oo);
+	                                                         ^^^^
+Type Integer[] of the last argument to method v(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+6. WARNING in A.java (at line 10)
+	v(s); v(null); v((Object[]) s); v(c); v(i); v(o); v(oo); v(n); v(l); g(s); g(null); g(c); p(null); p(i); q(null); q(oo);
+	                                                               ^^^^
+Type List<String>[] of the last argument to method v(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+7. WARNING in A.java (at line 10)
+	v(s); v(null); v((Object[]) s); v(c); v(i); v(o); v(oo); v(n); v(l); g(s); g(null); g(c); p(null); p(i); q(null); q(oo);
+	                                                                           ^^^^^^^
+Type null of the last argument to method g(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+8. WARNING in A.java (at line 10)
+	v(s); v(null); v((Object[]) s); v(c); v(i); v(o); v(oo); v(n); v(l); g(s); g(null); g(c); p(null); p(i); q(null); q(oo);
+	                                                                                                         ^^^^^^^
+Type null of the last argument to method q(Object[]...) doesn't exactly match the vararg parameter type. Cast to Object[][] to confirm the non-varargs invocation, or pass individual arguments of type Object[] for a varargs invocation.
+----------
+9. WARNING in A.java (at line 11)
+	r("", n); r("", null); r(null); new A(s); new A(null); new A(n) { }; Arrays.asList(null); String.format("", s); String.format("", null); String.format("", n);
+	          ^^^^^^^^^^^
+Type null of the last argument to method r(String, Number...) doesn't exactly match the vararg parameter type. Cast to Number[] to confirm the non-varargs invocation, or pass individual arguments of type Number for a varargs invocation.
+----------
+10. WARNING in A.java (at line 11)
+	r("", n); r("", null); r(null); new A(s); new A(null); new A(n) { }; Arrays.asList(null); String.format("", s); String.format("", null); String.format("", n);
+	                                ^^^^^^^^
+Type String[] of the last argument to constructor A(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+11. WARNING in A.java (at line 11)
+	r("", n); r("", null); r(null); new A(s); new A(null); new A(n) { }; Arrays.asList(null); String.format("", s); String.format("", null); String.format("", n);
+	                                          ^^^^^^^^^^^
+Type null of the last argument to constructor A(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+12. WARNING in A.java (at line 11)
+	r("", n); r("", null); r(null); new A(s); new A(null); new A(n) { }; Arrays.asList(null); String.format("", s); String.format("", null); String.format("", n);
+	                                                       ^^^^^^^^^^^^
+Type Integer[] of the last argument to constructor A(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+13. WARNING in A.java (at line 11)
+	r("", n); r("", null); r(null); new A(s); new A(null); new A(n) { }; Arrays.asList(null); String.format("", s); String.format("", null); String.format("", n);
+	                                                                     ^^^^^^^^^^^^^^^^^^^
+Type null of the last argument to method asList(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+14. WARNING in A.java (at line 11)
+	r("", n); r("", null); r(null); new A(s); new A(null); new A(n) { }; Arrays.asList(null); String.format("", s); String.format("", null); String.format("", n);
+	                                                                                          ^^^^^^^^^^^^^^^^^^^^
+Type String[] of the last argument to method format(String, Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+15. WARNING in A.java (at line 11)
+	r("", n); r("", null); r(null); new A(s); new A(null); new A(n) { }; Arrays.asList(null); String.format("", s); String.format("", null); String.format("", n);
+	                                                                                                                ^^^^^^^^^^^^^^^^^^^^^^^
+Type null of the last argument to method format(String, Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+16. WARNING in A.java (at line 11)
+	r("", n); r("", null); r(null); new A(s); new A(null); new A(n) { }; Arrays.asList(null); String.format("", s); String.format("", null); String.format("", n);
+	                                                                                                                                         ^^^^^^^^^^^^^^^^^^^^
+Type Integer[] of the last argument to method format(String, Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+17. WARNING in A.java (at line 12)
+	this.<Object>g(s); Objects.hash(null); Objects.hash(s);
+	^^^^^^^^^^^^^^^^^
+The static method g(Object...) from the type A should be accessed in a static way
+----------
+18. WARNING in A.java (at line 12)
+	this.<Object>g(s); Objects.hash(null); Objects.hash(s);
+	^^^^^^^^^^^^^^^^^
+Type String[] of the last argument to method g(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+19. WARNING in A.java (at line 12)
+	this.<Object>g(s); Objects.hash(null); Objects.hash(s);
+	                   ^^^^^^^^^^^^^^^^^^
+Type null of the last argument to method hash(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+20. WARNING in A.java (at line 12)
+	this.<Object>g(s); Objects.hash(null); Objects.hash(s);
+	                                       ^^^^^^^^^^^^^^^
+Type String[] of the last argument to method hash(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+21. WARNING in A.java (at line 14)
+	class C extends A { C() { super(null); } C(String[] s) { super(s); } C(int[] i) { this(new String[0]); } }
+	                          ^^^^^^^^^^^^
+Type null of the last argument to constructor A(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+22. WARNING in A.java (at line 14)
+	class C extends A { C() { super(null); } C(String[] s) { super(s); } C(int[] i) { this(new String[0]); } }
+	                                                         ^^^^^^^^^
+Type String[] of the last argument to constructor A(Object...) doesn't exactly match the vararg parameter type. Cast to Object[] to confirm the non-varargs invocation, or pass individual arguments of type Object for a varargs invocation.
+----------
+23. WARNING in A.java (at line 15)
+	enum E { P(null); E(String... s) { } }
+	         ^^^^^^^
+Type null of the last argument to constructor A.E(String...) doesn't exactly match the vararg parameter type. Cast to String[] to confirm the non-varargs invocation, or pass individual arguments of type String for a varargs invocation.
+----------
+23 problems (23 warnings)

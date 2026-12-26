@@ -1055,6 +1055,72 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_varargs_need_cast(
+        &mut self,
+        cand: &crate::resolve::Cand,
+        args: &[Expr],
+        list: Option<&ast::ArgList>,
+    ) {
+        fn shape(t: &Type) -> (usize, &Type) {
+            match t {
+                Type::Array(e) => {
+                    let (n, leaf) = shape(e);
+                    (n + 1, leaf)
+                }
+                _ => (0, t),
+            }
+        }
+        let (Some(last), Some(varargs @ Type::Array(element)), Some(list)) =
+            (args.last(), cand.params.last(), list)
+        else {
+            return;
+        };
+        let (dims, leaf) = shape(varargs);
+        let (mut found, found_leaf) = shape(&last.ty);
+        let primitive = |t: &Type| matches!(t, Type::Primitive(_));
+        let report = if last.ty == Type::Null {
+            !(primitive(leaf) && dims == 1)
+        } else {
+            let types = self.types();
+            let compatible = |t: &Type| {
+                !matches!(
+                    types.is_subtype_unchecked(&last.ty, t),
+                    crate::generics::Conversion::No
+                )
+            };
+            let wide = found >= dims;
+            found -= usize::from(wide && primitive(found_leaf) && found > 0);
+            wide && (dims < found
+                || dims == found
+                    && last.ty != *varargs
+                    && types.erasure(found_leaf) != types.erasure(leaf)
+                    && compatible(element)
+                    && compatible(varargs))
+        };
+        let Some(call) = list.syntax().parent().filter(|_| report) else {
+            return;
+        };
+        let constructor = cand.name.as_str() == "<init>";
+        let shown = self.ecj_short_type(&last.ty);
+        let array = self.ecj_short_type(varargs);
+        let element = self.ecj_short_type(element);
+        let params = self.ecj_shown_params(cand);
+        let owner = self.ecj_short_type(&Type::class(cand.owner));
+        let (key, args) = match constructor {
+            true => (
+                crate::ecj_messages::CONSTRUCTOR_VARARGS_NEED_CAST,
+                vec![shown, array, owner, params, element],
+            ),
+            false => (
+                crate::ecj_messages::METHOD_VARARGS_NEED_CAST,
+                vec![shown, array, cand.name.to_string(), params, owner, element],
+            ),
+        };
+        let at = Span::new(self.cx.file, crate::unused::statement_range(&call));
+        let mut d = Diagnostic::warning(key).at(at);
+        d.args = args;
+        self.diags.push(d);
+    }
 
     pub fn boolean_value(&mut self, value: Expr, node: &ast::Expr) -> Expr {
         let boolean = Type::Primitive(PrimitiveType::Boolean);
@@ -2847,6 +2913,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         };
         if args.len() != cand.params.len() || last.is_error() {
+            return;
+        }
+        if self.syms().ecj {
+            self.ecj_varargs_need_cast(cand, args, list);
             return;
         }
         let types = self.types();
