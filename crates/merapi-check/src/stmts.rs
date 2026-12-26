@@ -131,7 +131,20 @@ impl Attr<'_, '_> {
                             match &init_node {
                                 Some(e) => {
                                     let v = self.value(e);
-                                    (v.ty.clone(), v)
+                                    if v.ty == Type::Null {
+                                        let at = match self.syms().ecj {
+                                            true => merapi_span::Span::new(
+                                                at.file,
+                                                name_tok.text_range(),
+                                            ),
+                                            false => at,
+                                        };
+                                        let name = name.to_string();
+                                        self.error(messages::CANT_INFER_NULL, at, &[name]);
+                                        (Type::Error, v)
+                                    } else {
+                                        (v.ty.clone(), v)
+                                    }
                                 }
                                 None => (Type::Error, Expr::error(name_pos)),
                             }
@@ -222,7 +235,7 @@ impl Attr<'_, '_> {
                                 | ExprKind::StaticField { .. }
                                 | ExprKind::Error
                         );
-                        if !is_var_ref {
+                        if !is_var_ref || matches!(e, ast::Expr::ParenExpr(_)) {
                             self.error(messages::TRY_WITH_RESOURCES_EXPR_NEEDS_VAR, at, &[]);
                         } else if !v.is_error() && !self.types().is_subtype(&v.ty, &auto_closeable)
                         {
