@@ -1,0 +1,140 @@
+true
+----------
+1. WARNING in A.java (at line 2)
+	interface I { }
+	            ^^^
+Empty block should be documented
+----------
+2. WARNING in A.java (at line 4)
+	interface K extends I {
+
+ }
+	                      ^^^^^
+Empty block should be documented
+----------
+3. WARNING in A.java (at line 7)
+	class L { }
+	        ^^^
+Empty block should be documented
+----------
+4. WARNING in A.java (at line 8)
+	enum M { }
+	       ^^^
+Empty block should be documented
+----------
+5. WARNING in A.java (at line 9)
+	enum M2 { ; }
+	        ^^^^^
+Empty block should be documented
+----------
+6. WARNING in A.java (at line 11)
+	@interface N { }
+	             ^^^
+Empty block should be documented
+----------
+7. WARNING in A.java (at line 12)
+	void f() { }
+	         ^^^
+Empty block should be documented
+----------
+8. WARNING in A.java (at line 13)
+	{ }
+	^^^
+Empty block should be documented
+----------
+9. WARNING in A.java (at line 14)
+	static { }
+	       ^^^
+Empty block should be documented
+----------
+10. WARNING in A.java (at line 16)
+	record R2(int a) { R2 { } void g() { } }
+	                                   ^^^
+Empty block should be documented
+----------
+11. WARNING in A.java (at line 18)
+	A(int i) { }
+	         ^^^
+Empty block should be documented
+----------
+12. WARNING in A.java (at line 20)
+	Object o = new Object() { };
+	                        ^^^
+Empty block should be documented
+----------
+13. WARNING in A.java (at line 21)
+	Runnable r = () -> { };
+	                   ^^^
+Empty block should be documented
+----------
+14. WARNING in A.java (at line 22)
+	void g(int k) { try { } catch (RuntimeException e) { } finally { } for (;;) { } }
+	                    ^^^
+Empty block should be documented
+----------
+15. WARNING in A.java (at line 22)
+	void g(int k) { try { } catch (RuntimeException e) { } finally { } for (;;) { } }
+	                                                   ^^^
+Empty block should be documented
+----------
+16. WARNING in A.java (at line 22)
+	void g(int k) { try { } catch (RuntimeException e) { } finally { } for (;;) { } }
+	                                                               ^^^
+Empty block should be documented
+----------
+17. WARNING in A.java (at line 22)
+	void g(int k) { try { } catch (RuntimeException e) { } finally { } for (;;) { } }
+	                                                                            ^^^
+Empty block should be documented
+----------
+18. WARNING in A.java (at line 23)
+	void h(int k) { switch (k) { } synchronized (this) { } if (k == 1) { } else { } while (k > 2) { } { } class Z { } return; }
+	                           ^^^
+Empty block should be documented
+----------
+19. WARNING in A.java (at line 23)
+	void h(int k) { switch (k) { } synchronized (this) { } if (k == 1) { } else { } while (k > 2) { } { } class Z { } return; }
+	                                                   ^^^
+Empty block should be documented
+----------
+20. WARNING in A.java (at line 23)
+	void h(int k) { switch (k) { } synchronized (this) { } if (k == 1) { } else { } while (k > 2) { } { } class Z { } return; }
+	                                                                   ^^^
+Empty block should be documented
+----------
+21. WARNING in A.java (at line 23)
+	void h(int k) { switch (k) { } synchronized (this) { } if (k == 1) { } else { } while (k > 2) { } { } class Z { } return; }
+	                                                                            ^^^
+Empty block should be documented
+----------
+22. WARNING in A.java (at line 23)
+	void h(int k) { switch (k) { } synchronized (this) { } if (k == 1) { } else { } while (k > 2) { } { } class Z { } return; }
+	                                                                                              ^^^
+Empty block should be documented
+----------
+23. WARNING in A.java (at line 23)
+	void h(int k) { switch (k) { } synchronized (this) { } if (k == 1) { } else { } while (k > 2) { } { } class Z { } return; }
+	                                                                                                  ^^^
+Empty block should be documented
+----------
+24. WARNING in A.java (at line 23)
+	void h(int k) { switch (k) { } synchronized (this) { } if (k == 1) { } else { } while (k > 2) { } { } class Z { } return; }
+	                                                                                                            ^
+The type Z is never used locally
+----------
+25. WARNING in A.java (at line 23)
+	void h(int k) { switch (k) { } synchronized (this) { } if (k == 1) { } else { } while (k > 2) { } { } class Z { } return; }
+	                                                                                                              ^^^
+Empty block should be documented
+----------
+26. WARNING in A.java (at line 25)
+	} if (k > 1) { /* a */ } ; do { } while (k == 3); switch (k) { case 1: { } default: } }
+	                              ^^^
+Empty block should be documented
+----------
+27. WARNING in A.java (at line 25)
+	} if (k > 1) { /* a */ } ; do { } while (k == 3); switch (k) { case 1: { } default: } }
+	                                                                       ^^^
+Empty block should be documented
+----------
+27 problems (27 warnings)

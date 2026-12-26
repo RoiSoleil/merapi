@@ -183,6 +183,49 @@ pub fn compilation_unit_empty_statements(sources: &Sources) -> Vec<Diagnostic> {
     out
 }
 
+pub fn undocumented_empty_blocks(sources: &Sources) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for (index, file) in sources.files.iter().enumerate() {
+        let root = sources.root(index);
+        for node in root.syntax().descendants() {
+            if let Some(range) = undocumented_empty_block(&node) {
+                out.push(
+                    Diagnostic::warning(crate::ecj_messages::UNDOCUMENTED_EMPTY_BLOCK)
+                        .at(Span::new(file.file, range)),
+                );
+            }
+        }
+    }
+    out
+}
+
+fn undocumented_empty_block(node: &merapi_syntax::SyntaxNode) -> Option<TextRange> {
+    use merapi_syntax::SyntaxKind::*;
+    if !matches!(node.kind(), BLOCK | CLASS_BODY | ENUM_BODY | SWITCH_BLOCK) {
+        return None;
+    }
+    let parent = node.parent()?;
+    match parent.kind() {
+        RECORD_DECL | ENUM_CONSTANT | COMPACT_CONSTRUCTOR_DECL => return None,
+        CONSTRUCTOR_DECL => {
+            let parameters = ast::ConstructorDecl::cast(parent)?.parameters()?;
+            parameters.params().next()?;
+        }
+        _ => {}
+    }
+    let mut start = None;
+    for element in node.children_with_tokens() {
+        match element.kind() {
+            L_BRACE => start = Some(element.text_range().start()),
+            R_BRACE => return Some(TextRange::new(start?, element.text_range().end())),
+            WHITESPACE => {}
+            SEMICOLON if node.kind() == ENUM_BODY => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn block_unclosed(block: &merapi_syntax::SyntaxNode) -> bool {
     use merapi_syntax::SyntaxKind::*;
     !block

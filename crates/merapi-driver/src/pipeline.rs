@@ -2696,6 +2696,13 @@ fn attempt(
             }
             _ => vec![(Vec::new(), Vec::new()); attributed.len()],
         };
+        if options.ecj.as_ref().is_some_and(|c| {
+            c.enabled("org.eclipse.jdt.core.compiler.problem.undocumentedEmptyBlock")
+        }) {
+            reporter.emit(&merapi_check::ecjflow::undocumented_empty_blocks(
+                &sources_db,
+            ));
+        }
         if ecj_flow.is_some_and(|o| o.empty_statement) {
             reporter.emit(&merapi_check::ecjflow::compilation_unit_empty_statements(
                 &sources_db,

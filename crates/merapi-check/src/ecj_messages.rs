@@ -835,6 +835,7 @@ pub const ILLEGAL_TYPE_ANNOTATION_FOR_VOID_METHOD: MessageKey = ecj(
     "M3147",
     "Type annotation is illegal for a method that returns void",
 );
+pub const UNDOCUMENTED_EMPTY_BLOCK: MessageKey = ecj("W4720", "Empty block should be documented");
 
 #[cfg(test)]
 mod tests {
