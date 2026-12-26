@@ -3061,7 +3061,11 @@ impl Types<'_> {
                     });
                 } else {
                     let mut pending = PendingNodes(std::mem::take(nodes));
+                    let before = cx.warn.unchecked;
                     let checked = d.check(&mut cx, formal, &mut pending);
+                    if self.ecj && ic.inference_vars().is_empty() {
+                        cx.warn.unchecked = before;
+                    }
                     *nodes = pending.0;
                     checked?;
                 }

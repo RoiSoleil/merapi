@@ -12610,3 +12610,66 @@ class C { static class P<T> { P<T> self(P<T> p) { return p; } <U> P<T> gs(P<T> p
         &[],
     );
 }
+
+#[test]
+fn a_conditional_argument_does_not_erase_the_result_like_ecj() {
+    check(
+        r#"import java.util.*; import java.util.function.*;
+class C { static class P<T> { P<T> self(P<T> p) { return p; } T get(P<T> p) { return null; } <U> P<T> gs(P<T> p, U u) { return p; } P<T> two(P<T> p, P<T> q) { return p; } P<T> vs(P<T>... p) { return null; } List<T> l(List<T> p) { return p; } P<T> sp(Supplier<P<T>> p) { return null; } P() { } P(P<T> p) { } }
+ static List raw() { return null; } static P rp() { return new P(); } static <T> T id(T t) { return t; } static List<String> k(List<String> l) { return l; } static P<String> st(P<String> p) { return p; }
+ static class R { P pf; }
+ void m(P<?> w, P<String> ps, boolean b, int n, P r, R rr) {
+  P<Integer> a1 = ps.self(b ? r : r);
+  P<Integer> a2 = ps.self(b ? r : null);
+  P<Integer> a3 = ps.self(b ? (P) r : ps);
+  P<Integer> a4 = ps.self(b ? rr.pf : ps);
+  P<Integer> a5 = ps.self(b ? new P() : ps);
+  P<Integer> a6 = ps.self((b ? r : ps));
+  P<Integer> a7 = ps.self(b ? b ? r : ps : ps);
+  P<Integer> a8 = ps.self(switch (n) { case 1 -> r; default -> ps; });
+  P<Integer> a9 = ps.self(switch (n) { case 1: yield r; default: yield ps; });
+  P<Integer> b1 = ps.two(b ? r : ps, r);
+  P<Integer> b2 = ps.two(b ? r : ps, ps);
+  P<Integer> b3 = ps.vs(b ? r : ps);
+  P<Integer> b4 = ps.vs(b ? r : ps, ps);
+  P<Integer> b5 = st(b ? r : ps);
+  List<Integer> b6 = k(b ? raw() : null);
+  P<Integer> b7 = id(st(b ? r : ps));
+  P<Integer> b9 = ps.sp(() -> b ? r : ps);
+  P<Integer> c1 = ps.sp(() -> r);
+  String c2 = ps.get(b ? r : ps);
+  P<String> c3 = w.self(b ? r : r);
+  Object c4 = ps.self(b ? r : ps).get(null).length();
+  P<Integer> c5 = ps.self(b ? r : ps).self(null);
+  P<Integer> c6 = ps.sp(b ? () -> r : () -> r);
+  P<Integer> c7 = ps.self(b ? id(r) : id(ps));
+  P<Integer> c8 = ps.self(id(b ? r : ps));
+  P<Integer> c9 = ps.self(id(b ? r : r));
+ }
+}
+"#,
+        &[
+            (6, "Type mismatch"),
+            (7, "Type mismatch"),
+            (8, "Type mismatch"),
+            (9, "Type mismatch"),
+            (10, "Type mismatch"),
+            (11, "Type mismatch"),
+            (12, "Type mismatch"),
+            (13, "Type mismatch"),
+            (14, "Type mismatch"),
+            (16, "Type mismatch"),
+            (17, "Type mismatch"),
+            (18, "Type mismatch"),
+            (19, "Type mismatch"),
+            (20, "Type mismatch"),
+            (21, "Type mismatch"),
+            (22, "Type mismatch"),
+            (23, "Type mismatch"),
+            (25, "Type mismatch"),
+            (27, "Type mismatch"),
+            (28, "Type mismatch"),
+            (29, "Type mismatch"),
+        ],
+    );
+}
