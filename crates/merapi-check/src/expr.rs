@@ -5207,8 +5207,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         match source {
             crate::enter::MethodSource::Declared { member } => {
-                let members = self.cx.sources.members(idx);
-                match members.get(*member) {
+                match self.cx.sources.member(idx, *member) {
                     Some(ast::Member::MethodDecl(md)) => {
                         out.ret = md.return_type();
                         self.ecj_decl_params(&mut out, md.parameters());

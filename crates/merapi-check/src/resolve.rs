@@ -4325,8 +4325,7 @@ impl Attr<'_, '_> {
         else {
             return false;
         };
-        let members = self.cx.sources.members(owner);
-        let Some(decl) = members.get(*member) else {
+        let Some(decl) = self.cx.sources.member(owner, *member) else {
             return false;
         };
         let list = match decl {

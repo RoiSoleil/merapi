@@ -3002,6 +3002,16 @@ impl Sources {
             .unwrap_or_default()
     }
 
+    pub(crate) fn member(&self, index: usize, member: usize) -> Option<ast::Member> {
+        if let Some(cu) = self.class_node(index).and_then(ast::CompilationUnit::cast) {
+            return cu.members().nth(member);
+        }
+        if let Some(ast::TypeDecl::EnumDecl(e)) = self.decl(index) {
+            return e.body()?.members().nth(member);
+        }
+        self.body(index)?.members().nth(member)
+    }
+
     pub fn enum_constants(&self, index: usize) -> Vec<ast::EnumConstant> {
         match self.decl(index) {
             Some(ast::TypeDecl::EnumDecl(e)) => e

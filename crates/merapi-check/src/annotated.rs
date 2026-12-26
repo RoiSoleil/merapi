@@ -13,10 +13,7 @@ fn declared(types: &Types<'_>, sources: &Sources, id: MethodId) -> Option<(usize
     let index = sources.class_index(id.class)?;
     let header = sources.header(types.model, index)?;
     match header.methods.get(id.index as usize)? {
-        MethodSource::Declared { member } => {
-            let mut members = sources.members(index);
-            (*member < members.len()).then(|| (index, members.swap_remove(*member)))
-        }
+        MethodSource::Declared { member } => sources.member(index, *member).map(|m| (index, m)),
         _ => None,
     }
 }
