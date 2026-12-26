@@ -686,9 +686,9 @@ fn compile(
             .unwrap_or(charset)
     };
     let decode = |read: std::io::Result<Vec<u8>>, charset: encoding::Charset| {
-        read.map(|bytes| match charset.decode_source(&bytes) {
-            Err(_) if ecj => Ok(charset.decode_lossy(&bytes).into()),
-            decoded => decoded.map_err(|e| (bytes, e)),
+        read.map(|bytes| match ecj {
+            true => Ok(charset.decode_ecj(&bytes)),
+            false => charset.decode_source(&bytes).map_err(|e| (bytes, e)),
         })
     };
     let loaded: Vec<_> = {

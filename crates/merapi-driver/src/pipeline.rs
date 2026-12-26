@@ -282,12 +282,12 @@ fn load_source(
                 .arg(e.to_string()),
         )
     })?;
+    if replace_malformed {
+        let text = charset.decode_ecj(&bytes);
+        return Ok((sources.add(path.to_path_buf(), text), None));
+    }
     Ok(match charset.decode_source(&bytes) {
         Ok(text) => (sources.add(path.to_path_buf(), text), None),
-        Err(_) if replace_malformed => {
-            let text = charset.decode_lossy(&bytes);
-            (sources.add(path.to_path_buf(), text), None)
-        }
         Err(unmappable) => {
             let valid = charset
                 .decode(&bytes[..unmappable.offset])

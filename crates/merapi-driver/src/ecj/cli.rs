@@ -327,8 +327,9 @@ fn expand(args: Vec<String>) -> Result<Vec<String>, String> {
     for arg in args {
         let arg = arg.trim().to_string();
         if let Some(file) = arg.strip_prefix('@') {
-            let text = std::fs::read_to_string(file)
+            let bytes = std::fs::read(file)
                 .map_err(|_| invalid("configure.invalidexpansionargumentname", &[&arg]))?;
+            let text = crate::encoding::Charset::Utf8.decode_ecj(&bytes);
             let mut buffer = String::new();
             for line in text.lines() {
                 let line = line.trim();

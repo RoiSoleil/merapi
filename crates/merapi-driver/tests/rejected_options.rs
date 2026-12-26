@@ -15,6 +15,12 @@ fn run(mode: &str, args: &[&str]) -> Option<(Option<i32>, String)> {
     write("file", b"x");
     write("args", b"-J -d out A.java");
     write("memory", b"-J-Xmx300m\n-d out A.java");
+    write("Bom.java", b"\xef\xbb\xbfclass Bom {\n}\n");
+    write(
+        "BadBom.java",
+        b"\xef\xbb\xbfclass BadBom { int x = \"\"; }\n",
+    );
+    write("bom-args", b"\xef\xbb\xbf-d out\nBom.java");
     let services = "META-INF/services/javax.annotation.processing.Processor";
     std::fs::create_dir_all(work.path().join("svc/META-INF/services")).unwrap();
     write(&format!("svc/{services}"), b"p.Missing\n");
@@ -201,4 +207,24 @@ fn launcher_options_are_not_read_in_an_argument_file() {
     }
     let (code, text) = run("javac", &["-J-Xmx300m", "A.java"]).unwrap();
     assert_eq!((code, text.as_str()), (Some(0), ""));
+}
+
+#[test]
+fn ecj_skips_the_utf8_byte_order_mark() {
+    for args in [&["Bom.java"][..], &["@bom-args"], &["Bom.java[UTF-8]"]] {
+        let Some((code, text)) = run("ecj", args) else {
+            return;
+        };
+        assert_eq!(code, Some(0), "{args:?}\n{text}");
+    }
+    let (_, text) = run("ecj", &["BadBom.java"]).unwrap();
+    assert!(
+        text.contains("\tclass BadBom { int x = \"\"; }\n\t                       ^^\n"),
+        "{text}"
+    );
+    let (code, _) = run("ecj", &["-encoding", "ISO-8859-1", "Bom.java"]).unwrap();
+    assert!(matches!(code, Some(255 | -1)), "{code:?}");
+    let (code, text) = run("javac", &["Bom.java"]).unwrap();
+    assert_eq!(code, Some(1));
+    assert!(text.contains("illegal character: '\\ufeff'"), "{text}");
 }

@@ -132,6 +132,15 @@ impl Charset {
             .map(|(_, charset)| *charset)
     }
 
+    pub(crate) fn decode_ecj(self, bytes: &[u8]) -> std::sync::Arc<str> {
+        let bytes = match self {
+            Charset::Utf8 => bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes),
+            _ => bytes,
+        };
+        self.decode_source(bytes)
+            .unwrap_or_else(|_| self.decode_lossy(bytes).into())
+    }
+
     pub fn decode_lossy(self, bytes: &[u8]) -> String {
         match self {
             Charset::Latin1 => bytes.iter().map(|b| char::from(*b)).collect(),
