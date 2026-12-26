@@ -1,0 +1,43 @@
+false
+----------
+1. ERROR in Rf.java (at line 7)
+	none(id("a"));
+	^^^^
+The method none() in the type Rf is not applicable for the arguments (id("a"))
+----------
+2. ERROR in Rf.java (at line 8)
+	none(id("a"), 1);
+	^^^^
+The method none() in the type Rf is not applicable for the arguments (id("a"), int)
+----------
+3. ERROR in Rf.java (at line 9)
+	one(id("a"));
+	^^^
+The method one(int) in the type Rf is not applicable for the arguments (String)
+----------
+4. ERROR in Rf.java (at line 9)
+	one(id("a"));
+	    ^^^^^^^
+Type mismatch: cannot convert from String to int
+----------
+5. ERROR in Rf.java (at line 10)
+	one(1, id(id(2)));
+	^^^
+The method one(int) in the type Rf is not applicable for the arguments (int, id(id(2)))
+----------
+6. ERROR in Rf.java (at line 11)
+	unknown(id("a"), x -> x);
+	^^^^^^^
+The method unknown(id("a"), (<no type> x) -> {}) is undefined for the type Rf
+----------
+7. ERROR in Rf.java (at line 12)
+	this.none((id("b")));
+	     ^^^^
+The method none() in the type Rf is not applicable for the arguments (id("b"))
+----------
+8. ERROR in Rf.java (at line 13)
+	new Rf(1, id("c"));
+	^^^^^^^^^^^^^^^^^^
+The constructor Rf(int, id("c")) is undefined
+----------
+8 problems (8 errors)

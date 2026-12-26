@@ -3762,7 +3762,7 @@ impl Attr<'_, '_> {
         params: &[Type],
         varargs: bool,
         args: &[Expr],
-        polys: &[Option<ast::Expr>],
+        cargs: Option<&crate::infer::CallArgs>,
     ) -> (String, String, String) {
         let site = self
             .ecj_site
@@ -3790,11 +3790,8 @@ impl Attr<'_, '_> {
             .iter()
             .enumerate()
             .map(|(i, a)| {
-                if let Some(text) = polys
-                    .get(i)
-                    .and_then(Option::as_ref)
-                    .and_then(|n| Self::ecj_poly_text(n, &a.ty))
-                {
+                let inferred = i < params.len() || varargs;
+                if let Some(text) = cargs.and_then(|c| c.ecj_poly_text(i, inferred, &a.ty)) {
                     return text;
                 }
                 let ty = if Self::ecj_expr_captures(a) {
@@ -4758,7 +4755,7 @@ impl Attr<'_, '_> {
             let c = &cands[Self::ecj_best_guess(&refs, &arg_tys)];
             let kind = self.types().kind_name(c.owner).to_string();
             let (owner_shown, required, found) =
-                self.ecj_inapplicable_texts(c.owner, &c.params, c.varargs, args, &[]);
+                self.ecj_inapplicable_texts(c.owner, &c.params, c.varargs, args, None);
             self.error(
                 messages::CANT_APPLY_METHOD,
                 at,
@@ -4836,7 +4833,7 @@ impl Attr<'_, '_> {
             };
             if ecj {
                 let (owner_shown, required, found) =
-                    self.ecj_inapplicable_texts(owner, &c.params, c.varargs, args, &[]);
+                    self.ecj_inapplicable_texts(owner, &c.params, c.varargs, args, None);
                 let shown = if ctor { owner_shown.clone() } else { shown };
                 self.error(
                     key,
@@ -4869,7 +4866,7 @@ impl Attr<'_, '_> {
             return;
         }
         if ecj && ctor {
-            let (owner_shown, _, found) = self.ecj_inapplicable_texts(site, &[], false, args, &[]);
+            let (owner_shown, _, found) = self.ecj_inapplicable_texts(site, &[], false, args, None);
             self.error(
                 messages::CANT_APPLY_CTOR,
                 at,

@@ -27,6 +27,20 @@ pub struct CallArgs<'c> {
 }
 
 impl CallArgs<'_> {
+    pub(crate) fn ecj_poly_text(&self, i: usize, inferred: bool, ty: &Type) -> Option<String> {
+        let node = self.poly.get(i)?.as_ref()?;
+        let call = match self.types.get(i) {
+            Some(ArgType::Call(_)) => is_poly_call(node),
+            _ => {
+                matches!(crate::lambda::strip_parens(node), ast::Expr::NewExpr(n) if new_is_diamond(&n))
+            }
+        };
+        match call && !inferred {
+            true => crate::attr::Attr::ecj_uninferred_text(node),
+            false => crate::attr::Attr::ecj_poly_text(node, ty),
+        }
+    }
+
     pub fn has_poly(&self) -> bool {
         self.poly.iter().any(Option::is_some)
     }
@@ -2925,7 +2939,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     shown_params,
                     c.varargs,
                     ecj_exprs,
-                    &cargs.poly,
+                    Some(cargs),
                 );
                 let shown = if ctor { owner_shown.clone() } else { shown };
                 self.error(
@@ -2974,7 +2988,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 shown_params,
                 c.varargs,
                 ecj_exprs,
-                &cargs.poly,
+                Some(cargs),
             );
             let (key, shown) = if ctor {
                 (messages::CANT_APPLY_CTOR, owner_shown.clone())

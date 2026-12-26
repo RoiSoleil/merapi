@@ -1999,7 +1999,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             .iter()
             .enumerate()
             .map(|(i, a)| {
-                if let Some(text) = nodes.get(i).and_then(|n| Self::ecj_poly_text(n, &a.ty)) {
+                if let Some(text) = cargs
+                    .ecj_poly_text(i, false, &a.ty)
+                    .or_else(|| nodes.get(i).and_then(|n| Self::ecj_poly_text(n, &a.ty)))
+                {
                     return text;
                 }
                 let ty = match Self::ecj_expr_captures(a) {
@@ -2022,6 +2025,26 @@ impl<'a, 'c> Attr<'a, 'c> {
             .map(str::trim)
             .collect::<Vec<_>>()
             .join(", ")
+    }
+
+    pub(crate) fn ecj_uninferred_text(node: &ast::Expr) -> Option<String> {
+        let inner = crate::lambda::strip_parens(node);
+        let mut text = inner.syntax().text().to_string();
+        let start = inner.syntax().text_range().start();
+        let mut lambdas: Vec<ast::LambdaExpr> = inner
+            .syntax()
+            .descendants()
+            .filter_map(ast::LambdaExpr::cast)
+            .collect();
+        lambdas.reverse();
+        for lambda in lambdas {
+            let range = lambda.syntax().text_range() - start;
+            let body = lambda.body_expr().map(|b| b.syntax().to_string());
+            let shown = Self::ecj_poly_text(&ast::Expr::LambdaExpr(lambda), &Type::Error)?;
+            let shown = body.map_or(shown.clone(), |b| shown.replacen("{}", &b, 1));
+            text.replace_range(std::ops::Range::<usize>::from(range), &shown);
+        }
+        Some(Self::ecj_compact(&text))
     }
 
     pub(crate) fn ecj_poly_text(node: &ast::Expr, ty: &Type) -> Option<String> {
