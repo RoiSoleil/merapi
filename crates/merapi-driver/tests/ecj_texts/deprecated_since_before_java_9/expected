@@ -1,0 +1,18 @@
+true
+----------
+1. WARNING in A.java (at line 2)
+	@SuppressWarnings("rawtypes")
+	                  ^^^^^^^^^^
+Unnecessary @SuppressWarnings("rawtypes")
+----------
+2. WARNING in A.java (at line 3)
+	Object o = new java.util.Date(1, 2, 3);
+	               ^^^^^^^^^^^^^^
+The constructor Date(int, int, int) is deprecated
+----------
+3. WARNING in A.java (at line 6)
+	Thread.currentThread().stop();
+	                       ^^^^
+The method stop() from the type Thread is deprecated
+----------
+3 problems (3 warnings)

@@ -1,0 +1,28 @@
+true
+----------
+1. WARNING in A.java (at line 5)
+	int i = K + D.K;
+	        ^
+The field D.K has been deprecated since version 1 and marked for removal
+----------
+2. WARNING in A.java (at line 5)
+	int i = K + D.K;
+	              ^
+The field D.K has been deprecated since version 1 and marked for removal
+----------
+3. WARNING in A.java (at line 6)
+	Object o = A;
+	           ^
+The field D.V.A has been deprecated since version 3 and marked for removal
+----------
+4. WARNING in A.java (at line 7)
+	Object p = D.V.B;
+	               ^
+The field D.V.B is deprecated since version 4
+----------
+5. WARNING in A.java (at line 10)
+	case A:
+	     ^
+The field D.V.A has been deprecated since version 3 and marked for removal
+----------
+5 problems (5 warnings)

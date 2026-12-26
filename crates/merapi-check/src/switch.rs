@@ -851,6 +851,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     };
                                     if let Some(t) = name {
                                         let name = Symbol::intern(&ast::token_name(&t));
+                                        if self.syms().ecj {
+                                            let range = t.text_range();
+                                            self.ecj_deprecated_constant(ec, name.as_str(), range);
+                                        }
                                         pats.push((CaseLabel::Enum { class: ec, name }, lpos));
                                     }
                                 }

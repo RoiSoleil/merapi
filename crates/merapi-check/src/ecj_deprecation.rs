@@ -185,6 +185,9 @@ impl Attr<'_, '_> {
         params: usize,
     ) -> Option<String> {
         let sources = self.cx.sources;
+        if sources.options.source < 9 {
+            return None;
+        }
         let name = match what {
             DeprecatedUse::Type | DeprecatedUse::Parameterized => None,
             DeprecatedUse::Field(name) | DeprecatedUse::Method(name, _) => Some(name.as_str()),
@@ -213,6 +216,9 @@ impl Attr<'_, '_> {
                 let mut all = d.declarators();
                 all.any(|v| v.name().is_some_and(|n| n.text() == name))
             }),
+            ENUM_CONSTANT => ast::EnumConstant::cast(m.clone())
+                .and_then(|c| c.name())
+                .is_some_and(|n| n.text() == name),
             _ => false,
         });
         members.find_map(|m| since_in(&m))
