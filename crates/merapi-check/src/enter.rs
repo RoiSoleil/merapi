@@ -4722,6 +4722,35 @@ impl Sources {
         let data = &self.files[file];
         let mut out = Vec::new();
         for ((class, name), at) in scope.static_single.iter().zip(&scope.static_single_at) {
+            if self.options.ecj.active
+                && is_binary_class(model, *class)
+                && let Some((missing, referencing)) = ecj_superclass_missing(model, *class)
+            {
+                let types = Types::new(model, &self.syms);
+                let mut d = Diagnostic::error(messages::INDIRECTLY_REFERENCED_MISSING_TYPE);
+                if referencing == *class {
+                    d = d
+                        .arg(types.raw_class_name(missing))
+                        .arg(types.raw_class_name(referencing))
+                        .at(Span::new(at.file, TextRange::empty(TextSize::from(0))));
+                }
+                let order = (
+                    (1u64 << 60) | ((file as u64) << 32),
+                    ECJ_INDIRECT_RESOLUTION,
+                    TextSize::from(0),
+                    0,
+                    String::new(),
+                    TextSize::from(0),
+                );
+                self.ecj_indirect_first(missing, order, d);
+            }
+            if !self.options.ecj.active && is_binary_class(model, *class) {
+                let missing = imported_supertypes_missing(model, *class);
+                if let Some(d) = missing_lookup_access(model, &missing, *at) {
+                    out.push(d);
+                    continue;
+                }
+            }
             if !self.static_importable(
                 model,
                 *class,

@@ -1950,7 +1950,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !self.syms().ecj || !matches!(selection, Selection::Ambiguous(..)) {
             return None;
         }
-        let missing = |c: &crate::resolve::Cand| c.params.iter().any(|p| matches!(p, Type::Error));
+        let missing = |c: &crate::resolve::Cand| {
+            c.params.iter().any(|p| {
+                matches!(p, Type::Error) || crate::enter::mentions_unresolved_class(self.model(), p)
+            })
+        };
         let index = cands.iter().position(|c| {
             missing(c)
                 && c.params.len() == args.len()
@@ -2549,6 +2553,121 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     #[inline]
+    pub(crate) fn ecj_walk(&self, from: &Type, to: &Type, node: &SyntaxNode) {
+        if let Type::Class(c) = from
+            && self.syms().ecj
+            && !crate::enter::hierarchy_complete(self.model(), c.class)
+            && self.ecj_reaches_superclass(c.class, to)
+        {
+            self.ecj_missing_lookup(c.class, node, true, false);
+        }
+    }
+
+    pub(crate) fn ecj_walk_cast(&self, from: &Type, to: &Type, node: &SyntaxNode) {
+        if !self.syms().ecj || from == to {
+            return;
+        }
+        let (Type::Class(from), Type::Class(to)) = (from, to) else {
+            return;
+        };
+        for c in [from.class, to.class] {
+            if !crate::enter::hierarchy_complete(self.model(), c) {
+                self.ecj_missing_lookup(c, node, true, false);
+            }
+        }
+    }
+
+    #[cold]
+    fn ecj_reaches_superclass(&self, from: ClassId, to: &Type) -> bool {
+        let Type::Class(to) = to else {
+            return false;
+        };
+        if to.class == from || to.class == self.syms().object {
+            return false;
+        }
+        let types = self.types();
+        if !types.is_interface(to.class) {
+            return true;
+        }
+        let model = self.model();
+        !model.complete(from).is_ok_and(|info| {
+            let mut direct = info.interfaces.iter().filter_map(Type::class_id);
+            direct.any(|i| i == to.class || types.is_subclass(i, to.class))
+        })
+    }
+
+    #[cold]
+    fn ecj_walk_call(
+        &self,
+        cands: &[crate::resolve::Cand],
+        cargs: &crate::infer::CallArgs,
+        site: ClassId,
+        receiver: Option<&Type>,
+        node: &SyntaxNode,
+    ) {
+        let tolerated = cands.iter().any(|c| {
+            let mut types = c.params.iter().chain(std::iter::once(&c.ret));
+            types.any(|t| crate::enter::mentions_unresolved_class(self.model(), t))
+        });
+        if tolerated {
+            return;
+        }
+        let exact = self.ecj_exact_method(cands, site, cargs);
+        if receiver.is_some_and(|r| !exact || matches!(r, Type::TypeVar(_))) {
+            self.ecj_missing_lookup(site, node, false, false);
+        }
+        if !exact {
+            self.ecj_walk_arguments(cands, &cargs.exprs, node, receiver.is_none());
+        }
+    }
+
+    fn ecj_walk_arguments(
+        &self,
+        cands: &[crate::resolve::Cand],
+        args: &[Expr],
+        node: &SyntaxNode,
+        unit_start: bool,
+    ) {
+        for (i, a) in args.iter().enumerate() {
+            let Type::Class(c) = &a.ty else {
+                continue;
+            };
+            if crate::enter::hierarchy_complete(self.model(), c.class) {
+                continue;
+            }
+            let walked = cands.iter().any(|cand| {
+                cand.params.len() == args.len()
+                    && self.ecj_reaches_superclass(c.class, &cand.params[i])
+            });
+            if walked {
+                self.ecj_missing_lookup(c.class, node, unit_start, false);
+            }
+        }
+    }
+
+    pub(crate) fn ecj_missing_functional(&self, pt: &Type, node: &SyntaxNode) -> bool {
+        let Type::Class(c) = pt else {
+            return false;
+        };
+        let model = self.model();
+        if !self.syms().ecj || crate::enter::hierarchy_complete(model, c.class) {
+            return false;
+        }
+        let missing = model.complete(c.class).ok().is_some_and(|info| {
+            info.is_interface()
+                && info
+                    .interfaces
+                    .iter()
+                    .filter_map(Type::class_id)
+                    .any(|i| crate::enter::is_unresolved_class(model, i))
+        });
+        if missing {
+            self.ecj_missing_lookup(c.class, node, true, true);
+        }
+        missing
+    }
+
+    #[inline]
     pub(crate) fn ecj_missing_field(&self, class: ClassId, name: &str, node: &SyntaxNode) {
         if self.cx.sources.options.ecj.active {
             self.ecj_missing_field_slow(class, name, node);
@@ -2558,13 +2677,19 @@ impl<'a, 'c> Attr<'a, 'c> {
     #[inline(never)]
     fn ecj_missing_field_slow(&self, class: ClassId, name: &str, node: &SyntaxNode) {
         let name = merapi_span::Symbol::intern(name);
-        let declared = self
-            .model()
-            .complete(class)
-            .is_ok_and(|i| i.fields.iter().any(|f| f.name == name));
+        let model = self.model();
+        let declared = model.complete(class).is_ok_and(|i| {
+            i.fields
+                .iter()
+                .any(|f| f.name == name && !self.ecj_unresolved_type(&f.ty))
+        });
         if !declared {
             self.ecj_missing_lookup(class, node, false, true);
         }
+    }
+
+    pub(crate) fn ecj_unresolved_type(&self, ty: &Type) -> bool {
+        self.syms().ecj && crate::enter::mentions_unresolved_class(self.model(), ty)
     }
 
     fn ecj_exact_method(
@@ -3390,10 +3515,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Site::Type => Type::class(site_class),
                 _ => site_ty.clone(),
             });
-            if matches!(site, Site::Value(_) | Site::Type)
-                && !self.ecj_exact_method(&cands, site_class, &cargs)
-            {
-                self.ecj_missing_lookup(site_class, node, false, false);
+            let incomplete = |c: ClassId| !crate::enter::hierarchy_complete(self.model(), c);
+            let walked = |a: &Expr| matches!(&a.ty, Type::Class(c) if incomplete(c.class));
+            let called = matches!(site, Site::Value(_) | Site::Type);
+            if called && incomplete(site_class) || cargs.exprs.iter().any(walked) {
+                let receiver = called.then_some(match &site {
+                    Site::Value(v) => &v.ty,
+                    _ => &site_ty,
+                });
+                self.ecj_walk_call(&cands, &cargs, site_class, receiver, node);
             }
         }
         if cands.is_empty() {
@@ -8972,6 +9102,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             (&v.ty, &target)
         };
+        self.ecj_walk_cast(&v.ty, &target, node);
         let walked = self.walks_missing(&v.ty, &target).or_else(|| {
             self.walks_missing(&target, &v.ty)
                 .filter(|_| !self.types().is_subtype(&v.ty, &target))
@@ -9199,6 +9330,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
+        self.ecj_walk_cast(&v.ty, &target, node);
         if (v.ty.is_primitive() || target.is_primitive()) && self.primitive_patterns_removed() {
             if v.ty.is_primitive() {
                 let at = self.span_of(e.syntax());
@@ -10097,6 +10229,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.coerce(rhs, &ty),
                     )
                 } else if lhs.ty.is_reference() && rhs.ty.is_reference() {
+                    self.ecj_walk_cast(&lhs.ty, &rhs.ty, node);
                     let walked = self
                         .walks_missing(&lhs.ty, &rhs.ty)
                         .or_else(|| self.walks_missing(&rhs.ty, &lhs.ty))
@@ -10527,6 +10660,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let fb = self.take_bindings();
         let at = self.span_at(pos, node);
         let combined = self.conditional_bindings(at, &cb, &tb, &fb);
+        self.ecj_walk_cast(&then.ty, &otherwise.ty, node);
         let r = self.conditional_rest(cond, then, otherwise, pos);
         self.bindings = combined;
         r

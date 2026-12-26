@@ -2215,6 +2215,16 @@ impl Attr<'_, '_> {
                                 .is_some_and(|i| i.flags.contains(Flags::STATIC));
                             let site_ok = self.site_type_accessible(&e.ty);
                             let ecj = self.cx.sources.options.ecj.active;
+                            let missing = model
+                                .field(f)
+                                .filter(|_| ecj && crate::enter::is_binary_class(model, f.class))
+                                .and_then(|i| crate::enter::missing_class(model, &i.ty));
+                            if let Some(missing) = missing {
+                                let shown = self.display(&Type::class(missing));
+                                let at = self.span_at(crate::attr::start(node), node);
+                                self.error(messages::CANT_RESOLVE_TYPE, at, &[shown]);
+                                return Resolved::Error;
+                            }
                             if ecj
                                 && model
                                     .field(f)

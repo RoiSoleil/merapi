@@ -570,3 +570,141 @@ fn lambda_bodies_complete_missing_classes() {
         assert_eq!(actual.status.success(), expected.status.success(), "{body}");
     }
 }
+
+#[test]
+fn uses_of_a_class_without_its_supertype_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    for (name, text) in [
+        ("Z", "public class Z { }"),
+        ("IZ", "public interface IZ { }"),
+        (
+            "Y",
+            "public class Y extends Z {\n    public Z f;\n    public static void s() { }\n    public void y() { }\n    public void p(Z z) { }\n    public void p(String s) { }\n    public Z r() { return null; }\n}",
+        ),
+        ("IY", "public interface IY extends IZ { void y(); }"),
+        ("W", "public class W implements IZ { }"),
+    ] {
+        write(
+            root,
+            &format!("l/{name}.java"),
+            &format!("package l;\n{text}\n"),
+        );
+    }
+    let sources = ["l/Z.java", "l/IZ.java", "l/Y.java", "l/IY.java", "l/W.java"];
+    let output = run(javac(&jdk).args(["-d", "lib"]).args(sources), root);
+    assert!(output.status.success(), "{}", stderr(&output));
+    for missing in ["lib/l/Z.class", "lib/l/IZ.class"] {
+        std::fs::remove_file(root.join(missing)).unwrap();
+    }
+    const Z: &str =
+        "The type l.Z cannot be resolved. It is indirectly referenced from required type l.Y";
+    const IZ: &str =
+        "The type l.IZ cannot be resolved. It is indirectly referenced from required type l.IY";
+    let cases: &[(&str, &[&str])] = &[
+        ("import l.*;\nclass A { void m(Y y) { y.p(\"a\"); } }", &[]),
+        (
+            "import l.*;\nclass A { void m(Y y) { y.p(\"a\" + 1); java.util.function.Consumer<String> c = y::p; } }",
+            &[],
+        ),
+        (
+            "import l.*;\nclass A { void m(Y y) { y.p(null); } }",
+            &["The method p(Z) from the type Y refers to the missing type Z"],
+        ),
+        (
+            "import l.*;\nclass A { void m(Y y) { y.p(1); } }",
+            &["The method p(Z) from the type Y refers to the missing type Z"],
+        ),
+        ("import l.*;\nclass A { void m(Y y) { y.r(); } }", &[]),
+        (
+            "import l.*;\nclass A { void m(Y y) { Object o = y.f; } }",
+            &[Z, "Z cannot be resolved to a type"],
+        ),
+        (
+            "import l.*;\nclass A { IY m() { return () -> { }; } }",
+            &[
+                IZ,
+                "The target type of this expression must be a functional interface",
+            ],
+        ),
+        (
+            "import l.*;\nclass A { IY m() { return A::new; } }",
+            &[
+                IZ,
+                "The target type of this expression must be a functional interface",
+            ],
+        ),
+        (
+            "import l.*;\nclass A { Object m(Object o) { return (Y) o; } }",
+            &[Z],
+        ),
+        (
+            "import l.*;\nclass A { boolean m(Object o) { return o instanceof W; } }",
+            &[],
+        ),
+        (
+            "import l.*;\nclass A { boolean m(Object o) { return o instanceof Y; } }",
+            &[Z],
+        ),
+        (
+            "import l.*;\nclass A { int m(Object o) { return switch (o) { case Y y -> 1; default -> 2; }; } }",
+            &[Z],
+        ),
+        (
+            "import l.*;\nclass A { void m(boolean b, Y y, W w) { var v = b ? y : w; } }",
+            &[Z],
+        ),
+        ("import l.*;\nclass A { Object m(Y y) { return y; } }", &[]),
+        (
+            "import l.*;\nclass A { Runnable m(Y y) { return y; } }",
+            &[Z, "Type mismatch: cannot convert from Y to Runnable"],
+        ),
+        (
+            "import l.*;\nclass A { Runnable m(Y y) { return (Runnable) y; } }",
+            &[Z],
+        ),
+        (
+            "import l.*;\nclass A { boolean m(Y y, W w) { return y == w; } }",
+            &[Z, "Incompatible operand types Y and W"],
+        ),
+        (
+            "import l.*;\nclass A { boolean m(Y y) { return y == null; } }",
+            &[],
+        ),
+        (
+            "import l.*;\nclass A { void m(Y y) { System.out.println(y); } }",
+            &[Z],
+        ),
+        (
+            "import l.*;\nclass A { <T extends Y> void m(T t) { t.y(); } }",
+            &[Z],
+        ),
+        (
+            "import l.*;\nclass A { static void f(IY y) { } static void f(Object o) { } void m(Y y) { f(y); } }",
+            &[Z],
+        ),
+        ("import l.*;\nclass A { Y m() { return new Y(); } }", &[]),
+        ("import static l.Y.s;\nclass A { void m() { s(); } }", &[Z]),
+    ];
+    for (source, expected) in cases {
+        write(root, "A.java", source);
+        let output = run(
+            Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .args(["--mode=ecj", "--release", "21", "-nowarn", "-proc:none"])
+                .args(["-cp", "lib", "-d", "out", "A.java"])
+                .env("JAVA_HOME", &jdk.home),
+            root,
+        );
+        let text = stderr(&output);
+        let found: Vec<&str> = text
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with(['\t', '-']))
+            .filter(|l| !l.starts_with(|c: char| c.is_ascii_digit()))
+            .collect();
+        assert_eq!(found, *expected, "{source}\n{text}");
+        assert_eq!(output.status.success(), expected.is_empty(), "{source}");
+    }
+}

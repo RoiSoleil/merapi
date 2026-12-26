@@ -2955,6 +2955,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     #[inline]
     pub fn assign_convert(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
+        self.ecj_walk(&e.ty, target, node);
         if let Some(class) = self.walks_missing(&e.ty, target) {
             let mark = self.diags.len();
             let inner = self.unparenthesized(node);

@@ -1432,6 +1432,7 @@ impl Collect<'_> {
                 None
             } else {
                 self.fluent_missing(declaring, &e.ty)
+                    .filter(|(missing, _)| !self.signature_mentions(declaring, name, *missing))
             };
             self.facts.calls.insert(
                 e.pos,
@@ -1486,6 +1487,17 @@ impl Collect<'_> {
             current = model.superclass(c).ok().flatten();
         }
         false
+    }
+
+    fn signature_mentions(&self, owner: ClassId, name: &str, missing: ClassId) -> bool {
+        let model = self.types.model;
+        let methods = model.methods_named(owner, name).unwrap_or_default();
+        methods.into_iter().any(|m| {
+            model.method(m).is_some_and(|i| {
+                let mut types = i.params.iter().chain(std::iter::once(&i.ret));
+                types.any(|t| t.class_id() == Some(missing))
+            })
+        })
     }
 
     fn fluent_missing(

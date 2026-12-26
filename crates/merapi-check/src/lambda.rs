@@ -1702,6 +1702,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.ecj_ill_formed_target(&pt, explicit.as_deref(), at_target) {
             return self.recover_lambda(l);
         }
+        if self.ecj_missing_functional(&pt, l.syntax()) {
+            self.functional_error(
+                at_target,
+                "",
+                "The target type of this expression must be a functional interface",
+            );
+            return self.recover_lambda(l);
+        }
         let info = match self.target_info(&pt, explicit.as_deref(), true) {
             Ok(i) => i,
             Err(frag) => {

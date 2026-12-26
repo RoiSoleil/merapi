@@ -2561,6 +2561,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.ecj_ill_formed_target(&pt, None, at) {
             return Expr::error(pos);
         }
+        if self.ecj_missing_functional(&pt, node) {
+            self.functional_error(
+                at,
+                "",
+                "The target type of this expression must be a functional interface",
+            );
+            return Expr::error(pos);
+        }
         let info = match self.target_info(&pt, None, false) {
             Ok(i) => i,
             Err(frag) => {
@@ -2596,7 +2604,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             && matches!(q, Qual::Expr(_) | Qual::Type(_))
             && let Some(class) = self.site_class(q.ty())
         {
-            self.ecj_missing_lookup(class, node, true, false);
+            let named = m.name().map(|t| ast::token_name(&t).to_string());
+            let methods = named.and_then(|n| self.model().methods_named(class, &n).ok());
+            let tolerated = methods.iter().flatten().any(|&id| {
+                self.model().method(id).is_some_and(|i| {
+                    let mut types = i.params.iter().chain(std::iter::once(&i.ret));
+                    types.any(|t| crate::enter::mentions_unresolved_class(self.model(), t))
+                })
+            });
+            if !tolerated {
+                self.ecj_missing_lookup(class, node, true, false);
+            }
             let receiver = match &q {
                 Qual::Expr(e) => Some(e.pos),
                 _ => None,
