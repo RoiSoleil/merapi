@@ -373,6 +373,11 @@ impl ArgCheck<'_, '_> {
                 };
                 if ok {
                     Ok(())
+                } else if !self.types.ecj && is_numeric(found) && is_numeric(req) {
+                    Err(MethodCheckDetail::PossibleLossOfPrecision {
+                        found: found.clone(),
+                        req: req.clone(),
+                    })
                 } else {
                     Err(MethodCheckDetail::InconvertibleTypes {
                         found: self.origin(found),

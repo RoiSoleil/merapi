@@ -1564,7 +1564,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         found: Type,
         req: Type,
     ) -> MethodCheckDetail {
-        let mut detail = MethodCheckDetail::InconvertibleTypes { found, req };
+        let mut detail = match numeric(&found) && numeric(&req) {
+            true => MethodCheckDetail::PossibleLossOfPrecision { found, req },
+            false => MethodCheckDetail::InconvertibleTypes { found, req },
+        };
         let mut node = source.clone();
         while let Some(parent) = node.parent() {
             let wrapper = match parent.kind() {
@@ -2796,6 +2799,10 @@ fn expr_has_bare_return(e: &Expr, erroneous: bool) -> bool {
             found
         }
     }
+}
+
+fn numeric(t: &Type) -> bool {
+    matches!(t, Type::Primitive(p) if crate::types::is_numeric(*p))
 }
 
 pub(crate) fn int_constant(v: &Expr) -> Option<i32> {
