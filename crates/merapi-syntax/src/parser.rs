@@ -2035,14 +2035,13 @@ fn attaches_comments(kind: SyntaxKind) -> bool {
 
 fn n_attached_trivias(lexed: &Lexed<'_>, start: usize, n: usize) -> usize {
     let mut res = 0;
+    let mut detached = false;
     for i in (0..n).rev() {
         let idx = start + i;
         let kind = lexed.kind(idx);
         if kind == WHITESPACE {
-            if line_terminators(lexed.text(idx)) >= 2 {
-                break;
-            }
-        } else if kind.is_comment() {
+            detached |= line_terminators(lexed.text(idx)) >= 2;
+        } else if kind.is_doc_comment() || !detached && kind.is_comment() {
             res = n - i;
         }
     }

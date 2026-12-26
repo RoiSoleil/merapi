@@ -951,7 +951,7 @@ fn an_annotation_type_in_an_expression_ends_the_parsing() {
 fn indented_blank_lines_detach_comments() {
     for sep in ["\n  \n  ", "\r\n  \r\n  ", "\r  \r  "] {
         let text = format!(
-            "class A {{\n  // detached{sep}/** doc */\n  int x;\n  /** gone */{sep}int y;\n}}\n"
+            "class A {{\n  // detached{sep}/** doc */\n  int x;\n  /** kept */{sep}int y;\n}}\n"
         );
         let parse = parse_ok(&text);
         let TypeDecl::ClassDecl(class) = parse.tree().type_decls().next().unwrap() else {
@@ -966,8 +966,8 @@ fn indented_blank_lines_detach_comments() {
         let Member::FieldDecl(y) = &members[1] else {
             panic!()
         };
-        assert!(y.syntax().text().to_string().starts_with("int y"));
-        assert!(y.doc_comment().is_none());
+        assert!(y.syntax().text().to_string().starts_with("/** kept */"));
+        assert!(y.doc_comment().is_some());
     }
 }
 
