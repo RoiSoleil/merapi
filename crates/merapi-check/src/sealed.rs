@@ -431,7 +431,7 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                     | Flags::FINAL.0
                     | Flags::STRICT.0
             }
-            NestKind::Local => Flags::FINAL.0 | Flags::STRICT.0 | Flags::STATIC.0,
+            NestKind::Local => Flags::FINAL.0 | Flags::STRICT.0,
             _ => Flags::PUBLIC.0 | Flags::FINAL.0 | Flags::STRICT.0,
         };
         let flags = Flags::PUBLIC.0
@@ -447,6 +447,9 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
             | Flags::STRICT.0;
         if declared.0 & flags & !expected != 0 {
             let key = match class.kind {
+                NestKind::Local if declared.contains(Flags::STATIC) => {
+                    crate::ecj_messages::STATIC_LOCAL_RECORD
+                }
                 NestKind::Local => messages::ILLEGAL_MODIFIER_FOR_LOCAL_RECORD,
                 NestKind::Member => messages::ILLEGAL_MODIFIER_FOR_INNER_RECORD,
                 _ => messages::ILLEGAL_MODIFIER_FOR_RECORD,
@@ -457,14 +460,29 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
     }
     if ecj
         && !is_record_decl
-        && matches!(class.kind, NestKind::Member | NestKind::Top)
+        && (matches!(class.kind, NestKind::Member | NestKind::Top)
+            || class.kind == NestKind::Local
+                && !(sealed || non_sealed)
+                && sources.options.source >= 16
+                && matches!(
+                    decl,
+                    Some(ast::TypeDecl::EnumDecl(_) | ast::TypeDecl::InterfaceDecl(_))
+                ))
         && !(is_enum_decl && (sealed || non_sealed))
     {
         let declared =
             crate::enter::modifier_flags(decl.as_ref().and_then(decl_modifiers).as_ref());
         let member = class.kind == NestKind::Member;
         let nested = Flags::PRIVATE.0 | Flags::PROTECTED.0 | Flags::STATIC.0;
+        let local = class.kind == NestKind::Local;
         let (expected, key) = match decl {
+            Some(ast::TypeDecl::EnumDecl(_)) if local => {
+                (Flags::STRICT.0, messages::ILLEGAL_MODIFIER_FOR_LOCAL_ENUM)
+            }
+            _ if local => (
+                Flags::ABSTRACT.0 | Flags::STRICT.0,
+                messages::ILLEGAL_MODIFIER_FOR_LOCAL_INTERFACE,
+            ),
             Some(ast::TypeDecl::InterfaceDecl(_)) if member => (
                 Flags::PUBLIC.0 | Flags::ABSTRACT.0 | Flags::STRICT.0 | nested,
                 messages::ECJ_ILLEGAL_MODIFIER_FOR_MEMBER_INTERFACE,

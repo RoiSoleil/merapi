@@ -821,6 +821,10 @@ pub const ILLEGAL_MODIFIER_FOR_VARIABLE: MessageKey = ecj(
     "M3208",
     "Illegal modifier for the variable {0}; only final is permitted",
 );
+pub const STATIC_LOCAL_RECORD: MessageKey = ecj(
+    "M3209",
+    "A local class or interface {0} is implicitly static; cannot have explicit static declaration",
+);
 pub const INCOMPATIBLE_CASE_TYPE: MessageKey = ecj(
     "M3199",
     "Case constant of type {0} is incompatible with switch selector type {1}",
