@@ -3181,6 +3181,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && let Some(resolved) = &resolved
                 {
                     for (n, t) in ta.args().zip(resolved.iter()) {
+                        self.deprecated_in(&n, t);
                         self.check_raw_type(t, n.syntax());
                     }
                 }
@@ -7790,6 +7791,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.scope.type_args(&ta, &mut diags)
         };
         self.diags.extend(diags);
+        if self.syms().ecj {
+            for (n, t) in ta.args().zip(resolved.iter().flatten()) {
+                self.deprecated_in(&n, t);
+            }
+        }
         let mut annos = Vec::new();
         for (i, a) in ta.args().enumerate() {
             let ty = resolved.as_ref().and_then(|ts| ts.get(i));

@@ -288,88 +288,98 @@ This API is part of the preview feature 'Structured Concurrency' which is disabl
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
 58. ERROR in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
 59. ERROR in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
 60. ERROR in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
 61. ERROR in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
 62. WARNING in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                                                                                                                        ^^
 The value of the local variable st is not used
 ----------
 63. ERROR in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                                                                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
 64. ERROR in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                                                                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
 65. ERROR in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                                                                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
 66. WARNING in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                                                                                                                                                                             ^
 The value of the local variable z is not used
 ----------
-67. WARNING in S.java (at line 5)
-	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
-	        ^
-The type parameter Q is hiding the type Q
+67. ERROR in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
+	                                                                                                                                                                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
-68. ERROR in S.java (at line 5)
-	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
-	                        ^^^^^^^^^^^^^^^^^^^
+68. ERROR in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
+	                                                                                                                                                                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
 69. WARNING in S.java (at line 5)
 	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
-	                        ^^^^^^^^^^^^^^^^^^^
-StructuredTaskScope is a raw type. References to generic type StructuredTaskScope<T,R,R_X> should be parameterized
+	        ^
+The type parameter Q is hiding the type Q
 ----------
 70. ERROR in S.java (at line 5)
 	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
-	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+	                        ^^^^^^^^^^^^^^^^^^^
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
-71. ERROR in S.java (at line 5)
+71. WARNING in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                        ^^^^^^^^^^^^^^^^^^^
+StructuredTaskScope is a raw type. References to generic type StructuredTaskScope<T,R,R_X> should be parameterized
+----------
+72. ERROR in S.java (at line 5)
 	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
 	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
-72. WARNING in S.java (at line 5)
+73. ERROR in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+74. WARNING in S.java (at line 5)
 	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
 	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 StructuredTaskScope.Subtask is a raw type. References to generic type StructuredTaskScope.Subtask<T> should be parameterized
 ----------
-73. ERROR in S.java (at line 7)
+75. ERROR in S.java (at line 7)
 	@SuppressWarnings("preview") class V { StructuredTaskScope.Subtask<?> u; }
 	                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
-74. ERROR in S.java (at line 7)
+76. ERROR in S.java (at line 7)
 	@SuppressWarnings("preview") class V { StructuredTaskScope.Subtask<?> u; }
 	                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
 ----------
-74 problems (64 errors, 10 warnings)
+76 problems (66 errors, 10 warnings)

@@ -278,78 +278,88 @@ You are using an API that is part of the preview feature 'Structured Concurrency
 You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
 ----------
 56. WARNING in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
 ----------
 57. WARNING in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
 ----------
 58. WARNING in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
 ----------
 59. WARNING in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
 ----------
 60. WARNING in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                                                                                                                        ^^
 The value of the local variable st is not used
 ----------
 61. WARNING in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                                                                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
 ----------
 62. WARNING in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                                                                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
 ----------
 63. WARNING in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                                                                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
 ----------
 64. WARNING in S.java (at line 4)
-	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
 	                                                                                                                                                                                                                             ^
 The value of the local variable z is not used
 ----------
-65. WARNING in S.java (at line 5)
-	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
-	        ^
-The type parameter Q is hiding the type Q
+65. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
+	                                                                                                                                                                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
 ----------
-66. WARNING in S.java (at line 5)
-	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
-	                        ^^^^^^^^^^^^^^^^^^^
+66. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); S.<StructuredTaskScope.Subtask<?>>q(); }
+	                                                                                                                                                                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
 ----------
 67. WARNING in S.java (at line 5)
 	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
-	                        ^^^^^^^^^^^^^^^^^^^
-StructuredTaskScope is a raw type. References to generic type StructuredTaskScope<T,R,R_X> should be parameterized
+	        ^
+The type parameter Q is hiding the type Q
 ----------
 68. WARNING in S.java (at line 5)
 	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
-	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+	                        ^^^^^^^^^^^^^^^^^^^
 You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
 ----------
 69. WARNING in S.java (at line 5)
 	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
-	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+	                        ^^^^^^^^^^^^^^^^^^^
+StructuredTaskScope is a raw type. References to generic type StructuredTaskScope<T,R,R_X> should be parameterized
 ----------
 70. WARNING in S.java (at line 5)
 	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
 	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+71. WARNING in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+72. WARNING in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 StructuredTaskScope.Subtask is a raw type. References to generic type StructuredTaskScope.Subtask<T> should be parameterized
 ----------
-70 problems (5 errors, 65 warnings)
+72 problems (5 errors, 67 warnings)

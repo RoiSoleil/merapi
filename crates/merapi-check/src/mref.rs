@@ -1440,6 +1440,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut diags = Vec::new();
         let r = self.scope.type_args(&ta, &mut diags);
         self.diags.extend(diags);
+        for (n, t) in ta.args().zip(r.iter().flatten()) {
+            self.deprecated_in(&n, t);
+        }
         r
     }
 
