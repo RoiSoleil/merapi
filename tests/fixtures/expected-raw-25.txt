@@ -1252,6 +1252,8 @@ errors/returns
 errors/rewritten-argument-mismatches
 errors/safe-varargs-placement
 errors/same-erasure-methods
+errors/sealed-casts-disjoint
+errors/sealed-casts-since-24
 errors/sealed-errors
 errors/sealed-member-modifiers
 errors/sealed-member-permits-order

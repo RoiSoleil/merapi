@@ -422,6 +422,7 @@ basic/release8
 basic/release8-lambda-accessors
 basic/release8-run
 basic/review-intersection-qualified-this
+basic/sealed-casts-before-24
 basic/sealed-classes
 basic/sealed-implicit-nested
 basic/sealed-switch-type-variable-intersection
@@ -1342,6 +1343,8 @@ errors/returns
 errors/rewritten-argument-mismatches
 errors/safe-varargs-placement
 errors/same-erasure-methods
+errors/sealed-casts-disjoint
+errors/sealed-casts-since-24
 errors/sealed-errors
 errors/sealed-member-modifiers
 errors/sealed-member-permits-order
