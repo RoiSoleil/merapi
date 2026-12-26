@@ -2,9 +2,9 @@ use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{ClassId, Flags, MethodId, Type};
 use merapi_span::{Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{
-    ANNOTATION, ANNOTATION_PAIR, ARG_LIST, CLASS_BODY, CLASS_TYPE, COMPILATION_UNIT,
-    CONSTRUCTOR_DECL, DOT, ENUM_CONSTANT, FIELD_ACCESS, FIELD_DECL, IDENT, METHOD_DECL, METHOD_REF,
-    MODIFIERS, NAME_EXPR, STRING_LITERAL,
+    ANNOTATION, ANNOTATION_PAIR, ARG_LIST, ARRAY_TYPE, CAST_EXPR, CLASS_BODY, CLASS_TYPE,
+    COMPILATION_UNIT, CONSTRUCTOR_DECL, DOT, ELLIPSIS, ENUM_CONSTANT, FIELD_ACCESS, FIELD_DECL,
+    IDENT, METHOD_DECL, METHOD_REF, MODIFIERS, NAME_EXPR, STRING_LITERAL,
 };
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
@@ -21,6 +21,8 @@ pub(crate) enum DeprecatedUse {
     Method(String, String),
     Constructor(String),
 }
+
+const LATEST_LEVEL: u32 = 27;
 
 pub(crate) fn flagged(flags: Flags) -> bool {
     flags.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0))
@@ -104,6 +106,35 @@ pub(crate) fn name_range(node: &SyntaxNode, pos: TextSize) -> TextRange {
     named.map_or_else(|| TextRange::empty(pos), |t| t.text_range())
 }
 
+pub(crate) fn preview_range(node: &SyntaxNode, pos: TextSize) -> TextRange {
+    if matches!(node.kind(), NAME_EXPR | FIELD_ACCESS) {
+        let dotted = node.ancestors().skip(1);
+        let whole = dotted.take_while(|n| n.kind() == FIELD_ACCESS).last();
+        return crate::unused::trimmed_range(whole.as_ref().unwrap_or(node));
+    }
+    if node.kind() != CLASS_TYPE {
+        return name_range(node, pos);
+    }
+    let names = node.ancestors().take_while(|n| n.kind() == CLASS_TYPE);
+    let whole = names.last().unwrap_or_else(|| node.clone());
+    let tokens = whole.children_with_tokens().filter_map(|e| e.into_token());
+    let name = tokens.filter(|t| t.kind() == IDENT).last();
+    let range = crate::unused::trimmed_range(&whole);
+    let named = name.map_or(range, |t| {
+        TextRange::new(range.start(), t.text_range().end())
+    });
+    let Some(parent) = whole.parent() else {
+        return named;
+    };
+    let mut tokens = parent.children_with_tokens();
+    match tokens.find(|t| t.kind() == ELLIPSIS) {
+        Some(dots) => TextRange::new(range.start(), dots.text_range().end()),
+        None if parent.kind() == ARRAY_TYPE => crate::unused::trimmed_range(&parent),
+        None if parent.kind() == CAST_EXPR => range,
+        None => named,
+    }
+}
+
 pub(crate) fn created_ranges(node: &SyntaxNode) -> [Option<TextRange>; 2] {
     let whole = crate::unused::trimmed_range(node);
     let Some(class) = node.children().find(|n| n.kind() == CLASS_TYPE) else {
@@ -148,6 +179,8 @@ impl Attr<'_, '_> {
         let token = root.and_then(|r| r.token_at_offset(at.range.start()).right_biased());
         let reference = token.and_then(|t| t.parent_ancestors().find(|n| n.kind() == METHOD_REF));
         let range = reference.map_or(at.range, |n| crate::unused::trimmed_range(&n));
+        let member = Some((info.name.as_str(), descriptor.as_str()));
+        self.ecj_preview_api(flags, method.class, member, range);
         self.ecj_deprecated(what, flags, method.class, owner, signature, range);
     }
 
@@ -259,6 +292,51 @@ impl Attr<'_, '_> {
                 _ => return Type::class(owner),
             };
         }
+    }
+
+    pub(crate) fn ecj_preview_api(
+        &mut self,
+        flags: Flags,
+        owner: ClassId,
+        member: Option<(&str, &str)>,
+        range: TextRange,
+    ) {
+        if self.speculative || self.constant_only || !flags.contains(Flags::PREVIEW_API) {
+            return;
+        }
+        let substituted = member.is_some_and(|(name, descriptor)| {
+            let Ok(info) = self.model().complete(owner) else {
+                return true;
+            };
+            let mut methods = info.methods.iter();
+            let declared =
+                methods.find(|m| m.name.as_str() == name && m.descriptor.as_str() == descriptor);
+            let generic = !self.types().type_params(owner).is_empty();
+            declared.is_none_or(|m| {
+                !m.type_params.is_empty() || generic && !m.flags.contains(Flags::STATIC)
+            })
+        });
+        if substituted {
+            return;
+        }
+        let Some(feature) = self.model().preview_feature(owner, member) else {
+            return;
+        };
+        let reflective = flags.contains(Flags::PREVIEW_REFLECTIVE);
+        let key = if self.cx.preview {
+            self.cx.uses_preview.set(true);
+            crate::ecj_messages::PREVIEW_API_USED
+        } else if self.cx.sources.options.source < LATEST_LEVEL {
+            crate::ecj_messages::PREVIEW_API_USED
+        } else {
+            crate::ecj_messages::PREVIEW_API_DISABLED
+        };
+        let mut d = Diagnostic::warning(key);
+        if reflective {
+            d.severity = merapi_diag::Severity::Info;
+        }
+        let d = d.arg(feature).at(Span::new(self.cx.file, range));
+        self.diags.push(d);
     }
 
     pub(crate) fn ecj_deprecated(

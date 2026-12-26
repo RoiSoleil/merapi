@@ -1,0 +1,375 @@
+false
+----------
+1. ERROR in P.java (at line 5)
+	Object t = StructuredTaskScope.class; Object u = java.util.concurrent.StructuredTaskScope.class;
+	           ^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+2. ERROR in P.java (at line 5)
+	Object t = StructuredTaskScope.class; Object u = java.util.concurrent.StructuredTaskScope.class;
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+3. ERROR in P.java (at line 6)
+	StructuredTaskScope<String, Void, Exception> f;
+	^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+4. ERROR in P.java (at line 7)
+	void m(StructuredTaskScope.Joiner<String, Void, Exception> j, StructuredTaskScope.Subtask<String> s) throws Exception {
+	       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+5. ERROR in P.java (at line 7)
+	void m(StructuredTaskScope.Joiner<String, Void, Exception> j, StructuredTaskScope.Subtask<String> s) throws Exception {
+	       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+6. ERROR in P.java (at line 7)
+	void m(StructuredTaskScope.Joiner<String, Void, Exception> j, StructuredTaskScope.Subtask<String> s) throws Exception {
+	                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+7. ERROR in P.java (at line 7)
+	void m(StructuredTaskScope.Joiner<String, Void, Exception> j, StructuredTaskScope.Subtask<String> s) throws Exception {
+	                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+8. ERROR in P.java (at line 8)
+	try (StructuredTaskScope<String, Void, ?> x = null) { }
+	     ^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+9. WARNING in P.java (at line 8)
+	try (StructuredTaskScope<String, Void, ?> x = null) { }
+	                                          ^
+The value of the local variable x is not used
+----------
+10. ERROR in P.java (at line 10)
+	LazyConstant<String> k = LazyConstant.of(() -> "a"); k.get();
+	^^^^^^^^^^^^
+This API is part of the preview feature 'Lazy Constants' which is disabled by default. Use --enable-preview to enable
+----------
+11. ERROR in P.java (at line 10)
+	LazyConstant<String> k = LazyConstant.of(() -> "a"); k.get();
+	                         ^^^^^^^^^^^^
+This API is part of the preview feature 'Lazy Constants' which is disabled by default. Use --enable-preview to enable
+----------
+12. WARNING in P.java (at line 11)
+	var l = java.util.List.ofLazy(3, i -> i);
+	    ^
+The value of the local variable l is not used
+----------
+13. ERROR in P.java (at line 13)
+	abstract class I implements StructuredTaskScope.Subtask<String> { I() { super(); } }
+	               ^
+The class I with a sealed direct supertype StructuredTaskScope.Subtask<String> should be declared either final, sealed, or non-sealed
+----------
+14. ERROR in P.java (at line 13)
+	abstract class I implements StructuredTaskScope.Subtask<String> { I() { super(); } }
+	                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+15. ERROR in P.java (at line 13)
+	abstract class I implements StructuredTaskScope.Subtask<String> { I() { super(); } }
+	                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+16. ERROR in P.java (at line 13)
+	abstract class I implements StructuredTaskScope.Subtask<String> { I() { super(); } }
+	                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The type I that implements the sealed interface StructuredTaskScope.Subtask<String> should be a permitted subtype of StructuredTaskScope.Subtask<String>
+----------
+----------
+17. ERROR in Q.java (at line 2)
+	abstract class Q implements StructuredTaskScope<String, Void, Exception> {
+	               ^
+The class Q with a sealed direct supertype StructuredTaskScope<String,Void,Exception> should be declared either final, sealed, or non-sealed
+----------
+18. ERROR in Q.java (at line 2)
+	abstract class Q implements StructuredTaskScope<String, Void, Exception> {
+	                            ^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+19. ERROR in Q.java (at line 2)
+	abstract class Q implements StructuredTaskScope<String, Void, Exception> {
+	                            ^^^^^^^^^^^^^^^^^^^
+The type Q that implements the sealed interface StructuredTaskScope<String,Void,Exception> should be a permitted subtype of StructuredTaskScope<String,Void,Exception>
+----------
+20. ERROR in Q.java (at line 3)
+	java.util.function.Supplier<Object> s = StructuredTaskScope::open;
+	                                        ^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+21. ERROR in Q.java (at line 4)
+	StructuredTaskScope[] a; java.util.concurrent.StructuredTaskScope.Subtask<String>[] b;
+	^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+22. WARNING in Q.java (at line 4)
+	StructuredTaskScope[] a; java.util.concurrent.StructuredTaskScope.Subtask<String>[] b;
+	^^^^^^^^^^^^^^^^^^^
+StructuredTaskScope is a raw type. References to generic type StructuredTaskScope<T,R,R_X> should be parameterized
+----------
+23. ERROR in Q.java (at line 4)
+	StructuredTaskScope[] a; java.util.concurrent.StructuredTaskScope.Subtask<String>[] b;
+	                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+24. ERROR in Q.java (at line 4)
+	StructuredTaskScope[] a; java.util.concurrent.StructuredTaskScope.Subtask<String>[] b;
+	                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+25. ERROR in Q.java (at line 5)
+	boolean t(Object o) { return o instanceof StructuredTaskScope.Subtask<?> q && q.state() == StructuredTaskScope.Subtask.State.SUCCESS; }
+	                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+26. ERROR in Q.java (at line 5)
+	boolean t(Object o) { return o instanceof StructuredTaskScope.Subtask<?> q && q.state() == StructuredTaskScope.Subtask.State.SUCCESS; }
+	                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+27. ERROR in Q.java (at line 5)
+	boolean t(Object o) { return o instanceof StructuredTaskScope.Subtask<?> q && q.state() == StructuredTaskScope.Subtask.State.SUCCESS; }
+	                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+28. ERROR in Q.java (at line 5)
+	boolean t(Object o) { return o instanceof StructuredTaskScope.Subtask<?> q && q.state() == StructuredTaskScope.Subtask.State.SUCCESS; }
+	                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+29. ERROR in Q.java (at line 5)
+	boolean t(Object o) { return o instanceof StructuredTaskScope.Subtask<?> q && q.state() == StructuredTaskScope.Subtask.State.SUCCESS; }
+	                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+30. ERROR in Q.java (at line 6)
+	Object c(Object o) { return (StructuredTaskScope<?, ?, ?>) o; }
+	                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+31. ERROR in Q.java (at line 7)
+	@SuppressWarnings("preview") StructuredTaskScope.Subtask<String> ok;
+	                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+32. ERROR in Q.java (at line 7)
+	@SuppressWarnings("preview") StructuredTaskScope.Subtask<String> ok;
+	                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+33. ERROR in Q.java (at line 11)
+	/** {@link StructuredTaskScope} */ void d() { StructuredTaskScope.Joiner.awaitAll(); }
+	                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+34. ERROR in Q.java (at line 11)
+	/** {@link StructuredTaskScope} */ void d() { StructuredTaskScope.Joiner.awaitAll(); }
+	                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+35. ERROR in Q.java (at line 11)
+	/** {@link StructuredTaskScope} */ void d() { StructuredTaskScope.Joiner.awaitAll(); }
+	                                                                         ^^^^^^^^
+The method awaitAll() is undefined for the type StructuredTaskScope.Joiner
+----------
+----------
+36. ERROR in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+37. ERROR in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+38. ERROR in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	                                                                                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+39. ERROR in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	                                                                                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+40. ERROR in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	                                                                                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+41. WARNING in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	                                                                                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+StructuredTaskScope.Subtask is a raw type. References to generic type StructuredTaskScope.Subtask<T> should be parameterized
+----------
+42. ERROR in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	                                                                                                                                                                                                                         ^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+43. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+44. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+45. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+46. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+47. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+48. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+StructuredTaskScope.Subtask is a raw type. References to generic type StructuredTaskScope.Subtask<T> should be parameterized
+----------
+49. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+50. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+51. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+52. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+53. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+54. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+55. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                                                                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+56. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                                                                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+57. ERROR in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                                                                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+58. ERROR in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+59. ERROR in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+60. ERROR in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+61. ERROR in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+62. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                                                                                                                        ^^
+The value of the local variable st is not used
+----------
+63. ERROR in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                                                                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+64. ERROR in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                                                                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+65. ERROR in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                                                                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+66. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                                                                                                                                                                             ^
+The value of the local variable z is not used
+----------
+67. WARNING in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	        ^
+The type parameter Q is hiding the type Q
+----------
+68. ERROR in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                        ^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+69. WARNING in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                        ^^^^^^^^^^^^^^^^^^^
+StructuredTaskScope is a raw type. References to generic type StructuredTaskScope<T,R,R_X> should be parameterized
+----------
+70. ERROR in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+71. ERROR in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+72. WARNING in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+StructuredTaskScope.Subtask is a raw type. References to generic type StructuredTaskScope.Subtask<T> should be parameterized
+----------
+73. ERROR in S.java (at line 7)
+	@SuppressWarnings("preview") class V { StructuredTaskScope.Subtask<?> u; }
+	                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+74. ERROR in S.java (at line 7)
+	@SuppressWarnings("preview") class V { StructuredTaskScope.Subtask<?> u; }
+	                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This API is part of the preview feature 'Structured Concurrency' which is disabled by default. Use --enable-preview to enable
+----------
+74 problems (64 errors, 10 warnings)

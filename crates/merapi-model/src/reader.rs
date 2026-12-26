@@ -21,6 +21,7 @@ use crate::symbols::{
 use crate::types::{PrimitiveType, Type, TypeVarInfo, TypeVarOwner, Wildcard};
 
 const DEPRECATED: &[u8] = b"Ljava/lang/Deprecated;";
+const PREVIEW_JEP: &[u8] = b"Ljdk/internal/javac/PreviewFeature$JEP;";
 const PREVIEW_FEATURE: &[u8] = b"Ljdk/internal/javac/PreviewFeature;";
 const PREVIEW_FEATURE_INTERNAL: &[u8] = b"Ljdk/internal/PreviewFeature+Annotation;";
 const VALUE_BASED: &[u8] = b"Ljdk/internal/ValueBased;";
@@ -847,6 +848,58 @@ fn scan_meta(
         }
     }
     Ok(())
+}
+
+pub(crate) fn preview_feature(
+    cp: &ConstantPool<'_>,
+    attributes: &merapi_classfile::Attributes<'_>,
+) -> Option<String> {
+    let value = annotation_element(cp, attributes, PREVIEW_FEATURE, b"feature")?;
+    match value {
+        ElementValue::Enum { const_name, .. } => {
+            Some(cp.utf8(const_name).ok()?.to_str_lossy().to_string())
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn preview_title(
+    cp: &ConstantPool<'_>,
+    attributes: &merapi_classfile::Attributes<'_>,
+) -> Option<String> {
+    let value = annotation_element(cp, attributes, PREVIEW_JEP, b"title")?;
+    match value {
+        ElementValue::Const { tag: b's', index } => {
+            Some(cp.utf8(index).ok()?.to_str_lossy().to_string())
+        }
+        _ => None,
+    }
+}
+
+fn annotation_element<'a>(
+    cp: &ConstantPool<'a>,
+    attributes: &merapi_classfile::Attributes<'a>,
+    annotation: &[u8],
+    element: &[u8],
+) -> Option<ElementValue<'a>> {
+    for raw in attributes.iter() {
+        let (Attribute::RuntimeVisibleAnnotations(all)
+        | Attribute::RuntimeInvisibleAnnotations(all)) = raw.decode(cp).ok()?
+        else {
+            continue;
+        };
+        for a in all.iter().flatten() {
+            if cp.utf8(a.type_index).ok()?.as_bytes() != annotation {
+                continue;
+            }
+            for pair in a.elements.iter().flatten() {
+                if cp.utf8(pair.name_index).ok()?.as_bytes() == element {
+                    return Some(pair.value);
+                }
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn deprecated_since(

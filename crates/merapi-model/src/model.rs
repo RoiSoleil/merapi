@@ -3740,6 +3740,39 @@ impl Model {
         Some(out)
     }
 
+    pub fn preview_feature(&self, class: ClassId, member: Option<(&str, &str)>) -> Option<String> {
+        const FEATURE: &str = "jdk/internal/javac/PreviewFeature$Feature";
+        let bytes = self.class_file_bytes(class)?;
+        let cf = merapi_classfile::ClassFile::parse(&bytes).ok()?;
+        let cp = &cf.constant_pool;
+        let constant = match member {
+            None => crate::reader::preview_feature(cp, &cf.attributes)?,
+            Some((name, descriptor)) => {
+                let same = |index: u16, text: &str| {
+                    cp.utf8(index)
+                        .is_ok_and(|t| t.as_bytes() == text.as_bytes())
+                };
+                let mut methods = cf.methods.iter();
+                let method = methods
+                    .find(|m| same(m.name_index, name) && same(m.descriptor_index, descriptor))?;
+                crate::reader::preview_feature(cp, &method.attributes)?
+            }
+        };
+        let title = || {
+            let features = self.enter_class_in(Some(class), FEATURE);
+            let bytes = self.class_file_bytes(features)?;
+            let cf = merapi_classfile::ClassFile::parse(&bytes).ok()?;
+            let cp = &cf.constant_pool;
+            let mut fields = cf.fields.iter();
+            let field = fields.find(|f| {
+                cp.utf8(f.name_index)
+                    .is_ok_and(|n| n.as_bytes() == constant.as_bytes())
+            })?;
+            crate::reader::preview_title(cp, &field.attributes)
+        };
+        Some(title().unwrap_or_else(|| "null".to_string()))
+    }
+
     pub fn deprecated_since(
         &self,
         class: ClassId,

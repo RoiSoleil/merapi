@@ -1,0 +1,355 @@
+false
+----------
+1. WARNING in P.java (at line 5)
+	Object t = StructuredTaskScope.class; Object u = java.util.concurrent.StructuredTaskScope.class;
+	           ^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+2. WARNING in P.java (at line 5)
+	Object t = StructuredTaskScope.class; Object u = java.util.concurrent.StructuredTaskScope.class;
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+3. WARNING in P.java (at line 6)
+	StructuredTaskScope<String, Void, Exception> f;
+	^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+4. WARNING in P.java (at line 7)
+	void m(StructuredTaskScope.Joiner<String, Void, Exception> j, StructuredTaskScope.Subtask<String> s) throws Exception {
+	       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+5. WARNING in P.java (at line 7)
+	void m(StructuredTaskScope.Joiner<String, Void, Exception> j, StructuredTaskScope.Subtask<String> s) throws Exception {
+	       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+6. WARNING in P.java (at line 7)
+	void m(StructuredTaskScope.Joiner<String, Void, Exception> j, StructuredTaskScope.Subtask<String> s) throws Exception {
+	                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+7. WARNING in P.java (at line 7)
+	void m(StructuredTaskScope.Joiner<String, Void, Exception> j, StructuredTaskScope.Subtask<String> s) throws Exception {
+	                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+8. WARNING in P.java (at line 8)
+	try (StructuredTaskScope<String, Void, ?> x = null) { }
+	     ^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+9. WARNING in P.java (at line 8)
+	try (StructuredTaskScope<String, Void, ?> x = null) { }
+	                                          ^
+The value of the local variable x is not used
+----------
+10. WARNING in P.java (at line 10)
+	LazyConstant<String> k = LazyConstant.of(() -> "a"); k.get();
+	^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Lazy Constants' and may be removed in future
+----------
+11. WARNING in P.java (at line 10)
+	LazyConstant<String> k = LazyConstant.of(() -> "a"); k.get();
+	                         ^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Lazy Constants' and may be removed in future
+----------
+12. WARNING in P.java (at line 11)
+	var l = java.util.List.ofLazy(3, i -> i);
+	    ^
+The value of the local variable l is not used
+----------
+13. ERROR in P.java (at line 13)
+	abstract class I implements StructuredTaskScope.Subtask<String> { I() { super(); } }
+	               ^
+The class I with a sealed direct supertype StructuredTaskScope.Subtask<String> should be declared either final, sealed, or non-sealed
+----------
+14. WARNING in P.java (at line 13)
+	abstract class I implements StructuredTaskScope.Subtask<String> { I() { super(); } }
+	                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+15. WARNING in P.java (at line 13)
+	abstract class I implements StructuredTaskScope.Subtask<String> { I() { super(); } }
+	                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+16. ERROR in P.java (at line 13)
+	abstract class I implements StructuredTaskScope.Subtask<String> { I() { super(); } }
+	                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The type I that implements the sealed interface StructuredTaskScope.Subtask<String> should be a permitted subtype of StructuredTaskScope.Subtask<String>
+----------
+----------
+17. ERROR in Q.java (at line 2)
+	abstract class Q implements StructuredTaskScope<String, Void, Exception> {
+	               ^
+The class Q with a sealed direct supertype StructuredTaskScope<String,Void,Exception> should be declared either final, sealed, or non-sealed
+----------
+18. WARNING in Q.java (at line 2)
+	abstract class Q implements StructuredTaskScope<String, Void, Exception> {
+	                            ^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+19. ERROR in Q.java (at line 2)
+	abstract class Q implements StructuredTaskScope<String, Void, Exception> {
+	                            ^^^^^^^^^^^^^^^^^^^
+The type Q that implements the sealed interface StructuredTaskScope<String,Void,Exception> should be a permitted subtype of StructuredTaskScope<String,Void,Exception>
+----------
+20. WARNING in Q.java (at line 3)
+	java.util.function.Supplier<Object> s = StructuredTaskScope::open;
+	                                        ^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+21. WARNING in Q.java (at line 4)
+	StructuredTaskScope[] a; java.util.concurrent.StructuredTaskScope.Subtask<String>[] b;
+	^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+22. WARNING in Q.java (at line 4)
+	StructuredTaskScope[] a; java.util.concurrent.StructuredTaskScope.Subtask<String>[] b;
+	^^^^^^^^^^^^^^^^^^^
+StructuredTaskScope is a raw type. References to generic type StructuredTaskScope<T,R,R_X> should be parameterized
+----------
+23. WARNING in Q.java (at line 4)
+	StructuredTaskScope[] a; java.util.concurrent.StructuredTaskScope.Subtask<String>[] b;
+	                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+24. WARNING in Q.java (at line 4)
+	StructuredTaskScope[] a; java.util.concurrent.StructuredTaskScope.Subtask<String>[] b;
+	                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+25. WARNING in Q.java (at line 5)
+	boolean t(Object o) { return o instanceof StructuredTaskScope.Subtask<?> q && q.state() == StructuredTaskScope.Subtask.State.SUCCESS; }
+	                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+26. WARNING in Q.java (at line 5)
+	boolean t(Object o) { return o instanceof StructuredTaskScope.Subtask<?> q && q.state() == StructuredTaskScope.Subtask.State.SUCCESS; }
+	                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+27. WARNING in Q.java (at line 5)
+	boolean t(Object o) { return o instanceof StructuredTaskScope.Subtask<?> q && q.state() == StructuredTaskScope.Subtask.State.SUCCESS; }
+	                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+28. WARNING in Q.java (at line 5)
+	boolean t(Object o) { return o instanceof StructuredTaskScope.Subtask<?> q && q.state() == StructuredTaskScope.Subtask.State.SUCCESS; }
+	                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+29. WARNING in Q.java (at line 5)
+	boolean t(Object o) { return o instanceof StructuredTaskScope.Subtask<?> q && q.state() == StructuredTaskScope.Subtask.State.SUCCESS; }
+	                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+30. WARNING in Q.java (at line 6)
+	Object c(Object o) { return (StructuredTaskScope<?, ?, ?>) o; }
+	                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+31. WARNING in Q.java (at line 11)
+	/** {@link StructuredTaskScope} */ void d() { StructuredTaskScope.Joiner.awaitAll(); }
+	                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+32. WARNING in Q.java (at line 11)
+	/** {@link StructuredTaskScope} */ void d() { StructuredTaskScope.Joiner.awaitAll(); }
+	                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+33. ERROR in Q.java (at line 11)
+	/** {@link StructuredTaskScope} */ void d() { StructuredTaskScope.Joiner.awaitAll(); }
+	                                                                         ^^^^^^^^
+The method awaitAll() is undefined for the type StructuredTaskScope.Joiner
+----------
+----------
+34. WARNING in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+35. WARNING in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+36. WARNING in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	                                                                                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+37. WARNING in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	                                                                                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+38. WARNING in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	                                                                                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+39. WARNING in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	                                                                                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+StructuredTaskScope.Subtask is a raw type. References to generic type StructuredTaskScope.Subtask<T> should be parameterized
+----------
+40. WARNING in S.java (at line 2)
+	class S<A> { StructuredTaskScope<String, Void, Exception>[] a; java.util.List<StructuredTaskScope<String, Void, Exception>[]> b; java.util.concurrent.StructuredTaskScope<?, ?, ?>[] c; StructuredTaskScope.Subtask[] d; StructuredTaskScope<?, ?, ?> e;
+	                                                                                                                                                                                                                         ^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+41. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+42. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+43. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+44. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+45. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+46. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+StructuredTaskScope.Subtask is a raw type. References to generic type StructuredTaskScope.Subtask<T> should be parameterized
+----------
+47. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+48. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+49. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+50. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+51. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+52. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+53. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                                                                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+54. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                                                                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+55. WARNING in S.java (at line 3)
+	<T extends StructuredTaskScope.Subtask<String> & java.util.concurrent.StructuredTaskScope<String, T, Exception>> void m(StructuredTaskScope.Subtask... x) { Object o = new StructuredTaskScope.Subtask[3]; o = StructuredTaskScope.Subtask[].class; o = (StructuredTaskScope.Subtask<?>[]) o; o = java.util.concurrent.StructuredTaskScope.Subtask.State.values(); }
+	                                                                                                                                                                                                                                                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+56. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+57. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+58. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+59. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+60. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                                                                                                                        ^^
+The value of the local variable st is not used
+----------
+61. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                                                                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+62. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                                                                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+63. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                                                                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+64. WARNING in S.java (at line 4)
+	void n(java.util.List<? extends StructuredTaskScope.Subtask<?>> l) { for (StructuredTaskScope.Subtask<?> s : l) { switch (s.state()) { case UNAVAILABLE: default: } var st = StructuredTaskScope.Subtask.State.FAILED; } var z = l.get(0); }
+	                                                                                                                                                                                                                             ^
+The value of the local variable z is not used
+----------
+65. WARNING in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	        ^
+The type parameter Q is hiding the type Q
+----------
+66. WARNING in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                        ^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+67. WARNING in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                        ^^^^^^^^^^^^^^^^^^^
+StructuredTaskScope is a raw type. References to generic type StructuredTaskScope<T,R,R_X> should be parameterized
+----------
+68. WARNING in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+69. WARNING in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+You are using an API that is part of the preview feature 'Structured Concurrency' and may be removed in future
+----------
+70. WARNING in S.java (at line 5)
+	static <Q> void q() { } StructuredTaskScope r[]; StructuredTaskScope.Subtask r2[];
+	                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+StructuredTaskScope.Subtask is a raw type. References to generic type StructuredTaskScope.Subtask<T> should be parameterized
+----------
+70 problems (5 errors, 65 warnings)

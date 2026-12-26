@@ -889,6 +889,14 @@ pub const TYPE_NOT_REQUIRED_IN_API: MessageKey = ecj(
     "W4857",
     "The type {0} from module {1} may not be accessible to clients due to missing 'requires transitive'",
 );
+pub const PREVIEW_API_USED: MessageKey = ecj(
+    "W4858",
+    "You are using an API that is part of the preview feature '{0}' and may be removed in future",
+);
+pub const PREVIEW_API_DISABLED: MessageKey = ecj(
+    "M4500",
+    "This API is part of the preview feature '{0}' which is disabled by default. Use --enable-preview to enable",
+);
 
 pub const ILLEGAL_MODIFIER_FOR_MODULE: MessageKey = ecj(
     "M4610",

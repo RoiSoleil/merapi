@@ -4090,7 +4090,8 @@ impl Sources {
                 else {
                     continue;
                 };
-                if !flags.contains(Flags::PREVIEW_API)
+                if self.options.ecj.active
+                    || !flags.contains(Flags::PREVIEW_API)
                     || crate::modules::participates_in_preview(model, c, file.module)
                 {
                     continue;

@@ -1122,7 +1122,7 @@ impl Attr<'_, '_> {
                 .sources
                 .record_use(crate::unused::Used::Method(m), at.file, at.range.start());
         }
-        if cand.flags.contains(merapi_model::Flags::PREVIEW_API) {
+        if cand.flags.contains(merapi_model::Flags::PREVIEW_API) && !self.syms().ecj {
             let (tvars, params) = self.declared_signature(cand);
             let mut tys = tvars;
             tys.extend(params);

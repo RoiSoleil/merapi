@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use merapi_testkit::jdk;
+use merapi_testkit::{Jdk, jdk};
 
 #[test]
 fn outputs_match_ecj() {
@@ -10,7 +10,18 @@ fn outputs_match_ecj() {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
         return;
     };
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ecj_texts");
+    compare(&jdk, "tests/ecj_texts");
+}
+
+#[test]
+fn preview_apis_match_ecj() {
+    if let Some(jdk) = jdk::latest().filter(|j| j.feature == 27) {
+        compare(&jdk, "tests/ecj_preview");
+    }
+}
+
+fn compare(jdk: &Jdk, directory: &str) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(directory);
     let mut cases: Vec<_> = fs::read_dir(root).unwrap().flatten().collect();
     cases.sort_by_key(|c| c.file_name());
     let mut failures = Vec::new();

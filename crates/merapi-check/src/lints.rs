@@ -1901,7 +1901,12 @@ impl Attr<'_, '_> {
                 )
             })
             .unwrap_or_default();
-        if preview.contains(merapi_model::Flags::PREVIEW_API) {
+        if self.syms().ecj {
+            if preview.contains(merapi_model::Flags::PREVIEW_API) {
+                let range = crate::ecj_deprecation::preview_range(node, pos);
+                self.ecj_preview_api(preview, class, None, range);
+            }
+        } else if preview.contains(merapi_model::Flags::PREVIEW_API) {
             let simple = self.types().class_symbol(class);
             let simple = if self.types().syms.raw {
                 simple

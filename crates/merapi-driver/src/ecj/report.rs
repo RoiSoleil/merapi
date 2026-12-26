@@ -215,6 +215,12 @@ impl EcjReport {
         if d.severity == Severity::Error {
             return Some(Severity::Error);
         }
+        if d.key == merapi_check::ecj_messages::PREVIEW_API_DISABLED {
+            return Some(match d.severity {
+                Severity::Info => Severity::Warning,
+                _ => Severity::Error,
+            });
+        }
         let problem = problem_for_template(d.key.ecj);
         match problem.and_then(|p| p.option.or_else(|| severity_option(p.name))) {
             Some(option) => match self.config.get(option) {
@@ -558,6 +564,8 @@ impl EcjReport {
                     merapi_check::ecj_messages::DEPRECATED_TYPE_SINCE,
                     merapi_check::ecj_messages::REMOVED_TYPE,
                     merapi_check::ecj_messages::REMOVED_TYPE_SINCE,
+                    merapi_check::ecj_messages::PREVIEW_API_USED,
+                    merapi_check::ecj_messages::PREVIEW_API_DISABLED,
                 ]
                 .contains(&d.key)
                     || d.key == merapi_check::messages::INDIRECTLY_REFERENCED_MISSING_TYPE

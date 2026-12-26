@@ -4394,6 +4394,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.lint_static_select("method", cand.owner, at);
         }
         self.check_deprecated_cand(&cand, at);
+        if self.syms().ecj && cand.flags.contains(merapi_model::Flags::PREVIEW_API) {
+            let member = Some((cand.name.as_str(), cand.descriptor.as_str()));
+            let range = crate::unused::trimmed_range(node);
+            self.ecj_preview_api(cand.flags, cand.owner, member, range);
+        }
         if self.syms().ecj && flagged(cand.flags) {
             let view = match site {
                 Site::Type => None,
@@ -8346,6 +8351,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if !ecj_args_bail {
                     self.check_deprecated_cand(&cand, at);
                     if self.syms().ecj {
+                        let member = Some((cand.name.as_str(), cand.descriptor.as_str()));
+                        self.ecj_preview_api(cand.flags, cand.owner, member, at.range);
                         let made = arg_list.as_ref().and_then(|l| l.syntax().parent());
                         if let Some(made) = made
                             .as_ref()
