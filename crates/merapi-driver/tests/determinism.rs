@@ -1133,3 +1133,52 @@ fn ecj_type_names_do_not_depend_on_the_completion_order() {
         );
     }
 }
+
+#[test]
+fn casts_of_specialized_enums_ignore_thread_count_and_file_order() {
+    let Some(jdk) = jdk::latest().filter(|jdk| jdk.feature >= 21) else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for i in 0..24 {
+        let name = format!("Enum{i}.java");
+        let text = format!("interface K{i} {{ }} enum En{i} {{ A {{ }}, B }}\n");
+        std::fs::write(work.path().join(&name), text).unwrap();
+        files.push(name);
+        let cast = match i % 4 {
+            0 => format!("Object m(En{i} v) {{ return (K{i}) v; }}"),
+            1 => format!("boolean m(En{i} v) {{ return v instanceof K{i}; }}"),
+            2 => format!("Object m(K{i}[] v) {{ return (En{i}[]) v; }}"),
+            _ => format!("boolean m(En{i} v, K{i} w) {{ return v == w; }}"),
+        };
+        let name = format!("Use{i}.java");
+        let text = format!("class Use{i} {{ {cast} }}\n");
+        std::fs::write(work.path().join(&name), text).unwrap();
+        files.push(name);
+    }
+    for order in 0..3 {
+        match order {
+            1 => files.reverse(),
+            2 => files.sort(),
+            _ => {}
+        }
+        for jobs in ["1", "4", "16", "16"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .args(["--mode=javac", "-XDrawDiagnostics", "-d", "out"])
+                .arg(format!("--jobs={jobs}"))
+                .args(&files)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            for i in 0..24 {
+                let file = format!("Use{i}.java:1:");
+                let errors = stderr.lines().filter(|line| line.starts_with(&file));
+                assert_eq!(errors.count(), 1, "{file} {jobs} {order}: {stderr}");
+            }
+        }
+    }
+}

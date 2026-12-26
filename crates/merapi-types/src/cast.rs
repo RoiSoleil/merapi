@@ -366,10 +366,11 @@ impl Types<'_> {
                 if cflags.contains(Flags::FINAL) {
                     return true;
                 } else if cflags.contains(Flags::SEALED) {
-                    return self
-                        .permitted(csym)
-                        .iter()
-                        .all(|&p| self.are_disjoint_classes(isym, p, seen));
+                    return cflags.contains(Flags::ENUM)
+                        || self
+                            .permitted(csym)
+                            .iter()
+                            .all(|&p| self.are_disjoint_classes(isym, p, seen));
                 } else if self.class_flags(isym).contains(Flags::SEALED) {
                     return self
                         .permitted(isym)
