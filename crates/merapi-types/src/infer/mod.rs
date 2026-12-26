@@ -283,6 +283,21 @@ pub(crate) struct Saved {
     mark: usize,
 }
 
+fn accepts_any(target: &Type) -> bool {
+    let free = |t: &Type| match t {
+        Type::Infer(_) => true,
+        Type::Wildcard(w) => match &**w {
+            Wildcard::Unbounded => true,
+            Wildcard::Extends(b) | Wildcard::Super(b) => matches!(b, Type::Infer(_)),
+        },
+        _ => false,
+    };
+    match target {
+        Type::Class(c) => !c.args.is_empty() && c.outer.is_none() && c.args.iter().all(free),
+        _ => free(target),
+    }
+}
+
 fn equivalent(types: &Types, from: &VarData, to: &VarData, kind: BoundKind) -> bool {
     ALL_BOUNDS.iter().all(|&k| {
         let skip = |b: &Type, at: BoundKind, v: InferVar| k == at && *b == Type::Infer(v);
@@ -812,9 +827,10 @@ impl InferenceContext {
         *vars = out;
     }
 
-    pub(crate) fn keep_reachable(&self, root: &Type) {
+    pub(crate) fn keep_reachable(&self, root: &Type, target: &Type) {
         let mut vars = self.vars.borrow_mut();
-        if vars.len() < 2 {
+        let captured = |d: &VarData| d.kind == VarKind::Captured;
+        if vars.len() < 2 || !accepts_any(target) && vars.iter().any(captured) {
             return;
         }
         let mut reached: Vec<InferVar> = Vec::new();

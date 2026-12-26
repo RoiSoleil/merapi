@@ -3355,7 +3355,7 @@ impl Types<'_> {
             let mut unsolved_params = 0;
             let mut reduced = false;
             if should_propagate && !self.ecj && mode == DeferredMode::Speculative {
-                nested.keep_reachable(&mt.ret);
+                nested.keep_reachable(&mt.ret, formal);
             } else if should_propagate && !self.ecj {
                 let roots: Vec<InferVar> = pending
                     .iter()

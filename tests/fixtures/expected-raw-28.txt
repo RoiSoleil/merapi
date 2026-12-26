@@ -505,6 +505,7 @@ basic/var-locals
 basic/var-projection
 basic/var-type-name-below-source-10
 basic/var-upward-recursive-capture
+basic/varargs-captured-inference
 basic/void-lambda-nested-call-thrown
 basic/wildcard-captured-upper-bound
 basic/wildcard-formal-bound
