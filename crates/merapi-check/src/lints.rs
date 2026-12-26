@@ -943,6 +943,7 @@ impl Attr<'_, '_> {
                         element = (*e).clone();
                     }
                     if !element.is_primitive()
+                        && !crate::enter::is_erroneous_type(self.model(), &element)
                         && !self.serializable(&element, "java/io/Serializable")
                     {
                         let shown = self.display(&element);
