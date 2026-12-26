@@ -459,6 +459,7 @@ basic/switch-map-name
 basic/switch-result-constant-type
 basic/switch-string
 basic/switch-type-variable-unboxing
+basic/switch-yield-captured
 basic/switch-yield-cast
 basic/synchronized
 basic/throw-captured-unchecked

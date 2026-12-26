@@ -10937,7 +10937,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn with_cached_capture(&mut self, mut e: Expr, target: &Type) -> Expr {
+    pub(crate) fn with_cached_capture(&mut self, mut e: Expr, target: &Type) -> Expr {
         if !self.cx.sources.options.ecj.active && crate::infer::capture_identity(&e.ty) {
             return e;
         }
