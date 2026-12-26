@@ -2624,7 +2624,7 @@ impl Attr<'_, '_> {
         }
     }
 
-    fn is_enum_class(&self, class: ClassId) -> bool {
+    pub(crate) fn is_enum_class(&self, class: ClassId) -> bool {
         let info = self.model().complete(class);
         info.is_ok_and(|i| i.flags.contains(merapi_model::Flags::ENUM))
     }

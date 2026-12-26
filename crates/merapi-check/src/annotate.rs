@@ -1219,7 +1219,10 @@ impl Attr<'_, '_> {
                     .ok()
                     .flatten()
                     .and_then(|f| self.model().field(f))
-                    .is_some_and(|f| f.flags.contains(Flags::ENUM))
+                    .is_some_and(|f| match self.syms().ecj {
+                        true => self.is_enum_class(field.owner),
+                        false => f.flags.contains(Flags::ENUM),
+                    })
             {
                 return Some(AValue::Enum {
                     ty: field.owner,
@@ -4176,8 +4179,8 @@ fn ecj_missing_targets(container: &TargetSet<'_>, contained: &TargetSet<'_>) -> 
         "RECORD_COMPONENT",
     ];
     let has = |set: &TargetSet<'_>, target: &str| match set {
-        TargetSet::Explicit(list) if !list.is_empty() => list.iter().any(|t| t.as_str() == target),
-        _ => target != "TYPE_USE",
+        TargetSet::Explicit(list) => list.iter().any(|t| t.as_str() == target),
+        TargetSet::Default => target != "TYPE_USE",
     };
     TARGETS
         .into_iter()

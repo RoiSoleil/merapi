@@ -28130,3 +28130,30 @@ fn ecj_tolerated_conditions_do_not_initialize() {
         assert_eq!(found, expected, "{statement}");
     }
 }
+
+#[test]
+fn ecj_enum_values_and_container_targets() {
+    assert_ecj_errors(
+        &["-21"],
+        &[
+            (
+                "enum E { X; static final E Y = X; } @interface A { E value(); } @A(E.Y) class Main { }",
+                &[],
+            ),
+            (
+                "enum E { X } class K { static final E Y = E.X; } @interface A { E value(); } @A(K.Y) class Main { }",
+                &["The value for annotation attribute A.value must be an enum constant expression"],
+            ),
+            (
+                "import java.lang.annotation.*; @Repeatable(C.class) @Target({}) @interface A { } @interface C { A[] value(); }",
+                &[
+                    "The container annotation type @C is allowed at targets where the repeatable annotation type @A is not: TYPE, FIELD, METHOD, PARAMETER, CONSTRUCTOR, LOCAL_VARIABLE, ANNOTATION_TYPE, PACKAGE, TYPE_PARAMETER, MODULE, RECORD_COMPONENT",
+                ],
+            ),
+            (
+                "import java.lang.annotation.*; @Repeatable(C.class) @Target({}) @interface A { } @Target({}) @interface C { A[] value(); }",
+                &[],
+            ),
+        ],
+    );
+}
