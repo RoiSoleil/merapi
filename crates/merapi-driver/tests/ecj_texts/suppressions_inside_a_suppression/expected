@@ -1,0 +1,38 @@
+true
+----------
+1. WARNING in A.java (at line 4)
+	@SuppressWarnings({ "unchecked", "varargs" })
+	                    ^^^^^^^^^^^
+Unnecessary @SuppressWarnings("unchecked")
+----------
+2. WARNING in A.java (at line 4)
+	@SuppressWarnings({ "unchecked", "varargs" })
+	                                 ^^^^^^^^^
+Unsupported @SuppressWarnings("varargs")
+----------
+3. WARNING in A.java (at line 9)
+	@SuppressWarnings("unchecked")
+	                  ^^^^^^^^^^^
+Unnecessary @SuppressWarnings("unchecked")
+----------
+4. WARNING in A.java (at line 11)
+	@SuppressWarnings("unchecked")
+	                  ^^^^^^^^^^^
+Unnecessary @SuppressWarnings("unchecked")
+----------
+5. WARNING in A.java (at line 15)
+	@SuppressWarnings("rawtypes")
+	                  ^^^^^^^^^^
+Unnecessary @SuppressWarnings("rawtypes")
+----------
+6. WARNING in A.java (at line 18)
+	@SuppressWarnings({ "unchecked", "unused" })
+	                    ^^^^^^^^^^^
+Unnecessary @SuppressWarnings("unchecked")
+----------
+7. INFO in A.java (at line 20)
+	@SuppressWarnings("unused")
+	                  ^^^^^^^^
+At least one of the problems in category 'unused' is not analysed due to a compiler option being ignored
+----------
+7 problems (0 errors, 6 warnings, 1 info)

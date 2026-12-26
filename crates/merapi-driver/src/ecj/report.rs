@@ -335,6 +335,9 @@ impl EcjReport {
                     matched = true;
                 }
             }
+            if matched {
+                break;
+            }
         }
         matched
     }
