@@ -1,0 +1,33 @@
+true
+----------
+1. WARNING in A.java (at line 25)
+	<T> void m(T t) {
+	 ^
+The type parameter T is hiding the type T
+----------
+2. WARNING in A.java (at line 32)
+	<T> void i(T t) {
+	 ^
+The type parameter T is hiding the type T
+----------
+3. WARNING in A.java (at line 37)
+	<U> void q() {
+	 ^
+The type parameter U is hiding the type U
+----------
+4. WARNING in A.java (at line 37)
+	<U> void q() {
+	         ^^^
+The method q() from the type L is never used locally
+----------
+5. WARNING in A.java (at line 40)
+	<T> void r() {
+	 ^
+The type parameter T is hiding the type T
+----------
+6. WARNING in A.java (at line 40)
+	<T> void r() {
+	         ^^^
+The method r() from the type L is never used locally
+----------
+6 problems (6 warnings)

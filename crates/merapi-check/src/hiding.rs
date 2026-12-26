@@ -267,7 +267,7 @@ fn check_params(
         let hidden = match cx.scope.lookup_type_in_scope(&name, decl) {
             Lookup::Found(c) if implicit_class(cx.sources, c) => continue,
             Lookup::Found(c) => short.short_class(c),
-            Lookup::TypeVar(v, _) if !static_context => short.type_var_name(v),
+            Lookup::TypeVar(v, false) if !static_context => short.type_var_name(v),
             _ => continue,
         };
         cx.sources.ecj_warn(
