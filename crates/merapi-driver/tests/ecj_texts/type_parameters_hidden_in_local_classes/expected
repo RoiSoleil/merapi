@@ -1,0 +1,368 @@
+true
+----------
+1. WARNING in A.java (at line 3)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+2. WARNING in A.java (at line 3)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+3. WARNING in A.java (at line 9)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+4. WARNING in A.java (at line 9)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+5. WARNING in A.java (at line 15)
+	class L {
+	      ^
+The type L is never used locally
+----------
+6. WARNING in A.java (at line 16)
+	<X> void q() {
+	 ^
+The type parameter X is hiding the type X
+----------
+7. WARNING in A.java (at line 16)
+	<X> void q() {
+	         ^^^
+The method q() from the type L is never used locally
+----------
+8. WARNING in A.java (at line 23)
+	class L {
+	      ^
+The type L is never used locally
+----------
+9. WARNING in A.java (at line 24)
+	<X> void q() {
+	 ^
+The type parameter X is hiding the type X
+----------
+10. WARNING in A.java (at line 24)
+	<X> void q() {
+	         ^^^
+The method q() from the type L is never used locally
+----------
+11. WARNING in A.java (at line 26)
+	static <X> void r() {
+	                ^^^
+The method r() from the type L is never used locally
+----------
+12. WARNING in A.java (at line 33)
+	record R<X>() {
+	       ^
+The type R<X> is never used locally
+----------
+13. WARNING in A.java (at line 35)
+	interface I4<X> {
+	          ^^
+The type I4<X> is never used locally
+----------
+14. WARNING in A.java (at line 37)
+	enum E {
+	     ^
+The type E is never used locally
+----------
+15. WARNING in A.java (at line 39)
+	<X> void z() {
+	         ^^^
+The method z() from the type E is never used locally
+----------
+16. WARNING in A.java (at line 46)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+17. WARNING in A.java (at line 50)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+18. WARNING in A.java (at line 50)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+19. WARNING in A.java (at line 55)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+20. WARNING in A.java (at line 56)
+	<X> void q() {
+	 ^
+The type parameter X is hiding the type X
+----------
+21. WARNING in A.java (at line 56)
+	<X> void q() {
+	         ^^^
+The method q() from the type L<X> is never used locally
+----------
+22. WARNING in A.java (at line 64)
+	Runnable r = () -> {
+	         ^
+The value of the local variable r is not used
+----------
+23. WARNING in A.java (at line 65)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+24. WARNING in A.java (at line 65)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+25. WARNING in A.java (at line 69)
+	<X> void z() {
+	 ^
+The type parameter X is hiding the type X
+----------
+26. WARNING in A.java (at line 69)
+	<X> void z() {
+	         ^^^
+The method z() from the type new Object(){} is never used locally
+----------
+27. WARNING in A.java (at line 70)
+	class K<X> {
+	      ^
+The type K<X> is never used locally
+----------
+28. WARNING in A.java (at line 70)
+	class K<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+29. WARNING in A.java (at line 77)
+	<X> N7() {
+	 ^
+The type parameter X is hiding the type X
+----------
+30. WARNING in A.java (at line 78)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+31. WARNING in A.java (at line 78)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+32. WARNING in A.java (at line 82)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+33. WARNING in A.java (at line 86)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+34. WARNING in A.java (at line 86)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+35. WARNING in A.java (at line 90)
+	<X> void m() {
+	 ^
+The type parameter X is hiding the type X
+----------
+36. WARNING in A.java (at line 90)
+	<X> void m() {
+	         ^^^
+The method m() from the type new Object(){} is never used locally
+----------
+37. WARNING in A.java (at line 94)
+	<X> void m() {
+	         ^^^
+The method m() from the type new Object(){} is never used locally
+----------
+38. WARNING in A.java (at line 101)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+39. WARNING in A.java (at line 101)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+40. WARNING in A.java (at line 105)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+41. WARNING in A.java (at line 105)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+42. WARNING in A.java (at line 106)
+	class M<X> {
+	      ^
+The type L<X>.M<X> is never used locally
+----------
+43. WARNING in A.java (at line 106)
+	class M<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+44. WARNING in A.java (at line 114)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+45. WARNING in A.java (at line 116)
+	class K9<Y> {
+	      ^^
+The type K9<Y> is never used locally
+----------
+46. WARNING in A.java (at line 116)
+	class K9<Y> {
+	         ^
+The type parameter Y is hiding the type Y
+----------
+47. WARNING in A.java (at line 118)
+	class J9 {
+	      ^^
+The type J9 is never used locally
+----------
+48. WARNING in A.java (at line 119)
+	<X, Y> void w() {
+	    ^
+The type parameter Y is hiding the type Y
+----------
+49. WARNING in A.java (at line 119)
+	<X, Y> void w() {
+	            ^^^
+The method w() from the type J9 is never used locally
+----------
+50. WARNING in A.java (at line 123)
+	class I9<X> {
+	         ^
+The type parameter X is hiding the type X
+----------
+51. WARNING in A.java (at line 124)
+	<X> void a() {
+	 ^
+The type parameter X is hiding the type X
+----------
+52. WARNING in A.java (at line 132)
+	class L {
+	      ^
+The type L is never used locally
+----------
+53. WARNING in A.java (at line 133)
+	void i() {
+	     ^^^
+The method i() from the type L is never used locally
+----------
+54. WARNING in A.java (at line 134)
+	class M<X> {
+	      ^
+The type M<X> is never used locally
+----------
+55. WARNING in A.java (at line 134)
+	class M<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+56. WARNING in A.java (at line 137)
+	static void j() {
+	            ^^^
+The method j() from the type L is never used locally
+----------
+57. WARNING in A.java (at line 138)
+	class M<X> {
+	      ^
+The type M<X> is never used locally
+----------
+58. WARNING in A.java (at line 141)
+	static class D {
+	             ^
+The type L.D is never used locally
+----------
+59. WARNING in A.java (at line 142)
+	void k() {
+	     ^^^
+The method k() from the type L.D is never used locally
+----------
+60. WARNING in A.java (at line 143)
+	class M<X> {
+	      ^
+The type M<X> is never used locally
+----------
+61. WARNING in A.java (at line 151)
+	default <X> void m() {
+	         ^
+The type parameter X is hiding the type X
+----------
+62. WARNING in A.java (at line 152)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+63. WARNING in A.java (at line 152)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+64. WARNING in A.java (at line 156)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+65. WARNING in A.java (at line 156)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+66. WARNING in A.java (at line 162)
+	<X> void z();
+	 ^
+The type parameter X is hiding the type X
+----------
+67. WARNING in A.java (at line 166)
+	<X> void m() {
+	 ^
+The type parameter X is hiding the type X
+----------
+68. WARNING in A.java (at line 167)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+69. WARNING in A.java (at line 167)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+70. WARNING in A.java (at line 171)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+71. WARNING in A.java (at line 171)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+72. WARNING in A.java (at line 175)
+	class L<X> {
+	      ^
+The type L<X> is never used locally
+----------
+73. WARNING in A.java (at line 175)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+73 problems (73 warnings)

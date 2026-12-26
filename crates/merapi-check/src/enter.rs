@@ -10136,9 +10136,9 @@ impl TypeScope<'_> {
         crossed: bool,
     ) -> Option<Lookup> {
         let method = method_declaring_var(body, name)?;
-        if !crossed {
-            let var = self.vars.iter().rev().find(|(n, _, c)| !*c && *n == sym);
-            return var.map(|(_, v, _)| Lookup::TypeVar(*v, false));
+        let var = self.vars.iter().rev().find(|(n, _, c)| !*c && *n == sym);
+        if let Some((_, v, _)) = var.filter(|_| !crossed) {
+            return Some(Lookup::TypeVar(*v, false));
         }
         let owner = method
             .ancestors()
