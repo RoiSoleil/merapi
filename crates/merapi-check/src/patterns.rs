@@ -939,7 +939,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let v = self.value(&e);
         let expr_ty = v.ty.clone();
-        let uncaptured = self.uncaptured_value(&v);
+        let uncaptured = self.uncaptured_operand(&v);
         let removed = self.primitive_patterns_removed();
         if expr_ty.is_primitive() && !removed {
             if !self.syms().ecj {

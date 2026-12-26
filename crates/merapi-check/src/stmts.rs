@@ -196,7 +196,11 @@ impl Attr<'_, '_> {
                                         self.error(messages::CANT_INFER_NULL, at, &[name]);
                                         (Type::Error, v)
                                     } else {
-                                        (v.ty.clone(), v)
+                                        let ty = match self.syms().ecj {
+                                            true => v.ty.clone(),
+                                            false => self.inferred_local_type(&v, &v.ty),
+                                        };
+                                        (ty, v)
                                     }
                                 }
                                 None => (Type::Error, Expr::error(name_pos)),

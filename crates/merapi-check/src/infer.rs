@@ -1018,6 +1018,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.captured_as_is(e)
     }
 
+    pub(crate) fn uncaptured_operand(&self, e: &Expr) -> bool {
+        self.uncaptured_value(e)
+            || !self.syms().ecj && matches!(e.kind, ExprKind::ArrayElement { .. })
+    }
+
     #[cold]
     fn captured_as_is(&self, e: &Expr) -> bool {
         let key = (e.pos, crate::mref::CAPTURE_ARG, e.ty.clone());

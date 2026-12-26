@@ -120,6 +120,9 @@ basic/enum-switch-in-constant-body
 basic/enum-switch-label-order
 basic/enum-values-name-conflict
 basic/erasure-cast-protected-from-inner
+basic/exhaustive-component-type-arguments
+basic/exhaustive-deep-hierarchy
+basic/exhaustive-joined-selector
 basic/exhaustive-nested-record-patterns
 basic/explicit-type-arg-class-bound
 basic/expression-lambda-return-line
@@ -402,6 +405,7 @@ basic/record-pattern-captured-array
 basic/record-pattern-captured-selector
 basic/record-pattern-free-type-params
 basic/record-pattern-generic-components
+basic/record-pattern-inferred-selector
 basic/record-pattern-int-components
 basic/record-pattern-joined-selector
 basic/record-pattern-type-var-bound
@@ -415,6 +419,7 @@ basic/review-intersection-qualified-this
 basic/sealed-classes
 basic/sealed-implicit-nested
 basic/sealed-switch-type-variable-intersection
+basic/sealed-wildcard-components
 basic/serializable-access-warnings
 basic/serializable-lambda-collisions
 basic/serializable-lambda-many
@@ -932,6 +937,8 @@ errors/erroneous-superclass-ctor
 errors/exceptions
 errors/exceptions-ctors
 errors/exceptions-init
+errors/exhaustive-component-type-arguments
+errors/exhaustive-joined-selector
 errors/exhaustivity-max-base-checks-zero
 errors/expected-identifier-raw
 errors/explicit-lambda-implicit-returns

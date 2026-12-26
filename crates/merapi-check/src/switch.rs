@@ -758,7 +758,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         );
         let syms = self.syms();
         let seltype = selector.ty.clone();
-        let uncaptured = self.uncaptured_value(&selector);
+        let uncaptured = self.uncaptured_operand(&selector);
         let sel_prim = match &seltype {
             Type::Primitive(p) => Some(*p),
             t => syms.unboxed(t),
@@ -1254,7 +1254,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             && (expression || needs_exhaustive || error_primitive_patterns)
             && (kind != SelKind::Error || error_primitive)
         {
-            let (ok, m) = self.exhausts(&seltype, &cases, boolean_switch && !error_primitive);
+            let boolean = boolean_switch && !error_primitive;
+            let (ok, m) = self.exhausts(&seltype, uncaptured, &cases, boolean);
             exhaustive = ok;
             if !ok
                 && self.cx.sources.options.ecj.active

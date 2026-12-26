@@ -8,7 +8,7 @@ use crate::ir::*;
 const DIAMOND_HIERARCHIES_SINCE: u32 = 26;
 const COVERED_PERMITTED_SINCE: u32 = 27;
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Debug)]
 enum Pd {
     Binding(Type),
     Record {
@@ -17,6 +17,23 @@ enum Pd {
         comps: Vec<Type>,
         nested: Vec<Pd>,
     },
+}
+
+impl PartialEq for Pd {
+    fn eq(&self, other: &Pd) -> bool {
+        match (self, other) {
+            (Pd::Binding(a), Pd::Binding(b)) => a == b,
+            (
+                Pd::Record { class, nested, .. },
+                Pd::Record {
+                    class: other_class,
+                    nested: other_nested,
+                    ..
+                },
+            ) => class == other_class && nested == other_nested,
+            _ => false,
+        }
+    }
 }
 
 fn set_eq(a: &[Pd], b: &[Pd]) -> bool {
@@ -33,9 +50,15 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn exhausts(
         &mut self,
         seltype: &Type,
+        uncaptured: bool,
         cases: &[Case],
         boolean_switch: bool,
     ) -> (bool, Vec<String>) {
+        let captured = match self.types().mt {
+            Some(mt) if !self.syms().ecj && !uncaptured => mt.capture(seltype),
+            _ => seltype.clone(),
+        };
+        let seltype = &captured;
         let mut patterns: Vec<Pd> = Vec::new();
         let mut enums: Vec<(ClassId, Vec<Symbol>)> = Vec::new();
         let mut booleans = vec![0, 1];
@@ -194,10 +217,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             PatternKind::Any => Pd::Binding(self.erased(sel)),
             PatternKind::Record { record, components } => {
-                let comps: Vec<Type> = components.iter().map(|c| self.erased(&c.ty)).collect();
+                let erased: Vec<Type> = components.iter().map(|c| self.erased(&c.ty)).collect();
                 let nested = components
                     .iter()
-                    .zip(comps.iter())
+                    .zip(erased.iter())
                     .map(|(c, t)| match (t, &c.pattern.ty) {
                         (Type::Primitive(from), Type::Primitive(to))
                             if self.syms().ecj && crate::types::prim_widens(*from, *to) =>
@@ -210,10 +233,38 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Pd::Record {
                     class: *record,
                     ty: self.erased(&p.ty),
-                    comps,
+                    comps: match self.syms().ecj {
+                        true => erased,
+                        false => self.instantiated_components(&p.ty, *record, components),
+                    },
                     nested,
                 }
             }
+        }
+    }
+
+    fn instantiated_components(
+        &self,
+        ty: &Type,
+        record: ClassId,
+        components: &[RecordComponentPattern],
+    ) -> Vec<Type> {
+        match (self.types().mt, self.model().complete(record)) {
+            (Some(mt), Ok(info)) if info.record_components.len() == components.len() => info
+                .record_components
+                .iter()
+                .map(|c| {
+                    let found = mt.member_type_of(ty, record, &c.ty, false);
+                    match (&found, &c.ty) {
+                        (Type::Wildcard(w), Type::TypeVar(v)) => match &**w {
+                            merapi_model::Wildcard::Extends(b) => b.clone(),
+                            _ => mt.type_var_upper(*v),
+                        },
+                        _ => found,
+                    }
+                })
+                .collect(),
+            _ => components.iter().map(|c| c.ty.clone()).collect(),
         }
     }
 
@@ -719,13 +770,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let mut combos: Vec<Vec<Type>> = vec![Vec::new()];
         for comp in &comps {
-            let options: Vec<Type> = match comp.class_id() {
+            let erased = self.erased(comp);
+            let options: Vec<Type> = match erased.class_id() {
                 Some(cc) if self.is_sealed_abstract(cc) => self
                     .leaf_permitted(comp, comp)
                     .into_iter()
                     .map(Type::class)
                     .collect(),
-                _ => vec![comp.clone()],
+                _ => vec![erased],
             };
             let mut next = Vec::new();
             for existing in &combos {
@@ -768,7 +820,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         loop {
             let mut changed = false;
             'outer: for col in 0..comps.len() {
-                let leaves: Vec<Type> = match comps[col].class_id() {
+                let erased = self.erased(&comps[col]);
+                let leaves: Vec<Type> = match erased.class_id() {
                     Some(cc) if self.is_sealed_abstract(cc) => self
                         .leaf_permitted(&comps[col], &comps[col])
                         .into_iter()
@@ -797,7 +850,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     if covered && group.len() > 1 {
                         let mut merged = combos[i].clone();
                         if let Pd::Record { nested, .. } = &mut merged {
-                            nested[col] = Pd::Binding(comps[col].clone());
+                            nested[col] = Pd::Binding(erased);
                         }
                         let mut next: Vec<Pd> = Vec::new();
                         for (j, c) in combos.iter().enumerate() {

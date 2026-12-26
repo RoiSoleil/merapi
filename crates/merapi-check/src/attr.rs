@@ -2564,7 +2564,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     self.error(messages::CANT_INFER_NULL, at, &[name.to_string()]);
                                     (Type::Error, Some(v))
                                 }
-                                ty => (self.upward(ty), Some(v)),
+                                ty => (self.inferred_local_type(&v, ty), Some(v)),
                             }
                         }
                     }
@@ -4955,6 +4955,26 @@ impl Attr<'_, '_> {
             return self.syms().object_type();
         }
         self.upward_type(t)
+    }
+
+    pub(crate) fn inferred_local_type(&self, v: &Expr, t: &Type) -> Type {
+        let wild = matches!(t, Type::Class(_)) && !crate::infer::capture_identity(t);
+        let mt = self.types().mt.filter(|_| wild && !self.syms().ecj);
+        let Some(mt) = mt.filter(|_| !self.uncaptured_operand(v)) else {
+            return self.upward(t);
+        };
+        let captured = mt.capture(t);
+        let fresh: Vec<Type> = match (&captured, t) {
+            (Type::Class(c), Type::Class(w)) => {
+                let pairs = c.args.iter().zip(w.args.iter());
+                pairs
+                    .filter(|(a, b)| a != b)
+                    .map(|(a, _)| a.clone())
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        self.upward(&mt.upward(&captured, &fresh))
     }
 
     pub(crate) fn upward_type(&self, t: &Type) -> Type {
