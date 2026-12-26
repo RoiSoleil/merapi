@@ -186,6 +186,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         a.scopes = self.scopes.clone();
         a.ret = self.ret.clone();
         a.owner = self.owner.clone();
+        a.untyped_vars = self.untyped_vars.clone();
         a.targets = self.targets.clone();
         a.in_ctor = self.in_ctor;
         a.lambda_in_ctor = self.lambda_in_ctor;

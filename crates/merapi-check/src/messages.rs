@@ -571,6 +571,14 @@ pub const CANT_INFER_ARRAY_INITIALIZER: MessageKey = MessageKey {
     raw: "compiler.err.cant.infer.local.var.type: {0}, (compiler.misc.local.array.missing.target)",
 };
 
+pub const CANT_INFER_SELF_REF: MessageKey = MessageKey {
+    code: "M3210",
+    merapi: "cannot infer the type of `{0}` from itself",
+    javac: "cannot infer type for local variable {0}\n  (cannot use 'var' on self-referencing variable)",
+    ecj: "Cannot use 'var' on self-referencing variable",
+    raw: "compiler.err.cant.infer.local.var.type: {0}, (compiler.misc.local.self.ref)",
+};
+
 pub const CANT_INFER_NO_INIT: MessageKey = MessageKey {
     code: "M2037",
     merapi: "`var` requires an initializer for `{0}`",

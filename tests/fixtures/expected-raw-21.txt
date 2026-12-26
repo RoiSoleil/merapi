@@ -1313,6 +1313,7 @@ errors/values-as-assignment-targets
 errors/var-below-source-10
 errors/var-decl-not-allowed
 errors/var-lambda-parameter-release8
+errors/var-own-initializer
 errors/var-top-level-pattern
 errors/var-upward-recursive-capture
 errors/varargs-longer-signature

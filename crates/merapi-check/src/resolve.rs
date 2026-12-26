@@ -1532,6 +1532,10 @@ impl Attr<'_, '_> {
         if let Some(id) = self.lookup_local(sym) {
             return Resolved::Value(self.local_expr(id, pos));
         }
+        if let Some(at) = self.untyped_var(sym) {
+            self.error(messages::CANT_INFER_SELF_REF, at, &[name.to_string()]);
+            return Resolved::Error;
+        }
         let at = self.span_at(pos, node);
         let kind = self.simple_field_problem_kind(node);
         let model = self.model();

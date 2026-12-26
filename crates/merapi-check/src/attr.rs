@@ -257,6 +257,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) ecj_missing_ctor: Option<(Span, crate::expr::MissingKind, Vec<Option<String>>)>,
     pub(crate) anon_created: Option<Type>,
     pub(crate) lambda_is_argument: bool,
+    pub(crate) untyped_vars: Vec<(Symbol, Span)>,
     pub(crate) explicit_mismatch: Option<(ast::LambdaExpr, Type, Type, usize)>,
     pub(crate) missing_lookup: Option<(usize, MissingLookup)>,
     pub(crate) erroneous_calls: Vec<TextRange>,
@@ -525,6 +526,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             suppress_ctor_errors: false,
             anon_created: None,
             lambda_is_argument: false,
+            untyped_vars: Vec::new(),
             explicit_mismatch: None,
             missing_lookup: None,
             erroneous_calls: Vec::new(),
@@ -795,6 +797,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             self.already_defined(key, at, name.as_str());
         }
+        if let Some(at) = at.filter(|_| !unnamed && self.untyped_var(name).is_some()) {
+            let key = match info.kind {
+                VarKind::Param => messages::ALREADY_DEFINED_PARAMETER,
+                _ => messages::ALREADY_DEFINED_LOCAL,
+            };
+            self.already_defined(key, at, name.as_str());
+        }
         let id = LocalId(self.locals.len() as u32);
         self.locals.push(LocalVar {
             name,
@@ -834,6 +843,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             kind: VarKind::Local,
         });
         id
+    }
+
+    pub(crate) fn untyped_var(&self, name: Symbol) -> Option<Span> {
+        let mut vars = self.untyped_vars.iter().filter(|_| !self.syms().ecj);
+        vars.find(|(var, _)| *var == name).map(|(_, at)| *at)
     }
 
     pub(crate) fn lookup_local(&self, name: Symbol) -> Option<LocalId> {
@@ -2380,7 +2394,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                             (Type::Error, None)
                         } else {
                             let from = self.diags.len();
+                            self.untyped_vars.push((name, at));
                             let v = self.value(e);
+                            self.untyped_vars.pop();
                             if v.is_error() && !self.syms().ecj {
                                 self.untargeted_variable(from, at, name);
                             }
