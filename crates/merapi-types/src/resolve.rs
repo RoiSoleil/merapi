@@ -56,6 +56,26 @@ thread_local! {
     static POSTPONED_NESTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+fn parameterized(args: &[ArgType<'_>]) -> Vec<(usize, Type)> {
+    args.iter()
+        .enumerate()
+        .filter_map(|(i, a)| match a {
+            ArgType::Standalone(t @ (Type::Class(_) | Type::Array(_))) if has_type_args(t) => {
+                Some((i, t.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn has_type_args(t: &Type) -> bool {
+    match t {
+        Type::Class(c) => !c.args.is_empty(),
+        Type::Array(e) => has_type_args(e),
+        _ => false,
+    }
+}
+
 fn complete_nested(
     types: &Types,
     ic: &InferenceContext,
@@ -1045,6 +1065,7 @@ pub struct Instantiated {
     pub phase: Phase,
     pub logged_target: Option<Option<Type>>,
     pub propagated: bool,
+    pub unsolved_params: u64,
 }
 
 impl Instantiated {
@@ -1068,7 +1089,9 @@ enum PolyRecord<'d> {
     Propagated {
         partial: Rc<PartialCall<'d>>,
         mt: MethodType,
-        vars: Vec<Type>,
+        nested: Rc<InferenceContext>,
+        reduced: bool,
+        unsolved_params: u64,
     },
     Solved(Instantiated),
 }
@@ -1083,6 +1106,7 @@ pub(crate) enum NestedPoly {
         phase: Phase,
         poly: Vec<Option<NestedPoly>>,
         captured_ret: Option<(Type, Type)>,
+        unsolved_params: u64,
     },
     Solved(Instantiated),
 }
@@ -1091,7 +1115,13 @@ impl PolyRecord<'_> {
     fn detach(&self) -> NestedPoly {
         match self {
             PolyRecord::Solved(i) => NestedPoly::Solved(i.clone()),
-            PolyRecord::Propagated { partial, mt, .. } => NestedPoly::Propagated {
+            PolyRecord::Propagated {
+                partial,
+                mt,
+                unsolved_params,
+                ..
+            } => NestedPoly::Propagated {
+                unsolved_params: *unsolved_params,
                 method: partial.method,
                 mt: mt.clone(),
                 ivars: partial.ivars.clone(),
@@ -1119,6 +1149,7 @@ pub struct PartialCall<'d> {
     phase: Phase,
     poly: Vec<Option<PolyRecord<'d>>>,
     nodes: Vec<DeferredNode<'d>>,
+    standalone: Vec<(usize, Type)>,
     captured_ret: CaptureCache,
     key: std::cell::Cell<Option<u32>>,
 }
@@ -1429,6 +1460,22 @@ impl Types<'_> {
             }
         }
         Some(sig)
+    }
+
+    pub(crate) fn declares_bound(&self, var: &Type, bound: &Type) -> Option<bool> {
+        let Type::TypeVar(v) = var else {
+            return None;
+        };
+        let info = self.model.type_var_info(*v)?;
+        let implicit = info.bounds().next().is_none() && *bound == self.object_type();
+        if !implicit && !info.bounds().any(|b| b == bound) {
+            return None;
+        }
+        let class = match info.owner {
+            TypeVarOwner::Class(c) => c,
+            TypeVarOwner::Method(m) => m.class,
+        };
+        Some(matches!(self.model.source(class), ClassSource::Source(_)))
     }
 
     fn binary_class_throws_var(&self, tv: TypeVarId) -> bool {
@@ -1810,6 +1857,10 @@ impl Types<'_> {
                     phase,
                     poly,
                     nodes: std::mem::take(&mut nodes),
+                    standalone: match args {
+                        Args::Actual(actuals) if !self.ecj => parameterized(actuals),
+                        _ => Vec::new(),
+                    },
                     captured_ret: Default::default(),
                     key: Default::default(),
                 })));
@@ -1951,7 +2002,7 @@ impl Types<'_> {
                         formal_varargs,
                         strict,
                         &ic,
-                        &[],
+                        &Vec::new,
                         warn,
                     )?;
                 }
@@ -2010,13 +2061,18 @@ impl Types<'_> {
         &self,
         base: &InferenceContext,
         nested: &InferenceContext,
+        own: bool,
     ) -> Vec<Type> {
         let base_vars = self.infer_vars_for_diag(base).unwrap_or_default();
         let keep_captures = base_vars.iter().any(|t| matches!(t, Type::Captured(_)))
             || self.has_wildcard_bound(base);
-        self.infer_vars_for_diag(nested)
-            .unwrap_or_default()
-            .into_iter()
+        let mut vars = nested.inference_vars();
+        if own && let Some(full) = nested.reduced_vars() {
+            vars.retain(|v| !full.contains(v));
+            vars.extend(full);
+        }
+        vars.iter()
+            .map(|t| nested.as_origin_type(self, t))
             .filter(|t| keep_captures || !matches!(t, Type::Captured(_)))
             .collect()
     }
@@ -2080,7 +2136,7 @@ impl Types<'_> {
         formal_varargs: bool,
         strict: bool,
         finish_ic: &InferenceContext,
-        diag_vars: &[Type],
+        diag_vars: &dyn Fn() -> Vec<Type>,
         warn: &mut Warner,
     ) -> Result<(), MethodCheckError> {
         let found_free = crate::types::contains_infer(found);
@@ -2096,10 +2152,11 @@ impl Types<'_> {
         let target = captured.as_ref().unwrap_or(&u);
         self.check_type(target, formal, strict, warn, &[finish_ic])
             .map_err(|detail| {
+                let diag_vars = diag_vars();
                 let infer_vars = if diag_vars.is_empty() {
                     self.infer_vars_for_diag(finish_ic)
                 } else {
-                    Some(diag_vars.to_vec())
+                    Some(diag_vars)
                 };
                 if formal_varargs {
                     MethodCheckError::VarargsMismatch { infer_vars, detail }
@@ -2127,6 +2184,8 @@ impl Types<'_> {
         if mode == DeferredMode::Speculative || self.ecj || poly.iter().all(|r| r.is_none()) {
             return Ok(());
         }
+        ic.finish_minimized(self)
+            .map_err(MethodCheckError::Inference)?;
         let params: Vec<Type> = ic.as_inst_types(self, &mt.params).into_iter().collect();
         let strict = !phase.boxing();
         let use_varargs = phase.varargs() && sig_varargs;
@@ -2144,7 +2203,7 @@ impl Types<'_> {
                 formal_varargs,
                 strict,
                 ic,
-                &[],
+                &Vec::new,
                 warn,
             )?;
         }
@@ -2159,7 +2218,7 @@ impl Types<'_> {
         formal_varargs: bool,
         strict: bool,
         finish_ic: &InferenceContext,
-        diag_vars: &[Type],
+        diag_vars: &dyn Fn() -> Vec<Type>,
         warn: &mut Warner,
     ) -> Result<(), MethodCheckError> {
         let finished = match rec {
@@ -2168,11 +2227,13 @@ impl Types<'_> {
                 self.finish_poly(rec, finish_ic, &finish_ic.instantiations())
             }
         };
-        let (phase, child_diag) = match rec {
-            PolyRecord::Propagated { partial, vars, .. } => (partial.phase, vars.clone()),
-            PolyRecord::Solved(inst) => (inst.phase, self.instantiated_diag_vars(inst)),
+        let phase = match rec {
+            PolyRecord::Propagated { partial, .. } => partial.phase,
+            PolyRecord::Solved(inst) => inst.phase,
         };
-        let current_diag = Self::merge_diag_vars(diag_vars, &child_diag);
+        let current_diag =
+            || Self::merge_diag_vars(&diag_vars(), &self.record_diag_vars(rec, false));
+        let child_diag = || self.record_diag_vars(rec, true);
         let found = finished.method_type.ret.clone();
         self.check_poly_found(
             &found,
@@ -2185,6 +2246,22 @@ impl Types<'_> {
         )?;
         match rec {
             PolyRecord::Propagated { partial, .. } => {
+                for (i, found) in &partial.standalone {
+                    let Some((formal, varargs)) =
+                        self.poly_formal_at(&finished.method_type.params, finished.varargs, *i)
+                    else {
+                        continue;
+                    };
+                    self.check_poly_found(
+                        found,
+                        &formal,
+                        varargs,
+                        !phase.boxing(),
+                        finish_ic,
+                        &child_diag,
+                        &mut Warner::new(),
+                    )?;
+                }
                 for (i, grand) in partial.poly.iter().enumerate() {
                     let Some(grand) = grand else {
                         continue;
@@ -2230,6 +2307,18 @@ impl Types<'_> {
         Ok(())
     }
 
+    fn record_diag_vars(&self, rec: &PolyRecord, own: bool) -> Vec<Type> {
+        match rec {
+            PolyRecord::Propagated {
+                partial,
+                nested,
+                reduced,
+                ..
+            } => self.propagated_diag_vars(&partial.ic, nested, own && *reduced),
+            PolyRecord::Solved(inst) => self.instantiated_diag_vars(inst),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn check_instantiated_after_solve(
         &self,
@@ -2238,12 +2327,12 @@ impl Types<'_> {
         formal_varargs: bool,
         strict: bool,
         finish_ic: &InferenceContext,
-        diag_vars: &[Type],
+        diag_vars: &dyn Fn() -> Vec<Type>,
         warn: &mut Warner,
     ) -> Result<(), MethodCheckError> {
         let finished = self.apply_ic_to_instantiated(inst, finish_ic);
-        let child_diag = self.instantiated_diag_vars(inst);
-        let current_diag = Self::merge_diag_vars(diag_vars, &child_diag);
+        let child_diag = || self.instantiated_diag_vars(inst);
+        let current_diag = || Self::merge_diag_vars(&diag_vars(), &child_diag());
         let found = finished.method_type.ret.clone();
         self.check_poly_found(
             &found,
@@ -2306,6 +2395,7 @@ impl Types<'_> {
                 phase,
                 poly,
                 captured_ret,
+                unsolved_params,
             } => {
                 let (inst_from, inst_to) = insts;
                 let apply = |t: &Type| self.subst(t, inst_from, inst_to);
@@ -2339,6 +2429,7 @@ impl Types<'_> {
                     phase: *phase,
                     logged_target: None,
                     propagated: true,
+                    unsolved_params: *unsolved_params,
                 }
             }
         }
@@ -3136,6 +3227,7 @@ impl Types<'_> {
                     .collect();
                 ic.solve_vars(self, &vars, warn)
                     .map_err(MethodCheckError::Inference)?;
+                ic.next_stage();
                 if vars.iter().any(|v| ic.instantiation(*v).is_none()) {
                     return Err(MethodCheckError::Inference(InferenceError::NoProgress));
                 }
@@ -3201,7 +3293,7 @@ impl Types<'_> {
                 partial
             }
         };
-        let nested = partial.ic.duplicate();
+        let mut nested = partial.ic.duplicate();
         let recorded = mode != DeferredMode::Speculative;
         let mode = if self.ecj
             && !partial.nodes.is_empty()
@@ -3260,8 +3352,21 @@ impl Types<'_> {
         let mut unchecked = partial.unchecked || own.has_non_silent_unchecked();
         if !unchecked {
             let should_propagate = self.should_propagate(&mt.ret, &ri, &nested);
+            let mut unsolved_params = 0;
+            let mut reduced = false;
             if should_propagate && !self.ecj && mode == DeferredMode::Speculative {
                 nested.keep_reachable(&mt.ret);
+            } else if should_propagate && !self.ecj {
+                let roots: Vec<InferVar> = pending
+                    .iter()
+                    .filter(|n| !n.stuck.is_empty())
+                    .flat_map(|n| n.stuck.iter().chain(&n.deps).copied())
+                    .collect();
+                let formals: Vec<&Type> = pending.iter().map(|n| &n.formal).collect();
+                let count = nested.var_count();
+                nested = nested.minimize(self, &mt.ret, &roots, &formals);
+                reduced = nested.var_count() < count;
+                unsolved_params = nested.unsolved_params(&partial.ivars, &mt.params);
             }
             let new_ret = self
                 .generate_return_constraints(&ri, &mt, &nested, Some(&partial.captured_ret))
@@ -3283,11 +3388,12 @@ impl Types<'_> {
                             .map_err(|e| e.into_detail(self))?,
                     }
                 }
-                let vars = self.propagated_diag_vars(&partial.ic, &nested);
                 let rec = PolyRecord::Propagated {
                     partial: partial.clone(),
                     mt,
-                    vars,
+                    nested: Rc::new(nested),
+                    reduced,
+                    unsolved_params,
                 };
                 if recorded && let (Some(key), Some(o)) = (partial.key.get(), outer.first()) {
                     o.record_nested(key, Arc::new(rec.detach()));
@@ -3368,6 +3474,7 @@ impl Types<'_> {
             phase: partial.phase,
             logged_target: None,
             propagated: false,
+            unsolved_params: 0,
         };
         if recorded && let (Some(key), Some(o)) = (partial.key.get(), outer.first()) {
             o.record_nested(key, Arc::new(NestedPoly::Solved(instantiated.clone())));
@@ -3414,6 +3521,7 @@ impl Types<'_> {
                     phase,
                     logged_target: None,
                     propagated: false,
+                    unsolved_params: 0,
                 }))
             }
             Raw::Done {
@@ -3453,6 +3561,7 @@ impl Types<'_> {
                     phase,
                     logged_target: None,
                     propagated: false,
+                    unsolved_params: 0,
                 }))
             }
             Raw::Propagated {
@@ -3472,6 +3581,7 @@ impl Types<'_> {
                 phase,
                 poly,
                 nodes,
+                standalone: Vec::new(),
                 captured_ret: Default::default(),
                 key: Default::default(),
             })),

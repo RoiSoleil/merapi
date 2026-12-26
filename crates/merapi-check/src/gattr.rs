@@ -432,6 +432,7 @@ impl Attr<'_, '_> {
                 if let Some(p) = p
                     && a.ty.is_reference()
                     && p.is_reference()
+                    && cand.solves_param(i)
                     && self.is_unchecked_conversion(&a.ty, p)
                 {
                     unchecked.push((i, a.ty.clone(), p.clone()));

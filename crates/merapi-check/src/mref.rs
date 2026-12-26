@@ -3339,6 +3339,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             unchecked_targs: false,
             unchecked_infer: false,
             propagated: false,
+            unsolved_params: 0,
             method: Some(method),
             via: None,
             inaccessible: false,

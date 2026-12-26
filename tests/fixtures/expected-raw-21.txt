@@ -296,6 +296,7 @@ basic/nested-generic
 basic/nested-lambdas
 basic/nested-local-anon
 basic/nested-member
+basic/nested-raw-minimized
 basic/nested-release8
 basic/nested-review
 basic/nested-supplier-primitive-target
@@ -480,6 +481,7 @@ basic/type-annotations-references
 basic/type-annotations-resource-foreach
 basic/type-import-on-demand-skips-inherited-types
 basic/unchecked-call-poly-arg
+basic/unchecked-dropped-variable
 basic/unchecked-propagated-call
 basic/underscore-label-release8
 basic/underscore-variable-release8
@@ -1095,6 +1097,8 @@ errors/nested-class-location
 errors/nested-class-named-like-enclosing
 errors/nested-flow
 errors/nested-implicit-lambda-overload
+errors/nested-minimized-beside-lambda
+errors/nested-raw-minimized
 errors/new-with-wildcard-type-arguments
 errors/non-annotation-type-in-body
 errors/non-static

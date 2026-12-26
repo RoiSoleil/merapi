@@ -137,6 +137,7 @@ pub struct Cand {
     pub unchecked_targs: bool,
     pub unchecked_infer: bool,
     pub propagated: bool,
+    pub unsolved_params: u64,
     pub method: Option<MethodId>,
     pub via: Option<ClassId>,
     pub inaccessible: bool,
@@ -239,6 +240,11 @@ impl<'a> IntoIterator for &'a CandidateVec {
 }
 
 impl Cand {
+    pub(crate) fn solves_param(&self, at: usize) -> bool {
+        let at = at.min(self.params.len().saturating_sub(1)).min(63);
+        self.unsolved_params & 1 << at == 0
+    }
+
     pub fn is_static(&self) -> bool {
         self.flags.contains(Flags::STATIC)
     }
@@ -2508,6 +2514,7 @@ impl Attr<'_, '_> {
                 unchecked_targs: false,
                 unchecked_infer: false,
                 propagated: false,
+                unsolved_params: 0,
                 method: None,
                 via: None,
                 inaccessible: false,
@@ -2710,6 +2717,7 @@ impl Attr<'_, '_> {
             unchecked_targs,
             unchecked_infer: false,
             propagated: false,
+            unsolved_params: 0,
             method: None,
             via: None,
             inaccessible: false,

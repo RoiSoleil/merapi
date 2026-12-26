@@ -245,6 +245,7 @@ pub(crate) struct VarData {
     pub(crate) kind: VarKind,
     bounds: [Bounds; 3],
     pub(crate) inst: Option<Type>,
+    stage: u32,
     uppers_checked: bool,
     actions: VecDeque<Action>,
 }
@@ -277,8 +278,56 @@ fn recheck_uppers(vars: &mut [VarData]) {
 
 pub(crate) struct Saved {
     vars: Vec<VarData>,
+    minimized: usize,
     nested: usize,
     mark: usize,
+}
+
+fn equivalent(types: &Types, from: &VarData, to: &VarData, kind: BoundKind) -> bool {
+    ALL_BOUNDS.iter().all(|&k| {
+        let skip = |b: &Type, at: BoundKind, v: InferVar| k == at && *b == Type::Infer(v);
+        let mine = from.bounds(k).iter().filter(|b| !skip(b, kind, to.var));
+        let mut theirs = to
+            .bounds(k)
+            .iter()
+            .filter(|b| !skip(b, kind.complement(), from.var));
+        if mine.clone().count() != theirs.clone().count() {
+            return false;
+        }
+        let same = |a: &Type, b: &Type| same_instance(types, (from, a), (to, b), k);
+        mine.clone().all(|a| theirs.clone().any(|b| same(a, b)))
+            && theirs.all(|b| mine.clone().any(|a| same(a, b)))
+    })
+}
+
+fn same_instance(
+    types: &Types,
+    (from, a): (&VarData, &Type),
+    (to, b): (&VarData, &Type),
+    kind: BoundKind,
+) -> bool {
+    match (a, b) {
+        (Type::Class(x), Type::Class(y)) if x.args.is_empty() && x.outer.is_none() => {
+            a == b
+                && (kind != BoundKind::Upper
+                    || match (
+                        types.declares_bound(&from.origin, a),
+                        types.declares_bound(&to.origin, b),
+                    ) {
+                        (Some(x), Some(y)) => x == y,
+                        _ => true,
+                    })
+                && y.outer.is_none()
+        }
+        (Type::Class(x), Type::Class(y)) => {
+            Arc::ptr_eq(x, y) && !mentions(a, &mut |t| matches!(t, Type::Infer(_)))
+        }
+        (Type::Array(x), Type::Array(y)) => {
+            Arc::ptr_eq(x, y) && !mentions(a, &mut |t| matches!(t, Type::Infer(_)))
+        }
+        (Type::Intersection(x), Type::Intersection(y)) => Arc::ptr_eq(x, y),
+        _ => a == b,
+    }
 }
 
 fn mentions_infer_or_capture(t: &Type) -> bool {
@@ -309,6 +358,20 @@ pub struct InferenceContext {
     cache: RefCell<FxHashMap<(bool, Type, Type), bool>>,
     nested: RefCell<Vec<(u32, Arc<crate::resolve::NestedPoly>)>>,
     nested_mark: std::cell::Cell<usize>,
+    minimized: RefCell<Vec<Rc<Minimized>>>,
+    stage: std::cell::Cell<u32>,
+}
+
+struct Minimized {
+    full: InferenceContext,
+    kept: Vec<(InferVar, Vec<InferVar>)>,
+    unreachable: Vec<InferVar>,
+}
+
+#[derive(Default)]
+struct Reachable {
+    min: Vec<(InferVar, Vec<InferVar>)>,
+    equivalent: Vec<InferVar>,
 }
 
 type IResult<T> = Result<T, InferenceError>;
@@ -322,6 +385,8 @@ impl InferenceContext {
             cache: RefCell::new(FxHashMap::default()),
             nested: RefCell::new(Vec::new()),
             nested_mark: std::cell::Cell::new(0),
+            minimized: RefCell::new(Vec::new()),
+            stage: std::cell::Cell::new(0),
         }
     }
 
@@ -333,6 +398,8 @@ impl InferenceContext {
             cache: RefCell::new(FxHashMap::default()),
             nested: RefCell::new(self.nested_records()),
             nested_mark: std::cell::Cell::new(0),
+            minimized: RefCell::new(self.minimized.borrow().clone()),
+            stage: self.stage.clone(),
         }
     }
 
@@ -443,6 +510,7 @@ impl InferenceContext {
             kind,
             bounds: Default::default(),
             inst: None,
+            stage: 0,
             uppers_checked: false,
             actions: VecDeque::new(),
         };
@@ -554,6 +622,7 @@ impl InferenceContext {
         if let Some(idx) = self.index(v) {
             let mut vars = self.vars.borrow_mut();
             vars[idx].inst = Some(inst.clone());
+            vars[idx].stage = self.stage.get();
             vars[idx].actions.push_front(Action::SubstBounds { inst });
         }
     }
@@ -716,6 +785,7 @@ impl InferenceContext {
             vars: self.vars.borrow().clone(),
             nested: len,
             mark: self.nested_mark.replace(len),
+            minimized: self.minimized.borrow().len(),
         }
     }
 
@@ -725,6 +795,7 @@ impl InferenceContext {
 
     pub(crate) fn rollback(&self, saved: Saved) {
         self.nested.borrow_mut().truncate(saved.nested);
+        self.minimized.borrow_mut().truncate(saved.minimized);
         self.nested_mark.set(saved.mark);
         let saved = saved.vars;
         let mut vars = self.vars.borrow_mut();
@@ -789,6 +860,200 @@ impl InferenceContext {
         for (key, n) in self.nested_records() {
             that.record_nested(key, n);
         }
+        let minimized = self.minimized.borrow();
+        that.minimized
+            .borrow_mut()
+            .extend(minimized.iter().cloned());
+    }
+
+    pub(crate) fn minimize(
+        self,
+        types: &Types,
+        ret: &Type,
+        roots: &[InferVar],
+        pending: &[&Type],
+    ) -> InferenceContext {
+        let vars = self.vars.borrow();
+        let throws: Vec<InferVar> = vars
+            .iter()
+            .filter(|d| d.kind == VarKind::Throws && !roots.contains(&d.var))
+            .map(|d| d.var)
+            .filter(|v| *ret != Type::Infer(*v))
+            .collect();
+        if vars.len() == 1 + roots.len() + throws.len()
+            || vars.iter().any(|d| d.kind == VarKind::Captured)
+        {
+            drop(vars);
+            return self;
+        }
+        let mut reached = Reachable::default();
+        self.reach(types, &vars, ret, &mut reached);
+        for &v in roots.iter().chain(&throws) {
+            self.reach(types, &vars, &Type::Infer(v), &mut reached);
+        }
+        for t in pending {
+            self.reach(types, &vars, t, &mut reached);
+        }
+        if reached.min.len() == vars.len() {
+            drop(vars);
+            return self;
+        }
+        let kept = |v: InferVar| reached.min.iter().any(|(m, _)| *m == v);
+        let redundant = |v: InferVar| !kept(v) && vars.iter().any(|d| d.var == v);
+        let mut minimal = Vec::with_capacity(reached.min.len());
+        for (v, _) in &reached.min {
+            let Some(d) = vars.iter().find(|d| d.var == *v) else {
+                continue;
+            };
+            let mut d = d.clone();
+            for bounds in &mut d.bounds {
+                let drops = |b: &Type| matches!(b, Type::Infer(v) if redundant(*v));
+                if bounds.iter().any(drops) {
+                    bounds.edit().retain(|b| !drops(b));
+                }
+            }
+            minimal.push(d);
+        }
+        recheck_uppers(&mut minimal);
+        let unreachable = vars
+            .iter()
+            .map(|d| d.var)
+            .filter(|v| !kept(*v) && !reached.equivalent.contains(v))
+            .collect();
+        drop(vars);
+        let created = self.created.borrow().clone();
+        InferenceContext {
+            registry: self.registry.clone(),
+            vars: RefCell::new(minimal),
+            created: RefCell::new(created),
+            cache: RefCell::new(FxHashMap::default()),
+            nested: RefCell::new(self.nested_records()),
+            nested_mark: std::cell::Cell::new(0),
+            minimized: RefCell::new(vec![Rc::new(Minimized {
+                full: self,
+                kept: reached.min,
+                unreachable,
+            })]),
+            stage: std::cell::Cell::new(0),
+        }
+    }
+
+    pub(crate) fn unsolved_params(&self, ivars: &[InferVar], params: &[Type]) -> u64 {
+        if self.minimized.borrow().is_empty() || ivars.iter().all(|&v| self.owns(v)) {
+            return 0;
+        }
+        let dropped = |t: &Type| matches!(t, Type::Infer(v) if ivars.contains(v) && !self.owns(*v));
+        let unsolved = params.iter().take(64).enumerate();
+        unsolved
+            .filter(|(_, p)| mentions(p, &mut |t| dropped(t)))
+            .fold(0, |mask, (i, _)| mask | 1 << i)
+    }
+
+    fn reach(&self, types: &Types, vars: &[VarData], t: &Type, out: &mut Reachable) {
+        match t {
+            Type::Infer(v) => {
+                let Some(d) = vars.iter().find(|d| d.var == *v) else {
+                    return;
+                };
+                if out.min.iter().any(|(m, _)| m == v) {
+                    return;
+                }
+                let at = out.min.len();
+                out.min.push((*v, vec![*v]));
+                for kind in ALL_BOUNDS {
+                    for b in d.bounds(kind) {
+                        let other = match b {
+                            Type::Infer(o) => vars.iter().find(|d| d.var == *o),
+                            _ => None,
+                        };
+                        match other {
+                            Some(o) if equivalent(types, d, o, kind) => {
+                                if !out.min[at].1.contains(&o.var) {
+                                    out.min[at].1.push(o.var);
+                                }
+                                if !out.equivalent.contains(&o.var) {
+                                    out.equivalent.push(o.var);
+                                }
+                            }
+                            _ => self.reach(types, vars, b, out),
+                        }
+                    }
+                }
+            }
+            Type::Class(c) => {
+                if let Some(outer) = &c.outer {
+                    self.reach(types, vars, outer, out);
+                }
+                for a in &c.args {
+                    self.reach(types, vars, a, out);
+                }
+            }
+            Type::Array(e) => self.reach(types, vars, e, out),
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => {}
+                Wildcard::Extends(b) | Wildcard::Super(b) => self.reach(types, vars, b, out),
+            },
+            _ => {}
+        }
+    }
+
+    pub(crate) fn finish_minimized(&self, types: &Types) -> IResult<()> {
+        let mut result = Ok(());
+        for m in self.minimized.take() {
+            let full = m.full.duplicate();
+            let inferred = full.follow(types, self, &m);
+            result = result.and(inferred);
+            let mut vars = self.vars.borrow_mut();
+            for d in full.vars.take() {
+                if !vars.iter().any(|o| o.var == d.var) {
+                    vars.push(d);
+                }
+            }
+        }
+        result
+    }
+
+    fn follow(&self, types: &Types, outer: &InferenceContext, m: &Minimized) -> IResult<()> {
+        let mut warn = Warner::new();
+        let mut inferred: Vec<_> = {
+            let vars = outer.vars.borrow();
+            let kept = m.kept.iter().filter_map(|(v, equivalent)| {
+                let d = vars.iter().find(|d| d.var == *v)?;
+                Some((d.stage, d.inst.clone()?, equivalent))
+            });
+            kept.collect()
+        };
+        let complete = inferred.len() == m.kept.len();
+        inferred.sort_by_key(|(stage, ..)| *stage);
+        let mut first: Vec<(InferVar, Type)> = Vec::new();
+        for (_, inst, equivalent) in inferred {
+            for &e in equivalent {
+                self.set_inst(e, inst.clone());
+                if !first.iter().any(|(v, _)| *v == e) {
+                    first.push((e, inst.clone()));
+                }
+            }
+            self.do_incorporation(types, &mut warn)?;
+            self.next_stage();
+        }
+        if complete {
+            self.solve_vars(types, &m.unreachable, &mut warn)?;
+        }
+        for d in self.vars.borrow_mut().iter_mut() {
+            if let Some((_, inst)) = first.iter().find(|(v, _)| *v == d.var) {
+                d.inst = Some(inst.clone());
+            }
+        }
+        self.finish_minimized(types)
+    }
+
+    pub(crate) fn next_stage(&self) {
+        self.stage.set(self.stage.get() + 1);
+    }
+
+    pub(crate) fn reduced_vars(&self) -> Option<Vec<Type>> {
+        let minimized = self.minimized.borrow();
+        minimized.first().map(|m| m.full.inference_vars())
     }
 
     pub(crate) fn record_nested(&self, key: u32, n: Arc<crate::resolve::NestedPoly>) {
@@ -1212,7 +1477,11 @@ impl InferenceContext {
     }
 
     pub(crate) fn solve(&self, types: &Types, warn: &mut Warner) -> IResult<()> {
-        graph::solve(self, types, warn, None)
+        graph::solve(self, types, warn, None)?;
+        if self.minimized.borrow().is_empty() {
+            return Ok(());
+        }
+        self.finish_minimized(types)
     }
 
     pub(crate) fn pick_stuck(
