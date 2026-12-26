@@ -1,0 +1,48 @@
+false
+----------
+1. ERROR in Fp.java (at line 3)
+	F block = (a, var b) -> { };
+	            ^
+Syntax error on token ",", instanceof expected
+----------
+2. ERROR in Fp.java (at line 3)
+	F block = (a, var b) -> { };
+	              ^^^
+'var' is not allowed here
+----------
+3. ERROR in Fp.java (at line 3)
+	F block = (a, var b) -> { };
+	                     ^^
+Syntax error on token "->", ; expected
+----------
+4. ERROR in Fp.java (at line 4)
+	F value = (a, String c) -> null;
+	            ^
+Syntax error on token ",", instanceof expected
+----------
+5. ERROR in Fp.java (at line 4)
+	F value = (a, String c) -> null;
+	                        ^^
+Syntax error on token "->", invalid AssignmentOperator
+----------
+6. ERROR in Fp.java (at line 5)
+	int sum = 1 + (a, var d);
+	                ^
+Syntax error on token ",", instanceof expected
+----------
+7. ERROR in Fp.java (at line 5)
+	int sum = 1 + (a, var d);
+	                  ^^^
+'var' is not allowed here
+----------
+8. ERROR in Fp.java (at line 6)
+	int call = unknown(a, int e);
+	                      ^^^
+Syntax error on token "int", delete this token
+----------
+9. ERROR in Fp.java (at line 7)
+	int wrong = "";
+	            ^^
+Type mismatch: cannot convert from String to int
+----------
+9 problems (9 errors)

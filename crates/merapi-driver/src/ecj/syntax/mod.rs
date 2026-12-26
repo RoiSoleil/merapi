@@ -75,7 +75,13 @@ fn emptied(source: &Source, region: &recover::TypeRegion, repairs: &mut Vec<Repa
             });
         }
         let end = (end + 1).max(0) as u32;
-        if field && !source.ended(end) {
+        let unfinished = source.unfinished_value(start, end);
+        if let Some(value) = unfinished.filter(|_| field) {
+            repairs.push(Repair {
+                place: RepairPlace::Over(value, end),
+                kinds: vec![SyntaxKind::SEMICOLON],
+            });
+        } else if field && !source.ended(end) {
             repairs.push(Repair {
                 place: RepairPlace::After(end),
                 kinds: vec![SyntaxKind::SEMICOLON],

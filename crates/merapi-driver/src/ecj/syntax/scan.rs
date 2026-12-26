@@ -319,6 +319,20 @@ impl<'a> Source<'a> {
         self.raws[..next].last().is_some_and(ends) || self.raws.get(next).is_some_and(ends)
     }
 
+    pub fn unfinished_value(&self, start: u32, end: u32) -> Option<u32> {
+        let mut depth = 0;
+        let mut value = None;
+        for raw in &self.raws[self.index(start)..self.index(end)] {
+            match raw.kind {
+                t::LPAREN => depth += 1,
+                t::RPAREN => depth -= 1,
+                t::EQUAL if depth == 0 && value.is_none() => value = Some(raw.start),
+                _ => {}
+            }
+        }
+        value.filter(|_| depth > 0)
+    }
+
     pub fn end_of(&self, kind: Token, from: u32) -> Option<u32> {
         let next = self.raws.get(self.index(from));
         next.filter(|r| r.kind == kind).map(|r| r.end)
