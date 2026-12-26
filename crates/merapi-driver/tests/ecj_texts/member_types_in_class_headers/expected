@@ -1,0 +1,48 @@
+true
+----------
+1. WARNING in A.java (at line 4)
+	class Sub<X extends Inner> extends A implements Comparable<Inner> {
+	                                   ^
+A is a raw type. References to generic type A<T> should be parameterized
+----------
+2. WARNING in A.java (at line 5)
+	Inner field;
+	^^^^^
+A.Inner is a raw type. References to generic type A<T>.Inner should be parameterized
+----------
+3. WARNING in A.java (at line 7)
+	public int compareTo(Inner i) { return 0; }
+	                     ^^^^^
+A.Inner is a raw type. References to generic type A<T>.Inner should be parameterized
+----------
+4. WARNING in A.java (at line 10)
+	static class Nested extends A { Inner field; }
+	                            ^
+A is a raw type. References to generic type A<T> should be parameterized
+----------
+5. WARNING in A.java (at line 10)
+	static class Nested extends A { Inner field; }
+	                                ^^^^^
+A.Inner is a raw type. References to generic type A<T>.Inner should be parameterized
+----------
+6. WARNING in A.java (at line 13)
+	class Local extends A implements Comparable<Inner> {
+	                    ^
+A is a raw type. References to generic type A<T> should be parameterized
+----------
+7. WARNING in A.java (at line 14)
+	public int compareTo(Inner i) { return 0; }
+	                     ^^^^^
+A.Inner is a raw type. References to generic type A<T>.Inner should be parameterized
+----------
+8. WARNING in A.java (at line 20)
+	class B extends A { Inner field; }
+	                ^
+A is a raw type. References to generic type A<T> should be parameterized
+----------
+9. WARNING in A.java (at line 20)
+	class B extends A { Inner field; }
+	                    ^^^^^
+A.Inner is a raw type. References to generic type A<T>.Inner should be parameterized
+----------
+9 problems (9 warnings)

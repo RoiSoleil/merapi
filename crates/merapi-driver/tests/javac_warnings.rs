@@ -161,3 +161,27 @@ class Main {
 ";
     compare(source, &["-Xlint:try"]);
 }
+
+#[test]
+fn member_types_in_class_headers_belong_to_the_enclosing_class() {
+    let source = "class Main<T> {
+    class Inner { }
+
+    class Sub<X extends Inner> extends Main implements Comparable<Inner> {
+        Inner field;
+        public int compareTo(Inner i) { return 0; }
+    }
+
+    static class Nested extends Main { Inner field; }
+
+    void m() {
+        class Local extends Main implements Comparable<Inner> {
+            public int compareTo(Inner i) { return 0; }
+        }
+    }
+}
+
+class Other extends Main { Inner field; }
+";
+    compare(source, &["-Xlint:rawtypes"]);
+}

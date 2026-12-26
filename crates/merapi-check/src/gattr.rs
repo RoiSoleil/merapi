@@ -1367,7 +1367,10 @@ impl Attr<'_, '_> {
         };
         let qualifier = reference.and_then(|r| r.qualifier());
         let site = match &qualifier {
-            None => mt.declared_type(self.cx.class),
+            None => {
+                let class = reference.and_then(|r| self.header_scope(r.syntax()));
+                mt.declared_type(class.unwrap_or(self.cx.class))
+            }
             Some(q) => {
                 let resolved = self
                     .scope
@@ -1383,6 +1386,23 @@ impl Attr<'_, '_> {
         };
         mt.as_enclosing_super(&site, outer)
             .is_none_or(|found| mt.is_raw(&found))
+    }
+
+    fn header_scope(&self, reference: &SyntaxNode) -> Option<ClassId> {
+        let class = &self.cx.sources.classes()[self.cx.index];
+        let outer = class.outer?;
+        let clause = reference.ancestors().find(|n| {
+            matches!(
+                n.kind(),
+                SyntaxKind::EXTENDS_CLAUSE
+                    | SyntaxKind::IMPLEMENTS_CLAUSE
+                    | SyntaxKind::TYPE_PARAMETERS
+                    | SyntaxKind::CLASS_BODY
+            )
+        })?;
+        let header = clause.kind() != SyntaxKind::CLASS_BODY
+            && clause.parent()?.text_range() == class.node.range;
+        header.then_some(self.cx.sources.classes()[outer].id)
     }
 
     pub fn check_raw_type(&mut self, ty: &Type, node: &SyntaxNode) {
