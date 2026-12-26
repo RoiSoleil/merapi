@@ -1694,7 +1694,11 @@ fn attempt(
             platform,
             class_path,
             modules: module_options,
-            multi_release: Some(levels.target),
+            multi_release: match &options.ecj {
+                Some(config) if config.release.is_none() => None,
+                _ => Some(levels.target),
+            },
+            target: Some(levels.target),
             member_annotations: options.ecj.is_some(),
             type_annotations: options.ecj.as_ref().is_some_and(|c| {
                 c.get("org.eclipse.jdt.core.compiler.annotation.nullanalysis") == "enabled"

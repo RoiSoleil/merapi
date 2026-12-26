@@ -1262,3 +1262,64 @@ fn inherited_static_members_of_inaccessible_classes_link() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn ecj_reads_the_versions_of_a_jar_only_with_a_release() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let info = write(root, "lib/module-info.java", "module named.lib { }\n");
+    let library = write(root, "lib/l/L.java", "package l;\npublic class L { }\n");
+    for (output, source) in [("base", &library), ("versions", &info)] {
+        run(Command::new(jdk.javac())
+            .args(["--release", "11", "-d"])
+            .arg(root.join(output))
+            .arg(source));
+    }
+    run(Command::new(jdk.tool("jar"))
+        .current_dir(root)
+        .args(["--create", "--file", "plain-lib-1.0.jar", "-C", "base", "."])
+        .args(["--release", "11", "-C", "versions", "."]));
+    write(
+        root,
+        "m/module-info.java",
+        "module m { requires named.lib; }\n",
+    );
+    write(
+        root,
+        "p/module-info.java",
+        "module p { requires plain.lib; }\n",
+    );
+    write(root, "Old.java", "class Old { int x = new l.L().old; }\n");
+    write(
+        root,
+        "New.java",
+        "class New { int x = new l.L().recent; }\n",
+    );
+    let compile = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=ecj", "-d", "none"])
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    let jar = "plain-lib-1.0.jar";
+    for (level, plain) in [("-21", true), ("--release=21", false)] {
+        let level: Vec<&str> = level.split('=').collect();
+        for (source, expected) in [
+            ("p/module-info.java", plain),
+            ("m/module-info.java", !plain),
+        ] {
+            let mut args = level.clone();
+            args.extend(["-p", jar, source]);
+            assert_eq!(compile(&args), expected, "{args:?}");
+        }
+    }
+}
