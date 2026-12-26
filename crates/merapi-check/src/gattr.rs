@@ -1512,7 +1512,10 @@ impl Attr<'_, '_> {
                             ecj_site,
                         ) {
                             self.diags.push(d);
-                        } else if !self.model().package_exists(pid) && !has_sources {
+                        } else if !self.model().package_exists(pid)
+                            && !has_sources
+                            && !self.cx.sources.encloses_package(&package)
+                        {
                             self.error(messages::PACKAGE_DOES_NOT_EXIST, at, &[p]);
                         } else {
                             self.error(

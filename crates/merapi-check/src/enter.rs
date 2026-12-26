@@ -3674,7 +3674,11 @@ impl Sources {
                 } else if self.options.ecj.active {
                     scope.diagnostics.push(ecj_not_found(class_segments));
                     continue;
-                } else if class_segments >= 2 && !model.package_exists(pid) && !has_sources {
+                } else if class_segments >= 2
+                    && !model.package_exists(pid)
+                    && !has_sources
+                    && !self.encloses_package(&package)
+                {
                     scope.diagnostics.push(
                         Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
                             .arg(texts[..class_segments - 1].join("."))
@@ -4834,6 +4838,16 @@ impl Sources {
             second,
             second_location,
         ]
+    }
+
+    #[cold]
+    pub(crate) fn encloses_package(&self, package: &str) -> bool {
+        let encloses = |p: &str| {
+            p.strip_prefix(package)
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        !self.options.ecj.active
+            && (encloses("java/lang") || self.files.iter().any(|f| encloses(f.package.as_str())))
     }
 
     pub(crate) fn source_flags(&self, model: &Model, id: ClassId) -> (bool, bool) {
@@ -14745,7 +14759,10 @@ impl TypeScope<'_> {
                                         )),
                                 );
                             }
-                        } else if !self.model.package_exists(pid) && !has_sources {
+                        } else if !self.model.package_exists(pid)
+                            && !has_sources
+                            && !self.sources.encloses_package(&package)
+                        {
                             diagnostics.push(
                                 Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
                                     .arg(p)

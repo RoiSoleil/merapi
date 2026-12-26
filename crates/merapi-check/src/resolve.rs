@@ -1923,7 +1923,10 @@ impl Attr<'_, '_> {
                     && self.ecj_mref_qualified_error(module, site)
                 {
                     return Resolved::Error;
-                } else if !model.package_exists(pid) && !has_sources {
+                } else if !model.package_exists(pid)
+                    && !has_sources
+                    && !self.cx.sources.encloses_package(&package)
+                {
                     self.error(messages::PACKAGE_DOES_NOT_EXIST, at, &[p]);
                 } else {
                     self.error(
