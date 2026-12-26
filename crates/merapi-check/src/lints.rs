@@ -29,6 +29,17 @@ fn integral_value(c: &Const) -> Option<i64> {
 }
 
 fn is_reported_class(cx: &crate::attr::ClassCx<'_>, class: ClassId) -> bool {
+    if cx.model.is_known_unreported(class) {
+        return false;
+    }
+    let reported = may_report_class(cx, class);
+    if !reported {
+        cx.model.mark_unreported(class);
+    }
+    reported
+}
+
+fn may_report_class(cx: &crate::attr::ClassCx<'_>, class: ClassId) -> bool {
     use merapi_model::Flags;
     let auxiliary = const { crate::lint::category_bit("auxiliaryclass") };
     let model = cx.model;
@@ -1784,6 +1795,15 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn lint_deprecated_type(&mut self, class: ClassId, node: &SyntaxNode) {
+        if !self.syms().ecj
+            && !is_reported_class(self.cx, class)
+            && self
+                .model()
+                .complete(class)
+                .is_ok_and(|info| info.nesting == merapi_model::Nesting::TopLevel)
+        {
+            return;
+        }
         if let Some(qualifier) = node.children().find(|n| n.kind() == SyntaxKind::CLASS_TYPE)
             && let Ok(merapi_model::Nesting::Member { outer }) =
                 self.model().complete(class).map(|info| info.nesting)
@@ -1906,6 +1926,8 @@ impl Attr<'_, '_> {
     ) {
         if self.syms().ecj {
             self.ecj_deprecated_class(class, pos, node);
+        } else if !is_reported_class(self.cx, class) {
+            return;
         } else {
             self.check_auxiliary(class, pos, node);
             self.warn_deprecated_class(class, pos, node);

@@ -293,6 +293,7 @@ pub struct Model {
     classes: AppendVec<ClassEntry>,
     complete_hierarchies: ClassSet,
     complete_headers: ClassSet,
+    unreported_classes: ClassSet,
     found_classes: ClassSet,
     synthetic_type_vars: AppendVec<OnceLock<TypeVarInfo>>,
     class_ids: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
@@ -617,6 +618,7 @@ impl Model {
             classes: AppendVec::new(),
             complete_hierarchies: ClassSet::new(),
             complete_headers: ClassSet::new(),
+            unreported_classes: ClassSet::new(),
             found_classes: ClassSet::new(),
             synthetic_type_vars: AppendVec::new(),
             class_ids: RwLock::new(FxHashMap::default()),
@@ -3587,6 +3589,15 @@ impl Model {
                 self.complete_headers.insert(class);
             }
         }
+    }
+
+    #[inline]
+    pub fn is_known_unreported(&self, class: ClassId) -> bool {
+        self.unreported_classes.contains(class) && !self.orders_reads()
+    }
+
+    pub fn mark_unreported(&self, class: ClassId) {
+        self.unreported_classes.insert(class);
     }
 
     fn orders_reads(&self) -> bool {
