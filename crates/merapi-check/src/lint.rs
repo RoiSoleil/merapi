@@ -162,6 +162,12 @@ pub fn flags(d: &Diagnostic) -> DiagFlags {
             ..DiagFlags::default()
         };
     }
+    if *key == merapi_diag::messages::HOST_MESSAGE {
+        return DiagFlags {
+            mandatory: true,
+            ..DiagFlags::default()
+        };
+    }
     if *key == crate::lint_messages::SUN_PROPRIETARY {
         return DiagFlags {
             strict: true,

@@ -51,6 +51,8 @@ public final class Host {
         final Set<String> javacKeys = javacKeys();
         boolean analysis;
         int frontErrors;
+        boolean werror;
+        boolean processing;
         Runnable onAnalysis;
         boolean begun;
         String scanError;
@@ -60,6 +62,16 @@ public final class Host {
         private boolean entered;
         AnnotatedRoots roots;
         int units;
+        final java.util.Map<String, Integer> enters = new java.util.LinkedHashMap<>();
+
+        String[] enters() {
+            List<String> out = new ArrayList<>();
+            enters.forEach((path, count) -> {
+                out.add(path);
+                out.add(count.toString());
+            });
+            return out.toArray(new String[0]);
+        }
 
         private boolean alone() {
             return com.sun.tools.javac.api.MultiTaskListener.instance(context).getTaskListeners().size() == listeners;
@@ -67,6 +79,9 @@ public final class Host {
 
         @Override
         public void finished(TaskEvent e) {
+            if (e.getKind() == TaskEvent.Kind.ANNOTATION_PROCESSING) {
+                processing = false;
+            }
             if (outputs != null && (e.getKind() == TaskEvent.Kind.ANNOTATION_PROCESSING_ROUND
                     || e.getKind() == TaskEvent.Kind.ANNOTATION_PROCESSING)) {
                 outputs.scan(context);
@@ -125,8 +140,15 @@ public final class Host {
 
         @Override
         public void started(TaskEvent e) {
+            if (e.getKind() == TaskEvent.Kind.ANNOTATION_PROCESSING) {
+                processing = true;
+            }
             if (e.getKind() == TaskEvent.Kind.PARSE) {
                 units++;
+            }
+            if (e.getKind() == TaskEvent.Kind.ENTER && e.getSourceFile() != null
+                    && "file".equals(e.getSourceFile().toUri().getScheme())) {
+                enters.merge(RecordingFileManager.path(e.getSourceFile()), 1, Integer::sum);
             }
             if (roots != null && e.getKind() == TaskEvent.Kind.ENTER) {
                 AnnotatedRoots pending = roots;
@@ -153,6 +175,10 @@ public final class Host {
 
         @Override
         public void report(Diagnostic<? extends JavaFileObject> d) {
+            if (!processing && "compiler.err.warnings.and.werror".equals(d.getCode())) {
+                werror = true;
+                return;
+            }
             JavaFileObject source = d.getSource();
             String path = "";
             if (source != null) {
@@ -302,7 +328,7 @@ public final class Host {
 
     private static Object[] result(String status, List<String> fields, RecordingFileManager fileManager,
             List<String> rewritten, List<int[]> origins, Object[] outputs, List<String> failures, String out,
-            String stdout, Trace trace) {
+            String stdout, Trace trace, String[] enters) {
         List<String> sources = fileManager == null ? List.of() : fileManager.sources;
         List<String> classes = fileManager == null ? List.of() : fileManager.classes;
         List<String> resources = fileManager == null ? List.of() : fileManager.resources;
@@ -320,7 +346,8 @@ public final class Host {
             trace == null ? new String[0] : trace.counts(),
             origins.toArray(new int[0][]),
             outputs,
-            trace == null || trace.annotated == null ? new String[0] : trace.annotated
+            trace == null || trace.annotated == null ? new String[0] : trace.annotated,
+            enters
         };
     }
 
@@ -1647,7 +1674,7 @@ public final class Host {
                     System.out.flush();
                     early(result("ok", new ArrayList<>(collector.fields), recorded, done,
                             edits == null ? List.of() : edits.origins, outputs(initial, context, collector), failed,
-                            out.toString(), stdout.toString(), reported));
+                            out.toString(), stdout.toString(), reported, collector.enters()));
                     sent[0] = true;
                     marks[0] = collector.fields.size();
                     marks[1] = out.getBuffer().length();
@@ -1698,14 +1725,14 @@ public final class Host {
                 status = switch (outcome) {
                     case ABNORMAL -> "abnormal";
                     case SYSERR -> "syserr";
-                    default -> success || (parallel && collector.analysis && collector.frontErrors == 0) ? "ok"
+                    default -> success || collector.werror || (parallel && collector.analysis && collector.frontErrors == 0) ? "ok"
                             : "error";
                 };
                 if (keysError != null) {
                     out.write("warning: Merapi cannot read javac's diagnostic keys (" + keysError
                             + "); javac's diagnostics from the host may be reported twice" + NL);
                 }
-                if (reemitter != null && status.equals("ok") && !sent[0]) {
+                if (reemitter != null && (status.equals("ok") || status.equals("error")) && !sent[0]) {
                     pairs(reemitter.results(), rewritten);
                     origins.addAll(reemitter.origins);
                     pairs(reemitter.failures, failures);
@@ -1810,15 +1837,15 @@ public final class Host {
         }
         if (status.equals("skip") || status.equals("dropped")) {
             return result(status, collector.fields, null, List.of(), List.of(), null, List.of(), "",
-                    stdout.toString(), trace);
+                    stdout.toString(), trace, new String[0]);
         }
         if (sent[0]) {
             byte[] bytes = stdout.toByteArray();
             return result(status, collector.fields.subList(marks[0], collector.fields.size()), null, List.of(),
                     List.of(), null, List.of(), out.getBuffer().substring(marks[1]),
-                    new String(bytes, marks[2], bytes.length - marks[2]), null);
+                    new String(bytes, marks[2], bytes.length - marks[2]), null, new String[0]);
         }
         return result(status, collector.fields, fileManager, rewritten, origins, outputs, failures, out.toString(),
-                stdout.toString(), trace);
+                stdout.toString(), trace, collector.enters());
     }
 }

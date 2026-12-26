@@ -3834,6 +3834,93 @@ fn raw_diagnostics_name_the_classes_of_jars_like_javac() {
 }
 
 #[test]
+fn rounds_repeat_the_warnings_of_type_enter_and_stop_on_werror() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    std::fs::write(
+        root.join("G.java"),
+        r#"package keep;
+@javax.annotation.processing.SupportedAnnotationTypes("*")
+public class G extends javax.annotation.processing.AbstractProcessor {
+    private int round;
+    public javax.lang.model.SourceVersion getSupportedSourceVersion() {
+        return javax.lang.model.SourceVersion.latestSupported();
+    }
+    public boolean process(java.util.Set<? extends javax.lang.model.element.TypeElement> annotations,
+            javax.annotation.processing.RoundEnvironment env) {
+        if (++round <= 2) {
+            processingEnv.getMessager().printMessage(javax.tools.Diagnostic.Kind.WARNING, "round " + round);
+            String name = "Made" + round;
+            try (var out = processingEnv.getFiler().createSourceFile("made." + name).openWriter()) {
+                out.write("package made; @Deprecated public strictfp class " + name + " { }");
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+        return false;
+    }
+}
+"#,
+    )
+    .unwrap();
+    let status = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(["-proc:none", "-d", "keep", "G.java"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let source = r#"package p;
+strictfp class B extends made.Made1 {
+    made.Made2 f;
+    Old g;
+    void m(Old o) { class L { strictfp void n(Old o) { } } }
+}
+"#;
+    std::fs::create_dir_all(root.join("p")).unwrap();
+    std::fs::write(root.join("p/B.java"), source).unwrap();
+    std::fs::write(
+        root.join("p/Old.java"),
+        "package p; @Deprecated class Old { }\n",
+    )
+    .unwrap();
+    let class_path = join_class_path(&[&root.join("keep"), &processors]);
+    for extra in [
+        &[][..],
+        &["-Werror"],
+        &["-nowarn", "-Werror"],
+        &["-nowarn", "-Werror", "-proc:only"],
+        &["-Xlint:none", "-Werror"],
+    ] {
+        let mut results = Vec::new();
+        for tool in ["javac", "merapi"] {
+            let _ = std::fs::remove_dir_all(root.join("out"));
+            std::fs::create_dir_all(root.join("out")).unwrap();
+            let mut args = vec!["-XDrawDiagnostics"];
+            if !extra.contains(&"-Xlint:none") {
+                args.push("-Xlint:all");
+            }
+            args.extend(["-processor", "keep.G", "-cp", &class_path, "-d", "out"]);
+            args.extend(extra);
+            args.extend(["p/B.java", "p/Old.java"]);
+            let output = if tool == "javac" {
+                Command::new(jdk.javac())
+                    .current_dir(root)
+                    .args(&args)
+                    .output()
+                    .unwrap()
+            } else {
+                args.insert(0, "--mode=javac");
+                merapi(root, &jdk, &args).output().unwrap()
+            };
+            results.push((output.status.code(), without_jvm_warnings(&output.stderr)));
+        }
+        assert_eq!(results[0], results[1], "{extra:?}");
+    }
+}
+
+#[test]
 fn generated_sources_keep_the_directory_given_by_the_user() {
     let Some((dir, processors, jdk)) = setup() else {
         return;
@@ -4557,7 +4644,7 @@ fn annotated_units_give_the_results_of_the_full_round() {
             "main/a/UsesAux.java",
             "package a; class UsesAux { void m() { new AuxOfPlain(); } }",
             &["-Xlint:all", "-Werror"],
-            "annotated.roots",
+            "full.errors",
         ),
         (
             "main/c/Strict.java",
@@ -4581,7 +4668,7 @@ fn annotated_units_give_the_results_of_the_full_round() {
             "main/c/Lints.java",
             LINTS,
             &["-Xlint:all", "-Xmaxwarns", "2", "-Werror"],
-            "annotated.roots",
+            "full.errors",
         ),
         (
             "main/module-info.java",
@@ -4617,5 +4704,30 @@ fn annotated_units_give_the_results_of_the_full_round() {
         assert_eq!(own.1, full.1, "{path} {options:?}");
         assert_eq!(own.2, full.2, "{path} {options:?}");
         assert!(own.3 == full.3, "{path} {options:?}: other files");
+        if options.contains(&"-Werror") {
+            let out = root.join("out");
+            let _ = std::fs::remove_dir_all(&out);
+            std::fs::create_dir_all(&out).unwrap();
+            let javac = Command::new(jdk.javac())
+                .args([
+                    "-proc:full",
+                    "-processorpath",
+                    &processors,
+                    "-cp",
+                    &class_path,
+                ])
+                .args(*options)
+                .arg("-d")
+                .arg(&out)
+                .args(&sources)
+                .output()
+                .unwrap();
+            assert_eq!(full.0, javac.status.code(), "{path} {options:?}");
+            assert_eq!(
+                full.2,
+                without_jvm_warnings(&javac.stderr),
+                "{path} {options:?}"
+            );
+        }
     }
 }

@@ -1658,4 +1658,5 @@ processing/round-warnings-source8
 processing/rounds
 processing/unclaimed-mixed
 processing/werror
+processing/werror-should-stop-errors
 processing/werror-should-stop-flow

@@ -4129,7 +4129,11 @@ pub fn attribute_with<'a>(
         };
         queue.append(&mut header_lints);
         queue.append(&mut signature);
+        sources.repeat_entered(&cx, &mut queue);
         signature = queue;
+        if decl.is_some() && sources.has_dangling() {
+            signature.splice(0..0, sources.dangling_at(cx.file, start(&node)));
+        }
         let constants: Vec<SyntaxNode> = if is_enum {
             sources
                 .enum_constants(index)

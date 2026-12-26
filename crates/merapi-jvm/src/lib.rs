@@ -242,6 +242,7 @@ pub struct HostResult {
     pub phases: Vec<(String, u64)>,
     pub counts: Vec<(String, u64)>,
     pub annotated: Option<AnnotatedRound>,
+    pub enters: Vec<(String, u64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -732,7 +733,7 @@ fn run_process(
 
 fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostResult> {
     let mut parts = Vec::new();
-    for i in 0..env.get_array_length(&result)?.clamp(9, 14) {
+    for i in 0..env.get_array_length(&result)?.clamp(9, 15) {
         parts.push(env.get_object_array_element(&result, i)?);
     }
     let mut parts = parts.into_iter();
@@ -769,6 +770,7 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
         Some(array) => read_strings(env, array)?,
         None => Vec::new(),
     };
+    let enters = read_numbers(env, parts.next().unwrap_or_else(|| JObject::null()))?;
     let annotated = annotated
         .iter()
         .position(String::is_empty)
@@ -804,6 +806,7 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
         phases,
         counts,
         annotated,
+        enters,
     })
 }
 

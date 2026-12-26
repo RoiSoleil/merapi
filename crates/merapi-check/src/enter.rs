@@ -528,6 +528,8 @@ pub struct Sources {
     cycles: OnceLock<crate::cycles::Cycles>,
     read_units: OnceLock<Vec<u32>>,
     dangling: OnceLock<crate::deferred::DanglingLints>,
+    entered_times: OnceLock<FxHashMap<FileId, usize>>,
+    entered_names: OnceLock<FxHashMap<String, usize>>,
     pub(crate) local_children: OnceLock<Vec<Vec<usize>>>,
     pub(crate) completion: OnceLock<crate::todo::Completion>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
@@ -2391,6 +2393,8 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         cycles: OnceLock::new(),
         read_units: OnceLock::new(),
         dangling: OnceLock::new(),
+        entered_times: OnceLock::new(),
+        entered_names: OnceLock::new(),
         local_children: OnceLock::new(),
         completion: OnceLock::new(),
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
@@ -2682,6 +2686,48 @@ impl Sources {
 
     pub fn set_dangling(&self, lints: crate::deferred::DanglingLints) {
         let _ = self.dangling.set(lints);
+    }
+
+    pub fn set_entered_times(&self, times: FxHashMap<FileId, usize>) {
+        let _ = self.entered_times.set(times);
+    }
+
+    fn entered_names(&self, model: &Model) -> &FxHashMap<String, usize> {
+        self.entered_names.get_or_init(|| {
+            let times = self.entered_times.get();
+            let tops = self.classes().iter().filter(|c| c.kind == NestKind::Top);
+            tops.filter_map(|c| {
+                let times = times?.get(&self.files[c.file].file)?;
+                Some((model.class_name(c.id).as_str().replace('/', "."), *times))
+            })
+            .collect()
+        })
+    }
+
+    pub(crate) fn repeat_entered(
+        &self,
+        cx: &crate::attr::ClassCx<'_>,
+        lints: &mut Vec<Diagnostic>,
+    ) {
+        let times = self.entered_times.get().and_then(|t| t.get(&cx.file));
+        let Some(&times) = times else { return };
+        let kind = self.classes()[cx.index].kind;
+        let local = matches!(kind, NestKind::Local | NestKind::Anonymous);
+        if lints.is_empty() || local || self.inside_local(cx.index) {
+            return;
+        }
+        let names = self.entered_names(cx.model);
+        let once: Vec<_> = std::mem::take(lints)
+            .into_iter()
+            .map(|d| {
+                let known = d.args.iter().filter_map(|arg| names.get(arg)).min();
+                (times - known.map_or(times, |&known| known.min(times)), d)
+            })
+            .collect();
+        for round in 0..times {
+            let seen = once.iter().filter(|(first, _)| *first <= round);
+            lints.extend(seen.map(|(_, d)| d.clone()));
+        }
     }
 
     pub(crate) fn has_dangling(&self) -> bool {

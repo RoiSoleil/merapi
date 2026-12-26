@@ -359,18 +359,21 @@ fn member_lints(
             }
             for d in f.declarators() {
                 let range = d.syntax().text_range();
+                let mut types: Vec<_> = found.iter().map(|(_, _, d)| d.clone()).collect();
+                keep_deferred(cx, &mut types, now);
+                cx.sources.repeat_entered(cx, &mut types);
                 let mut queue = cx.sources.dangling_at(cx.file, range.start());
-                queue.extend(found.iter().map(|(_, _, d)| d.clone()));
-                keep_deferred(cx, &mut queue, now);
+                queue.append(&mut types);
                 lints.push(range, queue);
             }
         }
         ast::Member::MethodDecl(_)
         | ast::Member::ConstructorDecl(_)
         | ast::Member::CompactConstructorDecl(_) => {
-            if cx.sources.has_dangling() {
-                lints.own = cx.sources.dangling_at(cx.file, start(node));
-            }
+            let dangling = match cx.sources.has_dangling() {
+                true => cx.sources.dangling_at(cx.file, start(node)),
+                false => Vec::new(),
+            };
             if strict {
                 let at = crate::enter::node_span(cx.file, name_pos(node), node);
                 lints.own.extend(crate::enter::strictfp_warning(
@@ -379,6 +382,8 @@ fn member_lints(
                 ));
             }
             if found.is_empty() {
+                cx.sources.repeat_entered(cx, &mut lints.own);
+                lints.own.splice(0..0, dangling);
                 return lints;
             }
             let javac = cx.sources.options.javac;
@@ -398,14 +403,18 @@ fn member_lints(
                     .map(|(_, _, d)| d.clone())
             };
             let errors: Vec<_> = [0, 2, 1, 3].into_iter().flat_map(|g| of(g, true)).collect();
-            lints.own.splice(0..0, errors);
             lints
                 .own
                 .extend([0, 1, 3].into_iter().flat_map(|g| of(g, false)));
+            cx.sources.repeat_entered(cx, &mut lints.own);
+            lints.own.splice(0..0, errors.into_iter().chain(dangling));
             for (group, range, d) in found {
                 if group == 2 && !is_error(&d) {
                     lints.push(range, vec![d]);
                 }
+            }
+            for (_, queue) in &mut lints.rest {
+                cx.sources.repeat_entered(cx, queue);
             }
         }
         _ => {}

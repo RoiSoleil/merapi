@@ -7,7 +7,7 @@ use merapi_jvm::{DiagnosticKind, HostDiagnostic, HostRequest, HostStatus, VmConf
 use merapi_span::{FileId, Origin, SourceMap, Span, TextRange, TextSize};
 
 use crate::ExitCode;
-use crate::options::Options;
+use crate::options::{CompileState, Options};
 use crate::report::Reporter;
 
 pub(crate) struct Report {
@@ -22,16 +22,19 @@ pub(crate) enum Outcome {
     Continue {
         sources: Vec<PathBuf>,
         classes: bool,
-        rewritten: Vec<merapi_jvm::Rewritten>,
+        rewritten: Box<[merapi_jvm::Rewritten]>,
         outputs: Option<Box<merapi_jvm::Outputs>>,
         report: Report,
         late: Option<merapi_jvm::Pending>,
         annotated: Option<Box<merapi_jvm::AnnotatedRound>>,
         warnings: Vec<(String, String)>,
+        enters: Box<[(String, u64)]>,
     },
     Fallback(PathBuf, String),
     Stop(ExitCode),
 }
+
+const WARNINGS_AND_WERROR: &str = "compiler.err.warnings.and.werror";
 
 pub(crate) fn emit_report(report: Report, reporter: &mut Reporter<'_, '_, '_>) {
     reporter.times.host(&report.phases, &report.counts);
@@ -56,7 +59,12 @@ fn status_exit(
 ) -> Option<ExitCode> {
     match status {
         HostStatus::Ok => None,
-        HostStatus::Error => Some(reporter.finish()),
+        HostStatus::Error => {
+            if reporter.error_count() == 0 {
+                reporter.emitter.count_silent_error();
+            }
+            Some(reporter.finish())
+        }
         HostStatus::Usage => {
             let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
             Some(ExitCode::CommandLine)
@@ -1035,6 +1043,10 @@ fn request(options: &Options, paths: &[PathBuf]) -> HostRequest {
     }
     host_options.push("-implicit:none".into());
     host_options.extend(["-Xmaxerrs", "2147483647", "-Xmaxwarns", "2147483647"].map(String::from));
+    if options.mode != merapi_diag::Mode::Ecj {
+        let werror = |f: &&String| *f == "-Werror" || f.starts_with("-Werror:");
+        host_options.extend(options.flags.iter().filter(werror).cloned());
+    }
     HostRequest {
         options: host_options,
         files: paths.iter().map(|p| p.display().to_string()).collect(),
@@ -1074,13 +1086,23 @@ pub(crate) fn finish(
             return Outcome::Stop(reporter.finish());
         }
     };
-    if result.status == HostStatus::Ok
+    let mut errors = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.kind == DiagnosticKind::Error)
+        .peekable();
+    let silent = errors.peek().is_none();
+    let continues = result.status == HostStatus::Error
+        && options.ecj.is_none()
+        && !options.should_stop.should_stop(CompileState::Attr, true)
+        && errors.all(|d| d.code.contains(".proc.") || d.code == WARNINGS_AND_WERROR);
+    let native = result.status == HostStatus::Ok || continues;
+    if native
         && !proc_only
         && let Some((path, reason)) = result.failures.into_iter().next()
     {
         return Outcome::Fallback(path, reason);
     }
-    let native = result.status == HostStatus::Ok;
     let warnings = result
         .diagnostics
         .iter()
@@ -1108,22 +1130,26 @@ pub(crate) fn finish(
         phases: result.phases,
         counts: result.counts,
     };
-    if result.status != HostStatus::Ok || proc_only {
+    if !native || proc_only {
         emit_report(report, reporter);
         return Outcome::Stop(
             status_exit(result.status, options, java_home, reporter)
                 .unwrap_or_else(|| reporter.finish()),
         );
     }
+    if continues && silent {
+        reporter.emitter.count_silent_error();
+    }
     Outcome::Continue {
         annotated: result.annotated.map(Box::new),
         sources: result.sources,
         classes: !result.classes.is_empty(),
-        rewritten: result.rewritten,
+        rewritten: result.rewritten.into(),
         outputs: result.outputs.map(Box::new),
         report,
         late: pending.has_rest().then_some(pending),
         warnings,
+        enters: result.enters.into(),
     }
 }
 

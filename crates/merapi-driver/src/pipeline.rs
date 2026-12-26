@@ -1181,7 +1181,11 @@ fn attempt(
         }
     };
     let found = requested && crate::processing::processors_found(options, &search_path());
-    let host = requested && (found || crate::processing::host_forced(options));
+    let ends_before =
+        |state| options.ecj.is_none() && options.should_stop.should_stop(state, false);
+    let host = requested
+        && !ends_before(CompileState::Process)
+        && (found || crate::processing::host_forced(options));
     if found
         && implicit
         && !reporter
@@ -1196,10 +1200,13 @@ fn attempt(
     let proc_only = requested && options.proc_mode_is("only");
     let enter_only = !host
         && (proc_only
+            || ends_before(CompileState::Attr)
             || options.proc_mode_is("none") && options.flags.iter().any(|f| f == "-Xprint"));
     let mut generated_files: Vec<PathBuf> = Vec::new();
+    let mut entered_times: FxHashMap<FileId, usize> = FxHashMap::default();
     let mut probe = None;
     if host
+        && !ends_before(CompileState::Attr)
         && crate::processing::probe_eligible(options)
         && !(merapi_jvm::is_embedded() && !merapi_jvm::attached())
         && let Some(home) = java_home.as_deref()
@@ -1309,7 +1316,13 @@ fn attempt(
                     late,
                     warnings,
                     annotated,
+                    enters,
                 } => {
+                    for (path, count) in enters {
+                        if let Some(id) = known.load(Path::new(&path)) {
+                            entered_times.insert(id, count as usize + 1);
+                        }
+                    }
                     generated_classes = classes;
                     intercepted = outputs;
                     host_warnings = warnings;
@@ -1328,6 +1341,9 @@ fn attempt(
                         let path = sources.get(original).path().to_path_buf();
                         let id = crate::processing::add_rewritten(sources, original, unit);
                         reporter.rewritten.insert(id, original);
+                        if let Some(&times) = entered_times.get(&original) {
+                            entered_times.insert(id, times);
+                        }
                         let (_, unit, diagnostics) = parse_file(sources, id, lang);
                         if diagnostics
                             .iter()
@@ -1370,8 +1386,9 @@ fn attempt(
                     }
                     if options.ecj.is_none() {
                         let errors = reporter.emitted_errors();
-                        if reporter.error_count() > 0
-                            && options.should_stop.should_stop(CompileState::Attr, true)
+                        if options
+                            .should_stop
+                            .should_stop(CompileState::Attr, reporter.error_count() > 0)
                         {
                             if errors == 0 {
                                 reporter.discard_late();
@@ -1521,9 +1538,10 @@ fn attempt(
         if probe.is_some() {
             reporter.times.mark("probe");
         }
-        if syntax_errors
-            && options.ecj.is_none()
-            && options.should_stop.should_stop(CompileState::Enter, true)
+        if options.ecj.is_none()
+            && options
+                .should_stop
+                .should_stop(CompileState::Enter, syntax_errors)
         {
             if enter_only && proc_only {
                 reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
@@ -1987,6 +2005,7 @@ fn attempt(
         );
         let sources_db = entered.sources.clone();
         sources_db.set_dangling(std::mem::take(&mut dangling_lints));
+        sources_db.set_entered_times(std::mem::take(&mut entered_times));
         if sources_db.syms.names {
             reporter.emitter.resolve_names(Some(std::sync::Arc::new(
                 merapi_check::types::NameTable::new(model.clone(), sources_db.clone()),
@@ -2995,7 +3014,7 @@ fn attempt(
                 } else {
                     (reporter.error_count() + pending_bad) == 0
                 };
-                if push_todo && !stop(CompileState::TransTypes, 0) {
+                if push_todo && !stop(CompileState::Generate, 0) {
                     let units: Vec<merapi_check::ir::ClassUnit> = a
                         .units
                         .into_iter()

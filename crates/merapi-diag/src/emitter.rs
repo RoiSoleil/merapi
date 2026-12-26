@@ -220,6 +220,10 @@ impl Emitter {
         self.mode
     }
 
+    pub fn count_silent_error(&mut self) {
+        self.errors += 1;
+    }
+
     pub fn error_count(&self) -> usize {
         self.errors
     }

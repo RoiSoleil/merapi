@@ -4,7 +4,7 @@ use merapi_syntax::ast::{self, AstNode};
 use merapi_syntax::{SyntaxKind, SyntaxNode};
 use rustc_hash::FxHashMap;
 
-use crate::attr::{Attr, ClassCx, start};
+use crate::attr::{Attr, ClassCx};
 use crate::enter::CheckOptions;
 
 pub type DanglingLints = FxHashMap<(FileId, TextSize), Vec<Diagnostic>>;
@@ -159,11 +159,7 @@ pub(crate) fn parse_lints(
     mods: Option<&ast::Modifiers>,
     pos: TextSize,
 ) -> Vec<Diagnostic> {
-    let sources = cx.sources;
     let mut out = Vec::new();
-    if sources.has_dangling() {
-        out = sources.dangling_at(cx.file, start(node));
-    }
     if let Some(mods) = mods {
         let at = crate::enter::node_span(cx.file, pos, node);
         out.extend(crate::enter::strictfp_warning(
