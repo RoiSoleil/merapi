@@ -725,15 +725,13 @@ impl<'a> ClassCx<'a> {
             return;
         }
         let ecj = self.sources.options.ecj.active;
-        if !ecj
-            && (of.contains(Flags::FINAL)
-                || (!mf.contains(Flags::STATIC) && of.contains(Flags::STATIC)))
-        {
+        let of_final = of.contains(Flags::FINAL) && !self.is_interface_class(other.owner);
+        if !ecj && (of_final || (!mf.contains(Flags::STATIC) && of.contains(Flags::STATIC))) {
             let mut set = Vec::new();
             if of.contains(Flags::STATIC) {
                 set.push("static");
             }
-            if of.contains(Flags::FINAL) {
+            if of_final {
                 set.push("final");
             }
             let frag = self.cannot_override(m, other, false);
