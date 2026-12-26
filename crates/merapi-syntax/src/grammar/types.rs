@@ -406,7 +406,6 @@ fn ecj_separates_arguments(p: &mut Parser<'_>) -> bool {
     field
 }
 
-#[inline(always)]
 fn requires_dimensions(p: &mut Parser<'_>, ty: &CompletedMarker, completed: &str) {
     if p.ecj && ty.kind() == PRIMITIVE_TYPE {
         let range = p.node_range(ty);
@@ -418,6 +417,7 @@ fn requires_dimensions(p: &mut Parser<'_>, ty: &CompletedMarker, completed: &str
     }
 }
 
+#[inline(always)]
 fn type_argument(p: &mut Parser<'_>, allow_void: bool) {
     let m = p.start();
     let restricted = restricted_here(p);
