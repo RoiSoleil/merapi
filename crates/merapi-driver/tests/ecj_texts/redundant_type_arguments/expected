@@ -1,0 +1,409 @@
+true
+----------
+1. WARNING in Contexts.java (at line 5)
+	List<String> f; List<String>[] af; static final Map<String, String> SF = new HashMap<String, String>();
+	                                                                             ^^^^^^^
+Redundant specification of type arguments <String, String>
+----------
+2. WARNING in Contexts.java (at line 9)
+	sup(() -> { List<String> i = new ArrayList<String>(); one(new ArrayList<String>()); one(new ArrayList<String>(p)); return i; });
+	                                                              ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+3. WARNING in Contexts.java (at line 9)
+	sup(() -> { List<String> i = new ArrayList<String>(); one(new ArrayList<String>()); one(new ArrayList<String>(p)); return i; });
+	                                                                                            ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+4. WARNING in Contexts.java (at line 11)
+	gsup(() -> { List<String> i = new ArrayList<String>(); one(new ArrayList<String>()); return i; });
+	                                                               ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+5. WARNING in Contexts.java (at line 14)
+	mixed(() -> null, new ArrayList<String>());
+	                      ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+6. WARNING in Contexts.java (at line 15)
+	mixed(() -> null, new ArrayList<String>(p));
+	                      ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+7. WARNING in Contexts.java (at line 15)
+	mixed(() -> null, new ArrayList<String>(p));
+	                      ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+8. WARNING in Contexts.java (at line 16)
+	Supplier<Object> o = () -> { List<String> i = new ArrayList<String>(); one(new ArrayList<String>()); return new ArrayList<String>(); };
+	                                                  ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+9. WARNING in Contexts.java (at line 16)
+	Supplier<Object> o = () -> { List<String> i = new ArrayList<String>(); one(new ArrayList<String>()); return new ArrayList<String>(); };
+	                                                                               ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+10. WARNING in Contexts.java (at line 17)
+	Runnable r = () -> { List<String> i = new ArrayList<String>(p); one(new ArrayList<String>(p)); new ArrayList<String>(p); };
+	                                          ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+11. WARNING in Contexts.java (at line 17)
+	Runnable r = () -> { List<String> i = new ArrayList<String>(p); one(new ArrayList<String>(p)); new ArrayList<String>(p); };
+	                                                                        ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+12. WARNING in Contexts.java (at line 17)
+	Runnable r = () -> { List<String> i = new ArrayList<String>(p); one(new ArrayList<String>(p)); new ArrayList<String>(p); };
+	                                                                        ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+13. WARNING in Contexts.java (at line 17)
+	Runnable r = () -> { List<String> i = new ArrayList<String>(p); one(new ArrayList<String>(p)); new ArrayList<String>(p); };
+	                                                                                                   ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+14. WARNING in Contexts.java (at line 18)
+	List[] raw = { new ArrayList<String>(), new ArrayList<String>(p) };
+	                                            ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+15. WARNING in Contexts.java (at line 19)
+	List<?>[] wild = { new ArrayList<String>(), new ArrayList<Object>() };
+	                                                ^^^^^^^^^
+Redundant specification of type arguments <Object>
+----------
+16. WARNING in Contexts.java (at line 20)
+	af[0] = new ArrayList<String>(); this.f = new ArrayList<String>(); f = f == null ? new ArrayList<String>() : (new ArrayList<String>());
+	            ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+17. WARNING in Contexts.java (at line 20)
+	af[0] = new ArrayList<String>(); this.f = new ArrayList<String>(); f = f == null ? new ArrayList<String>() : (new ArrayList<String>());
+	                                              ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+18. WARNING in Contexts.java (at line 20)
+	af[0] = new ArrayList<String>(); this.f = new ArrayList<String>(); f = f == null ? new ArrayList<String>() : (new ArrayList<String>());
+	                                                                                       ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+19. WARNING in Contexts.java (at line 20)
+	af[0] = new ArrayList<String>(); this.f = new ArrayList<String>(); f = f == null ? new ArrayList<String>() : (new ArrayList<String>());
+	                                                                                                                  ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+20. WARNING in Contexts.java (at line 21)
+	(new ArrayList<String>(p)).size(); new ArrayList<String>(p); Object q = new ArrayList<String>(p); var v = new ArrayList<String>(p); for (String s : new ArrayList<String>(p)) { }
+	     ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+21. WARNING in Contexts.java (at line 21)
+	(new ArrayList<String>(p)).size(); new ArrayList<String>(p); Object q = new ArrayList<String>(p); var v = new ArrayList<String>(p); for (String s : new ArrayList<String>(p)) { }
+	                                       ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+22. WARNING in Contexts.java (at line 21)
+	(new ArrayList<String>(p)).size(); new ArrayList<String>(p); Object q = new ArrayList<String>(p); var v = new ArrayList<String>(p); for (String s : new ArrayList<String>(p)) { }
+	                                                                            ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+23. WARNING in Contexts.java (at line 21)
+	(new ArrayList<String>(p)).size(); new ArrayList<String>(p); Object q = new ArrayList<String>(p); var v = new ArrayList<String>(p); for (String s : new ArrayList<String>(p)) { }
+	                                                                                                              ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+24. WARNING in Contexts.java (at line 21)
+	(new ArrayList<String>(p)).size(); new ArrayList<String>(p); Object q = new ArrayList<String>(p); var v = new ArrayList<String>(p); for (String s : new ArrayList<String>(p)) { }
+	                                                                                                                                                        ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+25. WARNING in Contexts.java (at line 22)
+	Object c = (Object) new ArrayList<String>(p); boolean b = new ArrayList<String>(p) == null; String s = "" + new ArrayList<String>(p); synchronized (new ArrayList<String>(p)) { } assert new ArrayList<String>(p) != null;
+	                        ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+26. WARNING in Contexts.java (at line 22)
+	Object c = (Object) new ArrayList<String>(p); boolean b = new ArrayList<String>(p) == null; String s = "" + new ArrayList<String>(p); synchronized (new ArrayList<String>(p)) { } assert new ArrayList<String>(p) != null;
+	                                                              ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+27. WARNING in Contexts.java (at line 22)
+	Object c = (Object) new ArrayList<String>(p); boolean b = new ArrayList<String>(p) == null; String s = "" + new ArrayList<String>(p); synchronized (new ArrayList<String>(p)) { } assert new ArrayList<String>(p) != null;
+	                                                                                                                ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+28. WARNING in Contexts.java (at line 22)
+	Object c = (Object) new ArrayList<String>(p); boolean b = new ArrayList<String>(p) == null; String s = "" + new ArrayList<String>(p); synchronized (new ArrayList<String>(p)) { } assert new ArrayList<String>(p) != null;
+	                                                                                                                                                        ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+29. WARNING in Contexts.java (at line 22)
+	Object c = (Object) new ArrayList<String>(p); boolean b = new ArrayList<String>(p) == null; String s = "" + new ArrayList<String>(p); synchronized (new ArrayList<String>(p)) { } assert new ArrayList<String>(p) != null;
+	                                                                                                                                                                                             ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+30. WARNING in Contexts.java (at line 23)
+	Object an = new ArrayList<String>(p) { }; one(new ArrayList<String>(p) { }); List<String> an2 = new ArrayList<String>() { void x() { } }; List<String> an3 = new ArrayList<String>() { private void x() { } int fld; public int size() { return 0; } };
+	                ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+31. WARNING in Contexts.java (at line 23)
+	Object an = new ArrayList<String>(p) { }; one(new ArrayList<String>(p) { }); List<String> an2 = new ArrayList<String>() { void x() { } }; List<String> an3 = new ArrayList<String>() { private void x() { } int fld; public int size() { return 0; } };
+	                                                  ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+32. WARNING in Contexts.java (at line 23)
+	Object an = new ArrayList<String>(p) { }; one(new ArrayList<String>(p) { }); List<String> an2 = new ArrayList<String>() { void x() { } }; List<String> an3 = new ArrayList<String>() { private void x() { } int fld; public int size() { return 0; } };
+	                                                                                                                                                                 ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+33. WARNING in Contexts.java (at line 24)
+	one(k ? new ArrayList<String>(p) : null); one(k ? new ArrayList<String>() : null); List<String> cond = k ? (k ? new ArrayList<String>() : p) : p;
+	            ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+34. WARNING in Contexts.java (at line 24)
+	one(k ? new ArrayList<String>(p) : null); one(k ? new ArrayList<String>() : null); List<String> cond = k ? (k ? new ArrayList<String>() : p) : p;
+	                                                                                                                    ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+35. WARNING in Contexts.java (at line 26)
+	try (AC<String> ac = new AC<String>(); AC<String> ad = new AC<String>("")) { } switch (new ArrayList<String>(p).size()) { default: } throw new Err(new ArrayList<String>());
+	                         ^^
+Redundant specification of type arguments <String>
+----------
+36. WARNING in Contexts.java (at line 26)
+	try (AC<String> ac = new AC<String>(); AC<String> ad = new AC<String>("")) { } switch (new ArrayList<String>(p).size()) { default: } throw new Err(new ArrayList<String>());
+	                                                           ^^
+Redundant specification of type arguments <String>
+----------
+37. WARNING in Contexts.java (at line 26)
+	try (AC<String> ac = new AC<String>(); AC<String> ad = new AC<String>("")) { } switch (new ArrayList<String>(p).size()) { default: } throw new Err(new ArrayList<String>());
+	                                                                                           ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+38. WARNING in Contexts.java (at line 26)
+	try (AC<String> ac = new AC<String>(); AC<String> ad = new AC<String>("")) { } switch (new ArrayList<String>(p).size()) { default: } throw new Err(new ArrayList<String>());
+	                                                                                                                                                       ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+39. WARNING in Contexts.java (at line 29)
+	static class Node<K, V> { K k; Node<K, V> n; Node(K k, V v, Node<K, V> n) { this.n = new Node<K, V>(k, v, null); this.n = new Node<K, V>(k, v, n); n = new Node<K, V>(null, null, null); } Node<K, V> nn() { return new Node<K, V>(k, null, this); } }
+	                                                                                         ^^^^
+Redundant specification of type arguments <K, V>
+----------
+40. WARNING in Contexts.java (at line 29)
+	static class Node<K, V> { K k; Node<K, V> n; Node(K k, V v, Node<K, V> n) { this.n = new Node<K, V>(k, v, null); this.n = new Node<K, V>(k, v, n); n = new Node<K, V>(null, null, null); } Node<K, V> nn() { return new Node<K, V>(k, null, this); } }
+	                                                                                                                              ^^^^
+Redundant specification of type arguments <K, V>
+----------
+41. WARNING in Contexts.java (at line 29)
+	static class Node<K, V> { K k; Node<K, V> n; Node(K k, V v, Node<K, V> n) { this.n = new Node<K, V>(k, v, null); this.n = new Node<K, V>(k, v, n); n = new Node<K, V>(null, null, null); } Node<K, V> nn() { return new Node<K, V>(k, null, this); } }
+	                                                                                                                                                           ^^^^
+Redundant specification of type arguments <K, V>
+----------
+42. WARNING in Contexts.java (at line 29)
+	static class Node<K, V> { K k; Node<K, V> n; Node(K k, V v, Node<K, V> n) { this.n = new Node<K, V>(k, v, null); this.n = new Node<K, V>(k, v, n); n = new Node<K, V>(null, null, null); } Node<K, V> nn() { return new Node<K, V>(k, null, this); } }
+	                                                                                                                                                                                                                        ^^^^
+Redundant specification of type arguments <K, V>
+----------
+43. WARNING in Contexts.java (at line 30)
+	class Bd<X extends Number> { Bd(X x) { } Bd() { } } Bd<Integer> b1 = new Bd<Integer>(1); Bd<Number> b2 = new Bd<Number>(1); Bd<? extends Number> b3 = new Bd<Integer>(1); Bd<?> b4 = new Bd<Number>(); Contexts.Bd<Integer> b5 = new Contexts.Bd<Integer>(2); Contexts.Bd<Integer> b6 = this.new Bd<Integer>(2);
+	                                                                         ^^
+Redundant specification of type arguments <Integer>
+----------
+44. WARNING in Contexts.java (at line 30)
+	class Bd<X extends Number> { Bd(X x) { } Bd() { } } Bd<Integer> b1 = new Bd<Integer>(1); Bd<Number> b2 = new Bd<Number>(1); Bd<? extends Number> b3 = new Bd<Integer>(1); Bd<?> b4 = new Bd<Number>(); Contexts.Bd<Integer> b5 = new Contexts.Bd<Integer>(2); Contexts.Bd<Integer> b6 = this.new Bd<Integer>(2);
+	                                                                                                             ^^
+Redundant specification of type arguments <Number>
+----------
+45. WARNING in Contexts.java (at line 30)
+	class Bd<X extends Number> { Bd(X x) { } Bd() { } } Bd<Integer> b1 = new Bd<Integer>(1); Bd<Number> b2 = new Bd<Number>(1); Bd<? extends Number> b3 = new Bd<Integer>(1); Bd<?> b4 = new Bd<Number>(); Contexts.Bd<Integer> b5 = new Contexts.Bd<Integer>(2); Contexts.Bd<Integer> b6 = this.new Bd<Integer>(2);
+	                                                                                                                                                          ^^
+Redundant specification of type arguments <Integer>
+----------
+46. WARNING in Contexts.java (at line 30)
+	class Bd<X extends Number> { Bd(X x) { } Bd() { } } Bd<Integer> b1 = new Bd<Integer>(1); Bd<Number> b2 = new Bd<Number>(1); Bd<? extends Number> b3 = new Bd<Integer>(1); Bd<?> b4 = new Bd<Number>(); Contexts.Bd<Integer> b5 = new Contexts.Bd<Integer>(2); Contexts.Bd<Integer> b6 = this.new Bd<Integer>(2);
+	                                                                                                                                                                                         ^^
+Redundant specification of type arguments <Number>
+----------
+47. WARNING in Contexts.java (at line 30)
+	class Bd<X extends Number> { Bd(X x) { } Bd() { } } Bd<Integer> b1 = new Bd<Integer>(1); Bd<Number> b2 = new Bd<Number>(1); Bd<? extends Number> b3 = new Bd<Integer>(1); Bd<?> b4 = new Bd<Number>(); Contexts.Bd<Integer> b5 = new Contexts.Bd<Integer>(2); Contexts.Bd<Integer> b6 = this.new Bd<Integer>(2);
+	                                                                                                                                                                                                                                              ^^
+Redundant specification of type arguments <Integer>
+----------
+48. WARNING in Contexts.java (at line 30)
+	class Bd<X extends Number> { Bd(X x) { } Bd() { } } Bd<Integer> b1 = new Bd<Integer>(1); Bd<Number> b2 = new Bd<Number>(1); Bd<? extends Number> b3 = new Bd<Integer>(1); Bd<?> b4 = new Bd<Number>(); Contexts.Bd<Integer> b5 = new Contexts.Bd<Integer>(2); Contexts.Bd<Integer> b6 = this.new Bd<Integer>(2);
+	                                                                                                                                                                                                                                                                                                 ^^
+Redundant specification of type arguments <Integer>
+----------
+49. WARNING in Contexts.java (at line 32)
+	class Results { List<String> z(int i, List<String> p) { List<String> a = switch (i) { case 1: yield new ArrayList<String>(); case 2: { List<String> q = new ArrayList<String>(); yield (i > 3 ? new ArrayList<String>(p) : q); } default: yield switch (i) { case 4 -> new ArrayList<String>(); default -> new ArrayList<String>(p); }; }; System.out.println(switch (i) { default -> new ArrayList<String>(p); }); return switch (i) { default -> { try { yield new ArrayList<String>(); } finally { } } }; } }
+	                                                                                                        ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+50. WARNING in Contexts.java (at line 32)
+	class Results { List<String> z(int i, List<String> p) { List<String> a = switch (i) { case 1: yield new ArrayList<String>(); case 2: { List<String> q = new ArrayList<String>(); yield (i > 3 ? new ArrayList<String>(p) : q); } default: yield switch (i) { case 4 -> new ArrayList<String>(); default -> new ArrayList<String>(p); }; }; System.out.println(switch (i) { default -> new ArrayList<String>(p); }); return switch (i) { default -> { try { yield new ArrayList<String>(); } finally { } } }; } }
+	                                                                                                                                                            ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+51. WARNING in Contexts.java (at line 32)
+	class Results { List<String> z(int i, List<String> p) { List<String> a = switch (i) { case 1: yield new ArrayList<String>(); case 2: { List<String> q = new ArrayList<String>(); yield (i > 3 ? new ArrayList<String>(p) : q); } default: yield switch (i) { case 4 -> new ArrayList<String>(); default -> new ArrayList<String>(p); }; }; System.out.println(switch (i) { default -> new ArrayList<String>(p); }); return switch (i) { default -> { try { yield new ArrayList<String>(); } finally { } } }; } }
+	                                                                                                                                                                                                    ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+52. WARNING in Contexts.java (at line 32)
+	class Results { List<String> z(int i, List<String> p) { List<String> a = switch (i) { case 1: yield new ArrayList<String>(); case 2: { List<String> q = new ArrayList<String>(); yield (i > 3 ? new ArrayList<String>(p) : q); } default: yield switch (i) { case 4 -> new ArrayList<String>(); default -> new ArrayList<String>(p); }; }; System.out.println(switch (i) { default -> new ArrayList<String>(p); }); return switch (i) { default -> { try { yield new ArrayList<String>(); } finally { } } }; } }
+	                                                                                                                                                                                                                                                                           ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+53. WARNING in Contexts.java (at line 32)
+	class Results { List<String> z(int i, List<String> p) { List<String> a = switch (i) { case 1: yield new ArrayList<String>(); case 2: { List<String> q = new ArrayList<String>(); yield (i > 3 ? new ArrayList<String>(p) : q); } default: yield switch (i) { case 4 -> new ArrayList<String>(); default -> new ArrayList<String>(p); }; }; System.out.println(switch (i) { default -> new ArrayList<String>(p); }); return switch (i) { default -> { try { yield new ArrayList<String>(); } finally { } } }; } }
+	                                                                                                                                                                                                                                                                                                               ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+54. WARNING in Contexts.java (at line 32)
+	class Results { List<String> z(int i, List<String> p) { List<String> a = switch (i) { case 1: yield new ArrayList<String>(); case 2: { List<String> q = new ArrayList<String>(); yield (i > 3 ? new ArrayList<String>(p) : q); } default: yield switch (i) { case 4 -> new ArrayList<String>(); default -> new ArrayList<String>(p); }; }; System.out.println(switch (i) { default -> new ArrayList<String>(p); }); return switch (i) { default -> { try { yield new ArrayList<String>(); } finally { } } }; } }
+	                                                                                                                                                                                                                                                                                                                                                                                          ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+55. WARNING in Contexts.java (at line 32)
+	class Results { List<String> z(int i, List<String> p) { List<String> a = switch (i) { case 1: yield new ArrayList<String>(); case 2: { List<String> q = new ArrayList<String>(); yield (i > 3 ? new ArrayList<String>(p) : q); } default: yield switch (i) { case 4 -> new ArrayList<String>(); default -> new ArrayList<String>(p); }; }; System.out.println(switch (i) { default -> new ArrayList<String>(p); }); return switch (i) { default -> { try { yield new ArrayList<String>(); } finally { } } }; } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+----------
+56. WARNING in Creations.java (at line 5)
+	one((new ArrayList<String>()));
+	         ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+57. WARNING in Creations.java (at line 7)
+	va(new ArrayList<String>(), new ArrayList<String>());
+	       ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+58. WARNING in Creations.java (at line 7)
+	va(new ArrayList<String>(), new ArrayList<String>());
+	                                ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+59. WARNING in Creations.java (at line 8)
+	half(new ArrayList<String>(), 1);
+	         ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+60. WARNING in Creations.java (at line 9)
+	two(1, new ArrayList<String>());
+	           ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+61. WARNING in Creations.java (at line 11)
+	one(new ArrayList<String>(new ArrayList<String>()));
+	        ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+62. WARNING in Creations.java (at line 11)
+	one(new ArrayList<String>(new ArrayList<String>()));
+	        ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+63. WARNING in Creations.java (at line 11)
+	one(new ArrayList<String>(new ArrayList<String>()));
+	                              ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+64. WARNING in Creations.java (at line 12)
+	one(new ArrayList<String>(3));
+	        ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+65. WARNING in Creations.java (at line 14)
+	Creations.st(new ArrayList<String>());
+	                 ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+66. WARNING in Creations.java (at line 15)
+	new HashMap<String, List<String>>().put("a", new ArrayList<String>());
+	                                                 ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+67. WARNING in Creations.java (at line 16)
+	((List) null).add(new ArrayList<String>());
+	                      ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+68. WARNING in Creations.java (at line 18)
+	Collections.emptyList().add(new ArrayList<String>());
+	                                ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+69. WARNING in Creations.java (at line 19)
+	one(new T3<Integer>());
+	        ^^
+Redundant specification of type arguments <Integer>
+----------
+70. WARNING in Creations.java (at line 20)
+	new C(new ArrayList<String>());
+	          ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+71. WARNING in Creations.java (at line 21)
+	new C<String>(new ArrayList<String>());
+	    ^
+Redundant specification of type arguments <String>
+----------
+72. WARNING in Creations.java (at line 21)
+	new C<String>(new ArrayList<String>());
+	                  ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+73. WARNING in Creations.java (at line 24)
+	half(new ArrayList<String>(new ArrayList<String>()), new ArrayList<String>());
+	         ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+74. WARNING in Creations.java (at line 24)
+	half(new ArrayList<String>(new ArrayList<String>()), new ArrayList<String>());
+	         ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+75. WARNING in Creations.java (at line 24)
+	half(new ArrayList<String>(new ArrayList<String>()), new ArrayList<String>());
+	                               ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+76. WARNING in Creations.java (at line 25)
+	List<String> l = new ArrayList<String>(new HashSet<String>());
+	                     ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+77. WARNING in Creations.java (at line 25)
+	List<String> l = new ArrayList<String>(new HashSet<String>());
+	                                           ^^^^^^^
+Redundant specification of type arguments <String>
+----------
+78. WARNING in Creations.java (at line 26)
+	Optional.of(new ArrayList<String>()).get(); new Object().equals(new ArrayList<String>(3));
+	                                                                    ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+79. WARNING in Creations.java (at line 30)
+	Creations(List<String> l) { } Creations() { this(new ArrayList<String>()); } static class S extends Creations { S() { super(new ArrayList<String>()); } } enum E { P(new ArrayList<String>()); E(List<String> l) { } }
+	                                                     ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+80. WARNING in Creations.java (at line 30)
+	Creations(List<String> l) { } Creations() { this(new ArrayList<String>()); } static class S extends Creations { S() { super(new ArrayList<String>()); } } enum E { P(new ArrayList<String>()); E(List<String> l) { } }
+	                                                                                                                                ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+81. WARNING in Creations.java (at line 30)
+	Creations(List<String> l) { } Creations() { this(new ArrayList<String>()); } static class S extends Creations { S() { super(new ArrayList<String>()); } } enum E { P(new ArrayList<String>()); E(List<String> l) { } }
+	                                                                                                                                                                         ^^^^^^^^^
+Redundant specification of type arguments <String>
+----------
+81 problems (81 warnings)

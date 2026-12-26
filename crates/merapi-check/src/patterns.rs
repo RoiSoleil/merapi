@@ -1655,7 +1655,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 }
 
-fn mentions_params(t: &Type, params: &[merapi_model::TypeVarId]) -> bool {
+pub(crate) fn mentions_params(t: &Type, params: &[merapi_model::TypeVarId]) -> bool {
     match t {
         Type::TypeVar(v) => params.contains(v),
         Type::Class(c) => c.args.iter().any(|a| mentions_params(a, params)),

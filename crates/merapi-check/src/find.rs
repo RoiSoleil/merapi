@@ -263,6 +263,167 @@ fn can_infer(init: &SyntaxNode) -> bool {
     scan(init, true)
 }
 
+enum EcjTarget {
+    None,
+    Statement,
+    Unchecked,
+}
+
+fn explicit_creations(node: &SyntaxNode, stmt: &SyntaxNode, out: &mut Vec<SyntaxNode>) {
+    if node != stmt
+        && (is_statement(node.kind()) || node.kind() == VARIABLE_DECLARATOR)
+        && !matches!(stmt.kind(), LOCAL_VAR_DECL | RESOURCE)
+        || matches!(node.kind(), BLOCK | SWITCH_BLOCK | CLASS_BODY)
+    {
+        return;
+    }
+    if let Some(n) = ast::NewExpr::cast(node.clone())
+        && n.ty()
+            .and_then(|t| t.type_arguments())
+            .is_some_and(|a| !a.is_diamond())
+    {
+        out.push(node.clone());
+    }
+    for child in node.children() {
+        if child.kind() == SWITCH_BLOCK && node.kind() == SWITCH_EXPR {
+            switch_results(&child, out);
+        }
+        explicit_creations(&child, stmt, out);
+    }
+}
+
+fn switch_results(node: &SyntaxNode, out: &mut Vec<SyntaxNode>) {
+    for child in node.children() {
+        let result = is_rule_result(&child) || node.kind() == YIELD_STMT;
+        if result && ast::Expr::can_cast(child.kind()) {
+            created_results(&child, out);
+        } else if !matches!(child.kind(), CLASS_BODY | LAMBDA_EXPR | SWITCH_EXPR) {
+            switch_results(&child, out);
+        }
+    }
+}
+
+fn created_results(node: &SyntaxNode, out: &mut Vec<SyntaxNode>) {
+    match node.kind() {
+        PAREN_EXPR => node.children().for_each(|c| created_results(&c, out)),
+        CONDITIONAL_EXPR => {
+            let branches = node.children().skip(1);
+            branches.for_each(|c| created_results(&c, out));
+        }
+        SWITCH_EXPR => {
+            let blocks = node.children().filter(|c| c.kind() == SWITCH_BLOCK);
+            blocks.for_each(|b| switch_results(&b, out));
+        }
+        NEW_EXPR => {
+            let created = ast::NewExpr::cast(node.clone()).and_then(|n| n.ty());
+            let arguments = created.and_then(|t| t.type_arguments());
+            if arguments.is_some_and(|a| !a.is_diamond()) {
+                out.push(node.clone());
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_rule_result(node: &SyntaxNode) -> bool {
+    let mut around = node
+        .ancestors()
+        .skip(1)
+        .skip_while(|n| n.kind() == EXPR_STMT);
+    around.next().is_some_and(|n| n.kind() == SWITCH_RULE)
+        && around
+            .find(|n| matches!(n.kind(), SWITCH_EXPR | SWITCH_STMT))
+            .is_some_and(|n| n.kind() == SWITCH_EXPR)
+}
+
+fn typed_place(node: &SyntaxNode, stmt: &SyntaxNode) -> Option<SyntaxNode> {
+    let mut node = node.clone();
+    loop {
+        if node == *stmt {
+            return None;
+        }
+        if node.kind() == YIELD_STMT || is_rule_result(&node) {
+            node = node.ancestors().find(|n| n.kind() == SWITCH_EXPR)?;
+            continue;
+        }
+        let parent = node.parent()?;
+        let passes = match parent.kind() {
+            PAREN_EXPR | YIELD_STMT | EXPR_STMT => true,
+            CONDITIONAL_EXPR => parent.children().next().as_ref() != Some(&node),
+            _ => false,
+        };
+        if !passes {
+            return Some(parent);
+        }
+        node = parent;
+    }
+}
+
+fn ecj_target(node: &SyntaxNode, stmt: &SyntaxNode) -> EcjTarget {
+    let mut around = node.clone();
+    while let Some(lambda) = around
+        .ancestors()
+        .skip(1)
+        .take_while(|n| n.kind() != CLASS_BODY)
+        .find(|n| n.kind() == LAMBDA_EXPR)
+    {
+        let argument = typed_place(
+            &lambda,
+            &lambda.ancestors().last().unwrap_or(lambda.clone()),
+        );
+        if argument.is_some_and(|p| p.kind() == ARG_LIST) {
+            return EcjTarget::Unchecked;
+        }
+        around = lambda;
+    }
+    let Some(place) = typed_place(node, stmt) else {
+        return match is_rule_result(stmt) || stmt.kind() == YIELD_STMT {
+            true => EcjTarget::Unchecked,
+            false => EcjTarget::None,
+        };
+    };
+    let assigned = place.kind() != ASSIGN_EXPR
+        || place
+            .children()
+            .next()
+            .is_some_and(|target| !target.text_range().contains_range(node.text_range()));
+    match place.kind() {
+        VARIABLE_DECLARATOR | ARRAY_INITIALIZER | RETURN_STMT | LAMBDA_EXPR | ASSIGN_EXPR
+            if assigned =>
+        {
+            EcjTarget::Statement
+        }
+        _ => EcjTarget::None,
+    }
+}
+
+fn mentions_wildcard(ty: &Type) -> bool {
+    match ty {
+        Type::Wildcard(_) => true,
+        Type::Class(c) => c.args.iter().any(mentions_wildcard),
+        Type::Array(e) => mentions_wildcard(e),
+        _ => false,
+    }
+}
+
+fn type_text(node: &SyntaxNode) -> String {
+    let mut out = String::new();
+    let tokens = node.descendants_with_tokens();
+    for token in tokens.filter_map(|e| e.into_token()) {
+        match token.kind() {
+            kind if kind.is_trivia() => {}
+            COMMA => out.push_str(", "),
+            EXTENDS_KW | SUPER_KW => {
+                out.push(' ');
+                out.push_str(token.text());
+                out.push(' ');
+            }
+            _ => out.push_str(token.text()),
+        }
+    }
+    out
+}
+
 fn token(kind: SyntaxKind, text: &str) -> NodeOrToken<GreenNode, GreenToken> {
     NodeOrToken::Token(GreenToken::new(kind.into(), text))
 }
@@ -391,8 +552,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn find_begin(&self) -> Option<Attr<'a, 'c>> {
-        let modes = self.cx.sources.options.find;
-        if modes == 0 || self.speculative || active() {
+        let options = &self.cx.sources.options;
+        let wanted = options.find != 0 || options.ecj.redundant_type_arguments;
+        if !wanted || self.speculative || active() {
             return None;
         }
         Some(self.find_fork())
@@ -402,6 +564,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(snapshot) = snapshot else {
             return;
         };
+        if self.cx.sources.options.ecj.redundant_type_arguments {
+            self.ecj_redundant_type_arguments(&snapshot, node);
+            return;
+        }
         let modes = self.cx.sources.options.find;
         let mut scan = Scan {
             attr: &snapshot,
@@ -590,6 +756,140 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.redundant_local(stmt, root, declared, at, var.syntax())
             }
         }
+    }
+
+    fn ecj_redundant_type_arguments(&mut self, snapshot: &Attr<'a, 'c>, stmt: &SyntaxNode) {
+        let mut created = Vec::new();
+        explicit_creations(stmt, stmt, &mut created);
+        if created.is_empty() {
+            return;
+        }
+        let saved = self.save_cx();
+        let active = Active::enter();
+        let mut found = Vec::new();
+        for node in created {
+            let redundant = match ecj_target(&node, stmt) {
+                EcjTarget::Unchecked => false,
+                EcjTarget::Statement => snapshot.ecj_infers_same(stmt, &node),
+                EcjTarget::None => snapshot.ecj_infers_same(&node, &node),
+            };
+            if redundant && self.ecj_allows_diamond(&node) {
+                found.push(node);
+            }
+        }
+        drop(active);
+        self.restore_cx(saved);
+        for node in found {
+            self.ecj_redundant_arguments(&node);
+        }
+    }
+
+    fn ecj_infers_same(&self, stmt: &SyntaxNode, node: &SyntaxNode) -> bool {
+        self.run_job(stmt, Job::Diamond(node.clone())).is_some()
+    }
+
+    pub(crate) fn ecj_redundant_arguments(&mut self, node: &SyntaxNode) {
+        let Some(ct) = ast::NewExpr::cast(node.clone()).and_then(|n| n.ty()) else {
+            return;
+        };
+        let (Some(name), Some(arguments)) = (ct.name(), ct.type_arguments()) else {
+            return;
+        };
+        let ty = self
+            .scope
+            .resolve_type(&ast::Type::ClassType(ct), &mut Vec::new());
+        let Type::Class(created) = &ty else {
+            return;
+        };
+        let shown: Vec<String> = match mentions_wildcard(&ty) {
+            true => arguments.args().map(|a| type_text(a.syntax())).collect(),
+            false => created
+                .args
+                .iter()
+                .map(|a| self.ecj_short_type(a))
+                .collect(),
+        };
+        self.diags.push(
+            Diagnostic::warning(crate::ecj_messages::REDUNDANT_TYPE_ARGUMENTS)
+                .arg(shown.join(", "))
+                .at(merapi_span::Span::new(self.cx.file, name.text_range())),
+        );
+    }
+
+    pub(crate) fn ecj_redundant_argument_types(
+        &mut self,
+        cand: &crate::resolve::Cand,
+        phase: u8,
+        nodes: &ast::ArgList,
+    ) {
+        let info = cand.method.and_then(|m| Some((m, self.model().method(m)?)));
+        let Some((method, info)) = info else {
+            return;
+        };
+        let mut inferred: Vec<merapi_model::TypeVarId> = info.type_params.to_vec();
+        let creation = nodes.syntax().parent().and_then(ast::NewExpr::cast);
+        if creation.is_some_and(|n| crate::infer::new_is_diamond(&n)) {
+            inferred.extend(self.types().type_params(method.class));
+        }
+        let last = info.params.len().wrapping_sub(1);
+        for (i, node) in nodes.args().enumerate() {
+            let ast::Expr::NewExpr(created) = crate::lambda::strip_parens(&node) else {
+                continue;
+            };
+            let explicit = created
+                .ty()
+                .and_then(|t| t.type_arguments())
+                .is_some_and(|a| !a.is_diamond());
+            let formal = info.params.get(match phase {
+                3 => i.min(last),
+                _ => i,
+            });
+            if explicit
+                && created.body().is_none()
+                && formal.is_some_and(|p| !crate::patterns::mentions_params(p, &inferred))
+            {
+                self.ecj_redundant_arguments(created.syntax());
+            }
+        }
+    }
+
+    fn ecj_allows_diamond(&self, node: &SyntaxNode) -> bool {
+        let Some(body) = ast::NewExpr::cast(node.clone()).and_then(|n| n.body()) else {
+            return true;
+        };
+        if !body.syntax().children().any(|n| n.kind() == METHOD_DECL) {
+            return true;
+        }
+        let sources = self.cx.sources;
+        let class = sources.classes().iter().find(|c| {
+            c.file == self.cx.scope.file_index && c.node.range == body.syntax().text_range()
+        });
+        let (Some(class), Some(mt)) = (class.map(|c| c.id), self.types().mt) else {
+            return false;
+        };
+        let Ok(info) = self.model().complete(class) else {
+            return false;
+        };
+        let supers = mt.closure(&mt.declared_type(class));
+        info.methods.iter().enumerate().all(|(i, m)| {
+            let id = |class, i: usize| merapi_model::MethodId {
+                class,
+                index: i as u32,
+            };
+            m.is_constructor()
+                || m.flags.contains(merapi_model::Flags::PRIVATE)
+                || m.flags.contains(merapi_model::Flags::SYNTHETIC)
+                || supers.iter().filter_map(Type::class_id).any(|sup| {
+                    sup != class
+                        && self.model().complete(sup).is_ok_and(|info| {
+                            info.methods.iter().enumerate().any(|(j, other)| {
+                                other.name == m.name
+                                    && other.params.len() == m.params.len()
+                                    && mt.overrides(id(class, i), id(sup, j), class, false)
+                            })
+                        })
+                })
+        })
     }
 
     fn redundant_local(

@@ -439,6 +439,13 @@ impl Attr<'_, '_> {
                 }
             }
         }
+        if self.cx.sources.options.ecj.redundant_type_arguments
+            && !self.speculative
+            && !crate::find::active()
+            && let Some(nodes) = &nodes
+        {
+            self.ecj_redundant_argument_types(cand, phase, nodes);
+        }
         if self.syms().ecj {
             let ecj_at = self.ecj_invocation_span(at);
             if phase == 3

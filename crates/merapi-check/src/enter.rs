@@ -306,6 +306,7 @@ pub struct EcjChecks {
     pub enum_case_despite_default: bool,
     pub boxing: bool,
     pub unqualified_field: bool,
+    pub redundant_type_arguments: bool,
 }
 
 impl CheckOptions {

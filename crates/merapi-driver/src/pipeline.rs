@@ -2046,6 +2046,8 @@ fn attempt(
                                 == "enabled"
                                 && c.enabled(&problem("incompleteEnumSwitch")),
                             boxing: ecj_analyses.boxing,
+                            redundant_type_arguments: c
+                                .enabled(&problem("redundantSpecificationOfTypeArguments")),
                             unqualified_field: c.enabled(&problem("unqualifiedFieldAccess")),
                             unused_type_arguments: c
                                 .enabled(&problem("unusedTypeArgumentsForMethodInvocation")),

@@ -897,6 +897,8 @@ pub const NON_EXTERNALIZED_STRING_LITERAL: MessageKey = ecj(
 );
 pub const UNNECESSARY_NLS_TAG: MessageKey = ecj("W4969", "Unnecessary $NON-NLS$ tag");
 pub const TASK: MessageKey = ecj("W4970", "{0}{1}");
+pub const REDUNDANT_TYPE_ARGUMENTS: MessageKey =
+    ecj("W4971", "Redundant specification of type arguments <{0}>");
 pub const UNSTABLE_AUTOMATIC_MODULE: MessageKey = ecj(
     "W4850",
     "Name of automatic module '{0}' is unstable, it is derived from the module's file name.",
