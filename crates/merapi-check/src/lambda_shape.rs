@@ -58,7 +58,7 @@ pub(crate) fn shape(method: &MethodUnit, model: &Model, names: bool) -> Option<S
             .position(|b| !b.is_ascii_alphanumeric() && *b != b'_')
             .unwrap_or(bytes.len() - i);
         let word = &text[i..end];
-        if word == "ForEachArray" && !names {
+        if matches!((word, names), ("ForEachArray", false) | ("Bootstrap", true)) {
             return None;
         }
         if IGNORED.contains(&word) && text[end..].starts_with(": ") {
