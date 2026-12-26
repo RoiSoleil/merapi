@@ -1738,17 +1738,35 @@ impl Unused<'_> {
         false
     }
 
+    fn inherits(&self, sub: ClassId, class: ClassId, m: &merapi_model::MethodInfo) -> bool {
+        let mut current = Some(sub);
+        while let Some(c) = current.filter(|c| *c != class) {
+            let hidden = self.model.complete(c).is_ok_and(|info| {
+                let mut same = info.methods.iter().filter(|o| o.name == m.name);
+                same.any(|o| o.params.len() == m.params.len())
+            });
+            if hidden {
+                return false;
+            }
+            current = self.model.superclass(c).ok().flatten();
+        }
+        current.is_some()
+    }
+
     fn inherited_implementation(
         &self,
         class: ClassId,
         mid: MethodId,
         m: &merapi_model::MethodInfo,
     ) -> bool {
-        if m.flags.contains(Flags::STATIC) || m.flags.contains(Flags::ABSTRACT) {
-            return false;
-        }
-        for sub in self.sources.classes() {
+        for (index, sub) in self.sources.classes().iter().enumerate() {
             if sub.id == class || !self.mtypes.is_subclass(sub.id, class) {
+                continue;
+            }
+            if !self.enclosed_by_private(index) && self.inherits(sub.id, class, m) {
+                return true;
+            }
+            if m.flags.contains(Flags::STATIC) || m.flags.contains(Flags::ABSTRACT) {
                 continue;
             }
             let site = self.mtypes.declared_type(sub.id);

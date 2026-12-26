@@ -1,0 +1,13 @@
+true
+----------
+1. WARNING in A.java (at line 6)
+	void hidden() {
+	     ^^^^^^^^
+The method hidden() from the type A.T is never used locally
+----------
+2. WARNING in A.java (at line 16)
+	public int g() {
+	           ^^^
+The method g() from the type A.V is never used locally
+----------
+2 problems (2 warnings)
