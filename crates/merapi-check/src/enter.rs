@@ -1502,9 +1502,7 @@ impl Discover<'_> {
                 record: node.kind() == RECORD_DECL,
                 static_ok: !in_inner,
             };
-            if self.ecj
-                || (!self.defers_lints && matches!(node.kind(), CLASS_DECL | INTERFACE_DECL))
-            {
+            if self.ecj || !self.defers_lints {
                 self.diagnostics.extend(strictfp_warnings(
                     self.ecj,
                     self.source,
@@ -2127,25 +2125,19 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 }
                 _ => flags,
             };
-            if matches!(
-                decl,
-                ast::TypeDecl::ClassDecl(_) | ast::TypeDecl::InterfaceDecl(_)
-            ) || options.ecj.active
-            {
-                if !options.defers_lints() {
-                    discover.diagnostics.extend(strictfp_warnings(
-                        options.ecj.active,
-                        options.source,
-                        decl_modifiers(&decl).as_ref(),
-                        flags,
-                        decl_span,
-                    ));
-                }
-                discover.diagnostics.extend(value_sealed_error(
+            if !options.defers_lints() {
+                discover.diagnostics.extend(strictfp_warnings(
+                    options.ecj.active,
+                    options.source,
                     decl_modifiers(&decl).as_ref(),
+                    flags,
                     decl_span,
                 ));
             }
+            discover.diagnostics.extend(value_sealed_error(
+                decl_modifiers(&decl).as_ref(),
+                decl_span,
+            ));
             let target = ModTarget::TopClass {
                 enumeration: matches!(decl, ast::TypeDecl::EnumDecl(_)),
                 record: matches!(decl, ast::TypeDecl::RecordDecl(_)),

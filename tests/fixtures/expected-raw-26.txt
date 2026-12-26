@@ -1482,6 +1482,7 @@ lints/source-no-bootclasspath-target
 lints/source-no-system-modules-target
 lints/source8-internal-api
 lints/strictfp-classes
+lints/strictfp-kinds
 lints/sun-proprietary
 lints/sun-proprietary-release
 lints/superclass-flow-order
