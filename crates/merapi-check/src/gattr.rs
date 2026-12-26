@@ -1308,6 +1308,16 @@ impl Attr<'_, '_> {
         self.validate_type(node, &ty, check_raw);
     }
 
+    #[cold]
+    pub(crate) fn validate_type_arguments(&mut self, list: Option<&ast::TypeArguments>) {
+        if self.syms().ecj || self.speculative {
+            return;
+        }
+        for arg in list.iter().flat_map(|l| l.args()) {
+            self.validate_node(&arg, true);
+        }
+    }
+
     pub(crate) fn signature_type(&self, node: &ast::Type, known: Option<&Type>) -> Type {
         if let Some(t) = known
             && !self.cx.sources.options.ecj.active

@@ -4304,6 +4304,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.identity_args(cand.method, cand.flags, &args, args_node.clone());
         }
         if targs.is_some() {
+            self.validate_type_arguments(type_args_node.as_ref());
             self.identity_type_args(cand.method, type_args_node.clone(), targs.as_deref());
             if let (Some(ts), Some(m), Some(list)) = (&targs, cand.method, type_args_node.clone()) {
                 self.record_call_type_args(&list, m.class, m, ts);
@@ -4892,6 +4893,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             .resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, targs.as_deref(), pos, at)
             .0;
         call.annos = targ_annos;
+        if targs.is_some() {
+            let explicit = node.children().find_map(ast::TypeArguments::cast);
+            self.validate_type_arguments(explicit.as_ref());
+        }
         if is_this && !call.is_error() {
             self.prepend_enum_args(&mut call, pos);
         }
@@ -8574,6 +8579,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         e.annos = new_annos;
         e.annos.extend(targ_annos);
+        if targs.is_some() {
+            self.validate_type_arguments(
+                node.children().find_map(ast::TypeArguments::cast).as_ref(),
+            );
+        }
         e
     }
 

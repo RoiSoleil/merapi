@@ -1554,6 +1554,10 @@ impl<'a> Attr<'a, '_> {
                 .is_some_and(|a| a.is_diamond());
             self.recover_anonymous(body, created.as_ref(), diamond);
         }
+        let explicit = n.syntax().children().find_map(ast::TypeArguments::cast);
+        if explicit.is_some() {
+            self.validate_type_arguments(explicit.as_ref());
+        }
         if self.missing_lookup.is_some() {
             self.finish_missing_lookup(saved, None, false, None);
         } else {
