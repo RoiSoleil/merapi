@@ -9498,6 +9498,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         self.ecj_walk_cast(&v.ty, &target, node);
+        self.ecj_unnecessary_instanceof(&v.ty, &target, ecj_instanceof_range(node));
         if (v.ty.is_primitive() || target.is_primitive()) && self.primitive_patterns_removed() {
             if v.ty.is_primitive() {
                 let at = self.span_of(e.syntax());

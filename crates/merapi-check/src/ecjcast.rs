@@ -1,6 +1,6 @@
 use merapi_diag::Diagnostic;
 use merapi_model::{ClassId, MethodId, ModuleId, PrimitiveType, Type, TypeVarId, Wildcard};
-use merapi_span::{Span, TextSize};
+use merapi_span::{Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{self, *};
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
@@ -159,6 +159,14 @@ pub(crate) fn cast_node(e: &SyntaxNode) -> Option<SyntaxNode> {
             CAST_EXPR => return Some(n),
             _ => return None,
         }
+    }
+}
+
+fn array_to_interface(s: &Type, t: &Type, object: ClassId) -> bool {
+    match (s, t) {
+        (Type::Array(s), Type::Array(t)) => array_to_interface(s, t, object),
+        (Type::Array(_), Type::Class(c)) => c.class != object,
+        _ => false,
     }
 }
 
@@ -608,6 +616,37 @@ impl Attr<'_, '_> {
             note.at,
             &args,
         );
+    }
+
+    pub(crate) fn ecj_unnecessary_instanceof(&mut self, s: &Type, t: &Type, range: TextRange) {
+        if self.syms().ecj
+            && !self.speculative
+            && s.is_reference()
+            && t.is_reference()
+            && *s != Type::Null
+            && !crate::enter::mentions_unresolved_class(self.model(), s)
+            && !crate::enter::mentions_unresolved_class(self.model(), t)
+            && !matches!(s, Type::Intersection(_))
+            && !array_to_interface(s, t, self.syms().object)
+            && match self.types().is_reifiable(t) {
+                true => self.types().is_subtype(s, t),
+                false => !crate::types::has_wildcard(s) && self.ecj_tagged(s, t),
+            }
+        {
+            let shown = match (s, t) {
+                (Type::Array(_), Type::Array(element)) if s != t => element,
+                _ => t,
+            };
+            let captured = self.ecj_direct_capture(s);
+            let args = [self.ecj_cast_name(&captured), self.ecj_cast_name(shown)];
+            let at = Span::new(self.cx.file, range);
+            self.warn(
+                "cast",
+                crate::ecj_messages::UNNECESSARY_INSTANCEOF,
+                at,
+                &args,
+            );
+        }
     }
 
     pub(crate) fn ecj_cast_of(&self, e: &SyntaxNode) -> Option<EcjCast> {

@@ -1,0 +1,148 @@
+true
+----------
+1. WARNING in A.java (at line 3)
+	boolean a(String s, Object o, List<String> l, ArrayList<String> al, T t, String[] sa, int[] ia, List r, List<?> w, List<? extends Number> x, A<T> z) {
+	                                                                                                ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+2. WARNING in A.java (at line 4)
+	return s instanceof String || s instanceof Object || (s instanceof CharSequence) || o instanceof String || o instanceof Object || l instanceof List
+	       ^^^^^^^^^^^^^^^^^^^
+The expression of type String is already an instance of type String
+----------
+3. WARNING in A.java (at line 4)
+	return s instanceof String || s instanceof Object || (s instanceof CharSequence) || o instanceof String || o instanceof Object || l instanceof List
+	                              ^^^^^^^^^^^^^^^^^^^
+The expression of type String is already an instance of type Object
+----------
+4. WARNING in A.java (at line 4)
+	return s instanceof String || s instanceof Object || (s instanceof CharSequence) || o instanceof String || o instanceof Object || l instanceof List
+	                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The expression of type String is already an instance of type CharSequence
+----------
+5. WARNING in A.java (at line 4)
+	return s instanceof String || s instanceof Object || (s instanceof CharSequence) || o instanceof String || o instanceof Object || l instanceof List
+	                                                                                                           ^^^^^^^^^^^^^^^^^^^
+The expression of type Object is already an instance of type Object
+----------
+6. WARNING in A.java (at line 4)
+	return s instanceof String || s instanceof Object || (s instanceof CharSequence) || o instanceof String || o instanceof Object || l instanceof List
+	                                                                                                                                  ^^^^^^^^^^^^^^^^^
+The expression of type List<String> is already an instance of type List
+----------
+7. WARNING in A.java (at line 5)
+	|| l instanceof List<String> || al instanceof List<String> || al instanceof List || t instanceof Number || t instanceof Object || t instanceof Integer
+	   ^^^^^^^^^^^^^^^^^
+The expression of type List<String> is already an instance of type List<String>
+----------
+8. WARNING in A.java (at line 5)
+	|| l instanceof List<String> || al instanceof List<String> || al instanceof List || t instanceof Number || t instanceof Object || t instanceof Integer
+	                                                              ^^^^^^^^^^^^^^^^^^
+The expression of type ArrayList<String> is already an instance of type List
+----------
+9. WARNING in A.java (at line 5)
+	|| l instanceof List<String> || al instanceof List<String> || al instanceof List || t instanceof Number || t instanceof Object || t instanceof Integer
+	                                                                                    ^^^^^^^^^^^^^^^^^^^
+The expression of type T is already an instance of type Number
+----------
+10. WARNING in A.java (at line 5)
+	|| l instanceof List<String> || al instanceof List<String> || al instanceof List || t instanceof Number || t instanceof Object || t instanceof Integer
+	                                                                                                           ^^^^^^^^^^^^^^^^^^^
+The expression of type T is already an instance of type Object
+----------
+11. WARNING in A.java (at line 6)
+	|| sa instanceof Object[] || sa instanceof String[] || ia instanceof int[] || ia instanceof Object || r instanceof List || r instanceof Collection
+	   ^^^^^^^^^^^^^^^^^^^^^^
+The expression of type String[] is already an instance of type Object
+----------
+12. WARNING in A.java (at line 6)
+	|| sa instanceof Object[] || sa instanceof String[] || ia instanceof int[] || ia instanceof Object || r instanceof List || r instanceof Collection
+	                             ^^^^^^^^^^^^^^^^^^^^^^
+The expression of type String[] is already an instance of type String[]
+----------
+13. WARNING in A.java (at line 6)
+	|| sa instanceof Object[] || sa instanceof String[] || ia instanceof int[] || ia instanceof Object || r instanceof List || r instanceof Collection
+	                                                       ^^^^^^^^^^^^^^^^^^^
+The expression of type int[] is already an instance of type int[]
+----------
+14. WARNING in A.java (at line 6)
+	|| sa instanceof Object[] || sa instanceof String[] || ia instanceof int[] || ia instanceof Object || r instanceof List || r instanceof Collection
+	                                                                              ^^^^^^^^^^^^^^^^^^^^
+The expression of type int[] is already an instance of type Object
+----------
+15. WARNING in A.java (at line 6)
+	|| sa instanceof Object[] || sa instanceof String[] || ia instanceof int[] || ia instanceof Object || r instanceof List || r instanceof Collection
+	                                                                                                      ^^^^^^^^^^^^^^^^^
+The expression of type List is already an instance of type List
+----------
+16. WARNING in A.java (at line 6)
+	|| sa instanceof Object[] || sa instanceof String[] || ia instanceof int[] || ia instanceof Object || r instanceof List || r instanceof Collection
+	                                                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^
+The expression of type List is already an instance of type Collection
+----------
+17. WARNING in A.java (at line 7)
+	|| w instanceof List<?> || w instanceof List || x instanceof List<? extends Number> || x instanceof Collection<?> || null instanceof Object || l instanceof ArrayList
+	   ^^^^^^^^^^^^^^^^^
+The expression of type List<capture#1-of ?> is already an instance of type List<?>
+----------
+18. WARNING in A.java (at line 7)
+	|| w instanceof List<?> || w instanceof List || x instanceof List<? extends Number> || x instanceof Collection<?> || null instanceof Object || l instanceof ArrayList
+	                           ^^^^^^^^^^^^^^^^^
+The expression of type List<capture#2-of ?> is already an instance of type List
+----------
+19. WARNING in A.java (at line 7)
+	|| w instanceof List<?> || w instanceof List || x instanceof List<? extends Number> || x instanceof Collection<?> || null instanceof Object || l instanceof ArrayList
+	                                                                                       ^^^^^^^^^^^^^^^^^^^^^^^
+The expression of type List<capture#4-of ? extends Number> is already an instance of type Collection<?>
+----------
+20. WARNING in A.java (at line 8)
+	|| s instanceof String q && q != null || this instanceof A || z instanceof A<T> || a() instanceof String || (String) o instanceof String || s instanceof Comparable<String> || al instanceof RandomAccess;
+	                                         ^^^^^^^^^^^^^^^^^
+The expression of type A<T> is already an instance of type A
+----------
+21. WARNING in A.java (at line 8)
+	|| s instanceof String q && q != null || this instanceof A || z instanceof A<T> || a() instanceof String || (String) o instanceof String || s instanceof Comparable<String> || al instanceof RandomAccess;
+	                                                              ^^^^^^^^^^^^^^
+The expression of type A<T> is already an instance of type A<T>
+----------
+22. WARNING in A.java (at line 8)
+	|| s instanceof String q && q != null || this instanceof A || z instanceof A<T> || a() instanceof String || (String) o instanceof String || s instanceof Comparable<String> || al instanceof RandomAccess;
+	                                                                                   ^^^^^^^^^^^^^^^^^^^^^
+The expression of type String is already an instance of type String
+----------
+23. WARNING in A.java (at line 8)
+	|| s instanceof String q && q != null || this instanceof A || z instanceof A<T> || a() instanceof String || (String) o instanceof String || s instanceof Comparable<String> || al instanceof RandomAccess;
+	                                                                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The expression of type String is already an instance of type String
+----------
+24. WARNING in A.java (at line 8)
+	|| s instanceof String q && q != null || this instanceof A || z instanceof A<T> || a() instanceof String || (String) o instanceof String || s instanceof Comparable<String> || al instanceof RandomAccess;
+	                                                                                                                                            ^^^^^^^^^^^^^^^^^^^^^^^
+The expression of type String is already an instance of type Comparable<String>
+----------
+25. WARNING in A.java (at line 8)
+	|| s instanceof String q && q != null || this instanceof A || z instanceof A<T> || a() instanceof String || (String) o instanceof String || s instanceof Comparable<String> || al instanceof RandomAccess;
+	                                                                                                                                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+The expression of type ArrayList<String> is already an instance of type RandomAccess
+----------
+26. WARNING in A.java (at line 11)
+	<U extends Runnable & List<String>> boolean b(U u) { return u instanceof Runnable || u instanceof List || u instanceof List<String> || u instanceof Object; }
+	                                                            ^^^^^^^^^^^^^^^^^^^^^
+The expression of type U is already an instance of type Runnable
+----------
+27. WARNING in A.java (at line 11)
+	<U extends Runnable & List<String>> boolean b(U u) { return u instanceof Runnable || u instanceof List || u instanceof List<String> || u instanceof Object; }
+	                                                                                     ^^^^^^^^^^^^^^^^^
+The expression of type U is already an instance of type List
+----------
+28. WARNING in A.java (at line 11)
+	<U extends Runnable & List<String>> boolean b(U u) { return u instanceof Runnable || u instanceof List || u instanceof List<String> || u instanceof Object; }
+	                                                                                                          ^^^^^^^^^^^^^^^^^
+The expression of type U is already an instance of type List<String>
+----------
+29. WARNING in A.java (at line 11)
+	<U extends Runnable & List<String>> boolean b(U u) { return u instanceof Runnable || u instanceof List || u instanceof List<String> || u instanceof Object; }
+	                                                                                                                                       ^^^^^^^^^^^^^^^^^^^
+The expression of type U is already an instance of type Object
+----------
+29 problems (29 warnings)

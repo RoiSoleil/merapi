@@ -853,6 +853,10 @@ pub const CONSTRUCTOR_VARARGS_NEED_CAST: MessageKey = ecj(
     "W4725",
     "Type {0} of the last argument to constructor {2}({3}) doesn't exactly match the vararg parameter type. Cast to {1} to confirm the non-varargs invocation, or pass individual arguments of type {4} for a varargs invocation.",
 );
+pub const UNNECESSARY_INSTANCEOF: MessageKey = ecj(
+    "W4726",
+    "The expression of type {0} is already an instance of type {1}",
+);
 pub const UNDOCUMENTED_EMPTY_BLOCK: MessageKey = ecj("W4720", "Empty block should be documented");
 
 #[cfg(test)]

@@ -1,0 +1,18 @@
+true
+----------
+1. WARNING in A.java (at line 4)
+	return a instanceof Serializable || a instanceof Cloneable || a instanceof Object || b instanceof Cloneable[]
+	                                                              ^^^^^^^^^^^^^^^^^^^
+The expression of type String[] is already an instance of type Object
+----------
+2. WARNING in A.java (at line 5)
+	|| b instanceof Object[] || a instanceof CharSequence[] || (c ? "a" : 1) instanceof Serializable;
+	   ^^^^^^^^^^^^^^^^^^^^^
+The expression of type int[][] is already an instance of type Object
+----------
+3. WARNING in A.java (at line 5)
+	|| b instanceof Object[] || a instanceof CharSequence[] || (c ? "a" : 1) instanceof Serializable;
+	                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The expression of type String[] is already an instance of type CharSequence
+----------
+3 problems (3 warnings)
