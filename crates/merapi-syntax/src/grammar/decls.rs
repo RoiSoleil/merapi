@@ -140,6 +140,14 @@ pub(crate) fn modifiers(p: &mut Parser<'_>) -> Option<Modifiers> {
             } else {
                 break;
             }
+        } else if p.at(ERROR_TOKEN) && !p.ecj {
+            p.bump_any();
+            any = true;
+            if p.at(EOF) {
+                break;
+            }
+            p.bump_any();
+            continue;
         } else {
             break;
         };

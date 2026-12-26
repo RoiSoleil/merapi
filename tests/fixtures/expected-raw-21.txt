@@ -1070,6 +1070,7 @@ errors/observable-qualified-ctor-body-release8
 errors/observable-qualified-next-class-release8
 errors/observable-qualified-receiver-release8
 errors/observable-qualified-shadow-release8
+errors/octal-digits
 errors/ondemand-ambiguous-annotation
 errors/ondemand-ambiguous-expression
 errors/ondemand-import-ambiguous
@@ -1233,6 +1234,7 @@ errors/static-ondemand-filters
 errors/static-ondemand-private-only
 errors/static-reference-to-inner-of-generic
 errors/static-via-type-variable
+errors/stray-characters-and-comments
 errors/super-args-field-assign-release21
 errors/super-in-interface
 errors/super-in-static-context

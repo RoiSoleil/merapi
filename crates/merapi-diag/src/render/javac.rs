@@ -37,13 +37,15 @@ pub(crate) fn render(diagnostic: &Diagnostic, message: &str, sources: &SourceMap
                 summary
             );
             let line = file.line_text(line_index);
-            out.push('\n');
-            out.push_str(line);
-            out.push('\n');
-            for unit in line.encode_utf16().take(position.col_utf16 as usize) {
-                out.push(if unit == u16::from(b'\t') { '\t' } else { ' ' });
+            if !line.is_empty() {
+                out.push('\n');
+                out.push_str(line);
+                out.push('\n');
+                for unit in line.encode_utf16().take(position.col_utf16 as usize) {
+                    out.push(if unit == u16::from(b'\t') { '\t' } else { ' ' });
+                }
+                out.push('^');
             }
-            out.push('^');
         }
         None => {
             if let Some(file) = diagnostic.file

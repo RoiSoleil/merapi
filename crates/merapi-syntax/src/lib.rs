@@ -158,6 +158,9 @@ pub fn parse_repaired(text: &str, mut options: ParseOptions, repairs: &[Repair])
 }
 
 fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
+    if !options.ecj {
+        lexed.expose_unclosed_comment();
+    }
     let input = parser::Input::new(&lexed);
     let (events, parse_errors, implicit_class) = {
         let mut p = parser::Parser::new(&input, &lexed);
@@ -177,6 +180,14 @@ fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
         let events = std::mem::take(&mut p.events);
         (events, std::mem::take(&mut p.errors), p.implicit_class)
     };
+    if matches!(options.javac, 1..22)
+        && let Some((_, error)) = parse_errors
+            .iter()
+            .find(|(_, e)| e.key == messages::ILLEGAL_DIGIT_IN_OCTAL_LITERAL)
+        && lexed.split_literal(error.range.start().into())
+    {
+        return parse_lexed(lexed, options);
+    }
     let lex_errors = lexed.take_errors();
     let deletions: Vec<TextRange> = parse_errors
         .iter()

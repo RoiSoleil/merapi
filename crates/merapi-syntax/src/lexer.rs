@@ -179,6 +179,29 @@ impl<'a> Lexed<'a> {
         &self.errors
     }
 
+    #[inline]
+    pub(crate) fn expose_unclosed_comment(&mut self) {
+        if let Some(last) = self.errors.last()
+            && last.key == messages::UNCLOSED_COMMENT
+        {
+            let start = u32::from(last.range.start());
+            if let Some(token) = self.tokens.iter_mut().rev().find(|t| t.0 <= start) {
+                *token = (token.0, ERROR_TOKEN, ERROR_TOKEN);
+            }
+        }
+    }
+
+    pub(crate) fn split_literal(&mut self, at: u32) -> bool {
+        match self.tokens.iter().rposition(|t| t.0 < at) {
+            Some(token) if self.tokens.get(token + 1).is_none_or(|t| t.0 > at) => {
+                self.tokens
+                    .insert(token + 1, (at, INT_LITERAL, INT_LITERAL));
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn take_errors(&mut self) -> Vec<LexError> {
         std::mem::take(&mut self.errors)
     }
