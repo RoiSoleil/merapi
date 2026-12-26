@@ -10,6 +10,7 @@ basic/annotations
 basic/anon-ctor-return-line
 basic/anon-in-inner-ctor-captures
 basic/anon-nested-inner-of-super
+basic/anonymous-deferred-argument-names
 basic/anonymous-extends-type-annotations
 basic/anonymous-inherited-member-types
 basic/anonymous-inner-qualified-owner

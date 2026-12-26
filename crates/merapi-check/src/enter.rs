@@ -1941,10 +1941,15 @@ impl Discover<'_> {
             if kind == NEW_EXPR
                 && let Some(body) = child.children().find(|c| c.kind() == CLASS_BODY)
             {
-                for c in child.children() {
-                    if c.kind() != CLASS_BODY {
-                        self.code_node(&c, encl, encl_name, member, static_ctx);
-                    }
+                let later = |c: &SyntaxNode| !self.ecj && !is_diamond(&child) && is_deferred_arg(c);
+                let (args, others): (Vec<_>, Vec<_>) = child
+                    .children()
+                    .filter(|c| c.kind() != CLASS_BODY)
+                    .partition(|c| c.kind() == ARG_LIST);
+                let args = args.iter().flat_map(|a| a.children());
+                let (deferred, first): (Vec<_>, Vec<_>) = args.partition(later);
+                for c in others.iter().chain(&first) {
+                    self.code_node(c, encl, encl_name, member, static_ctx);
                 }
                 let internal = self.local_name(encl_name, "");
                 self.class(
@@ -1957,10 +1962,28 @@ impl Discover<'_> {
                     member,
                     false,
                 );
+                for c in &deferred {
+                    self.code_node(c, encl, encl_name, member, static_ctx);
+                }
                 return;
             }
             self.code(&child, encl, encl_name, member, static_ctx);
         })
+    }
+}
+
+fn is_diamond(creation: &SyntaxNode) -> bool {
+    ast::NewExpr::cast(creation.clone())
+        .and_then(|n| n.ty()?.type_arguments())
+        .is_some_and(|args| args.is_diamond())
+}
+
+fn is_deferred_arg(arg: &SyntaxNode) -> bool {
+    match arg.kind() {
+        LAMBDA_EXPR | METHOD_REF | PAREN_EXPR | CONDITIONAL_EXPR | SWITCH_EXPR => true,
+        METHOD_CALL => !arg.children().any(|c| c.kind() == TYPE_ARGUMENTS),
+        NEW_EXPR => is_diamond(arg),
+        _ => false,
     }
 }
 
