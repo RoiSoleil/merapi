@@ -9301,6 +9301,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let Some(mods) = node.children().find(|c| c.kind() == MODIFIERS) {
             let annos: Vec<_> = mods.children().filter(|c| c.kind() == ANNOTATION).collect();
             self.check_first_segment_annos(&annos, &ty, &target);
+            if self.syms().ecj && !self.speculative {
+                self.ecj_annotated_package(&annos, &ty);
+            }
         }
         if v.is_error() && target.is_primitive() && self.primitive_patterns_removed() {
             self.class_or_array_required(ty.syntax(), &target);

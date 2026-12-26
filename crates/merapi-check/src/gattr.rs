@@ -1724,9 +1724,6 @@ impl Attr<'_, '_> {
         }
         for p in tps.params() {
             for b in p.bounds() {
-                if self.cx.sources.options.ecj.active {
-                    self.check_bound_package_annotations(&b);
-                }
                 self.validate_node(&b, true);
             }
         }
@@ -1802,34 +1799,72 @@ impl Attr<'_, '_> {
         }
     }
 
-    fn check_bound_package_annotations(&mut self, ty: &ast::Type) {
+    pub(crate) fn ecj_annotated_package(&mut self, annos: &[SyntaxNode], ty: &ast::Type) {
+        let mut element = ty.clone();
+        while let ast::Type::ArrayType(a) = &element
+            && let Some(e) = a.element()
+        {
+            element = e;
+        }
+        let ast::Type::ClassType(ct) = &element else {
+            return;
+        };
+        let mut names = Vec::new();
+        let mut segment = Some(ct.clone());
+        while let Some(s) = segment {
+            let Some(token) = s.name() else {
+                return;
+            };
+            names.push(ast::token_name(&token).to_string());
+            segment = s.qualifier();
+        }
+        names.reverse();
+        let Some(class) = self.scope.resolve_dotted(&names, ct.syntax()) else {
+            return;
+        };
+        let package = self.model().package_name(self.model().class_package(class));
+        let first = package.as_str().split(['.', '/']).next();
+        if names.len() < 2 || first != Some(names[0].as_str()) {
+            return;
+        }
+        for a in annos {
+            let at = self.span_at(start(a), a);
+            self.error(
+                messages::TYPE_ANNOTATION_INADMISSIBLE,
+                at,
+                &[String::new(), String::new(), String::new()],
+            );
+        }
+    }
+
+    fn check_package_annotations(&mut self, ty: &ast::Type) {
         match ty {
             ast::Type::ArrayType(a) => {
                 if let Some(e) = a.element() {
-                    self.check_bound_package_annotations(&e);
+                    self.check_package_annotations(&e);
                 }
             }
             ast::Type::WildcardType(w) => {
                 if let Some(b) = w.bound() {
-                    self.check_bound_package_annotations(&b);
+                    self.check_package_annotations(&b);
                 }
             }
             ast::Type::IntersectionType(i) => {
                 for t in i.types() {
-                    self.check_bound_package_annotations(&t);
+                    self.check_package_annotations(&t);
                 }
             }
             ast::Type::UnionType(u) => {
                 for t in u.types() {
-                    self.check_bound_package_annotations(&t);
+                    self.check_package_annotations(&t);
                 }
             }
-            ast::Type::ClassType(ct) => self.check_class_bound_package_annotations(ct),
+            ast::Type::ClassType(ct) => self.check_class_package_annotations(ct),
             _ => {}
         }
     }
 
-    fn check_class_bound_package_annotations(&mut self, ct: &ast::ClassType) {
+    fn check_class_package_annotations(&mut self, ct: &ast::ClassType) {
         let mut segments = vec![ct.clone()];
         while let Some(q) = segments.last().and_then(|s| s.qualifier()) {
             segments.push(q);
@@ -1837,7 +1872,7 @@ impl Attr<'_, '_> {
         for seg in &segments {
             if let Some(args) = seg.type_arguments() {
                 for a in args.args() {
-                    self.check_bound_package_annotations(&a);
+                    self.check_package_annotations(&a);
                 }
             }
         }
@@ -1921,6 +1956,13 @@ impl Attr<'_, '_> {
 
     pub fn validate_type(&mut self, node: &ast::Type, ty: &Type, check_raw: bool) {
         self.record_ecj_type_ref(node, ty);
+        if self.syms().ecj
+            && !self.speculative
+            && node.syntax().green().children().len() > 1
+            && crate::annotate::green_has_annotation(&node.syntax().green())
+        {
+            self.check_package_annotations(node);
+        }
         self.validate_type_in(node, ty, check_raw, true, false);
     }
 

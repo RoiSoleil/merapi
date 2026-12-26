@@ -1,0 +1,38 @@
+false
+----------
+1. ERROR in A.java (at line 11)
+	return (@T java.lang.String) x;
+	        ^^
+Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)
+----------
+2. ERROR in A.java (at line 15)
+	return (@T java.lang.String[]) x;
+	        ^^
+Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)
+----------
+3. ERROR in A.java (at line 19)
+	return x instanceof @T java.lang.String;
+	                    ^^
+Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)
+----------
+4. ERROR in A.java (at line 23)
+	return x instanceof @T java.lang.String s && s != null;
+	                    ^^
+Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)
+----------
+5. ERROR in A.java (at line 27)
+	return new @T java.lang.Object();
+	           ^^
+Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)
+----------
+6. ERROR in A.java (at line 31)
+	return new @T java.lang.String[1];
+	           ^^
+Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)
+----------
+7. ERROR in A.java (at line 34)
+	List<@T java.lang.String> argument() {
+	     ^^
+Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)
+----------
+7 problems (7 errors)
