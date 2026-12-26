@@ -656,6 +656,13 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
                 .map(|n| trimmed_range(&n))
             } else if key == messages::UNREACHABLE {
                 unreachable_statement(&root, pos)
+            } else if key == messages::INITIALIZER_MUST_COMPLETE {
+                let at = root.token_at_offset(pos).right_biased();
+                let mut parents = at.into_iter().flat_map(|t| t.parent_ancestors());
+                parents
+                    .find(|n| n.kind() == INITIALIZER)
+                    .and_then(|n| n.children().find(|c| c.kind() == BLOCK))
+                    .map(|n| trimmed_range(&n))
             } else if key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
                 || key == messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED
                 || key == messages::VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR

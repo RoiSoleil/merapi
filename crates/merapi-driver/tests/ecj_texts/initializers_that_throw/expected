@@ -1,0 +1,13 @@
+false
+----------
+1. ERROR in Re.java (at line 3)
+	{ throw new RuntimeException(); }
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Initializer does not complete normally
+----------
+2. ERROR in Re.java (at line 5)
+	static { while (true) { } }
+	       ^^^^^^^^^^^^^^^^^^^^
+Initializer does not complete normally
+----------
+2 problems (2 errors)

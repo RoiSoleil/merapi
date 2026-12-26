@@ -645,7 +645,9 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
     for statics in [true, false] {
         for entry in unit.init_order.iter().filter(|e| e.is_static == statics) {
             if flow.alive == Liveness::Dead {
-                flow.error(messages::UNREACHABLE, entry.pos);
+                if !flow.ecj {
+                    flow.error(messages::UNREACHABLE, entry.pos);
+                }
                 flow.alive = Liveness::Recovery;
             }
             let Some(Initializer::Block { body, locals, .. }) =
