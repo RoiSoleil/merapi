@@ -12510,3 +12510,23 @@ class C {
         &[(32, "The method g(List[]) is ambiguous for the type C.D")],
     );
 }
+
+#[test]
+fn yield_before_a_parenthesis_with_a_body_is_a_statement_like_ecj() {
+    check(
+        r#"class Y {
+ static int g(int i) { return i; }
+ static int m(int i) {
+  return switch (i) {
+   case 1 -> { yield (switch (i) { case 1, 2 -> 3; default -> 4; }); }
+   case 2 -> { yield (new int[] { 1, 2 })[0]; }
+   case 3 -> { yield (new Object() { int a = 1, b; }.a); }
+   case 4 -> { yield (g(1)); }
+   default -> 0;
+  };
+ }
+}
+"#,
+        &[],
+    );
+}

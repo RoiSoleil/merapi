@@ -281,6 +281,8 @@ fn is_yield_statement(p: &Parser<'_>) -> bool {
                 match last {
                     L_PAREN => balance += 1,
                     R_PAREN => balance -= 1,
+                    L_BRACE if p.ecj => balance += 1,
+                    R_BRACE if p.ecj => balance -= 1,
                     COMMA => {
                         if balance == 1 && !in_type_args {
                             has_comma = true;
