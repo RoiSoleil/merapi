@@ -12412,3 +12412,35 @@ class A {
         )],
     );
 }
+
+#[test]
+fn sealed_members_of_local_classes_need_no_subclass_like_ecj() {
+    check(
+        r#"class Y {
+ void m() {
+  class C {
+   sealed class S { }
+   sealed interface I { }
+   class D { sealed class T { } }
+  }
+  Object o = new Object() { sealed interface J { } };
+  Runnable r = () -> { record R() { sealed interface K { } } };
+ }
+ void n() {
+  class C {
+   sealed class S { }
+   final class A extends S { }
+  }
+ }
+ sealed class M { }
+}
+"#,
+        &[
+            (14, "The local type A may not have a sealed supertype C.S"),
+            (
+                17,
+                "Sealed type M lacks a permits clause and no type from the same compilation unit declares M as its direct supertype",
+            ),
+        ],
+    );
+}

@@ -788,7 +788,8 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
     }
     if sources.is_sealed(index) {
         let permitted = sources.permitted(model, index);
-        if permitted.is_empty() && sources.permits_clause(index).is_none() && !flagged {
+        let local = ecj && sources.inside_local(index);
+        if permitted.is_empty() && sources.permits_clause(index).is_none() && !flagged && !local {
             out.push(
                 Diagnostic::error(messages::SEALED_CLASS_MUST_HAVE_SUBCLASSES)
                     .arg(cx.types.simple_name(cx.class))
