@@ -10306,6 +10306,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 || self.span_at(pos, node),
                 |tok| merapi_span::Span::new(self.cx.file, tok.text_range()),
             );
+            if self.syms().ecj {
+                self.ecj_char_array_operand(&lhs.ty, &rhs.ty, node);
+            }
             return self.concat(lhs, rhs, pos, at);
         }
         let ln = self.numeric_of(&lhs.ty);

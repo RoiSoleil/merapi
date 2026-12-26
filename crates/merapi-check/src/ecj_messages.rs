@@ -857,6 +857,8 @@ pub const UNNECESSARY_INSTANCEOF: MessageKey = ecj(
     "W4726",
     "The expression of type {0} is already an instance of type {1}",
 );
+pub const CHAR_ARRAY_IN_CONCATENATION: MessageKey =
+    ecj("W4727", "Must explicitly convert the char[] to a String");
 pub const UNDOCUMENTED_EMPTY_BLOCK: MessageKey = ecj("W4720", "Empty block should be documented");
 
 #[cfg(test)]

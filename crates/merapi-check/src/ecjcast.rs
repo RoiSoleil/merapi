@@ -635,6 +635,26 @@ impl Attr<'_, '_> {
         );
     }
 
+    pub(crate) fn ecj_char_array_operand(&mut self, l: &Type, r: &Type, node: &SyntaxNode) {
+        let chars =
+            |t: &Type| matches!(t, Type::Array(e) if **e == Type::Primitive(PrimitiveType::Char));
+        let (left, right) = (chars(l), chars(r));
+        if !left && !right || self.speculative {
+            return;
+        }
+        let Some(binary) = ast::BinaryExpr::cast(node.clone()) else {
+            return;
+        };
+        let operand = if left { binary.lhs() } else { binary.rhs() };
+        if let Some(operand) = operand {
+            let range = crate::unused::trimmed_range(operand.syntax());
+            self.diags.push(
+                Diagnostic::warning(crate::ecj_messages::CHAR_ARRAY_IN_CONCATENATION)
+                    .at(Span::new(self.cx.file, range)),
+            );
+        }
+    }
+
     pub(crate) fn ecj_unnecessary_instanceof(&mut self, s: &Type, t: &Type, range: TextRange) {
         if !self.speculative
             && s.is_reference()
