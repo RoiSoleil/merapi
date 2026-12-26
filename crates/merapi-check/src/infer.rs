@@ -30,7 +30,9 @@ impl CallArgs<'_> {
     pub(crate) fn ecj_poly_text(&self, i: usize, inferred: bool, ty: &Type) -> Option<String> {
         let node = self.poly.get(i)?.as_ref()?;
         let call = match self.types.get(i) {
-            Some(ArgType::Call(_)) => is_poly_call(node),
+            Some(ArgType::Call(p)) => {
+                is_poly_call(node) && crate::resolve::mentions_inference_state(p.declared_return())
+            }
             _ => {
                 matches!(crate::lambda::strip_parens(node), ast::Expr::NewExpr(n) if new_is_diamond(&n))
             }

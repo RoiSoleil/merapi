@@ -1113,6 +1113,10 @@ impl PartialCall<'_> {
         self.ic.as_origin_type(types, &self.mt.ret)
     }
 
+    pub fn declared_return(&self) -> &Type {
+        &self.mt.ret
+    }
+
     pub fn ecj_return_type(&self, types: &Types) -> Type {
         let origin = self.ic.as_origin_type(types, &self.mt.ret);
         let nested = self.ic.duplicate();

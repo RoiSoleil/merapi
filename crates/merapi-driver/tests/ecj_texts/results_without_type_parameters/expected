@@ -1,0 +1,33 @@
+false
+----------
+1. ERROR in Rg.java (at line 10)
+	none(unbox("s"));
+	^^^^
+The method none() in the type Rg is not applicable for the arguments (int)
+----------
+2. ERROR in Rg.java (at line 11)
+	none((unbox("s")));
+	^^^^
+The method none() in the type Rg is not applicable for the arguments (int)
+----------
+3. ERROR in Rg.java (at line 12)
+	none(names(1), list(1), array(1));
+	^^^^
+The method none() in the type Rg is not applicable for the arguments (List<String>, list(1), array(1))
+----------
+4. ERROR in Rg.java (at line 13)
+	none(id(unbox("s")), unbox(id("s")));
+	^^^^
+The method none() in the type Rg is not applicable for the arguments (id(unbox("s")), int)
+----------
+5. ERROR in Rg.java (at line 14)
+	unknown(unbox(1), names(2), id(3));
+	^^^^^^^
+The method unknown(int, List<String>, id(3)) is undefined for the type Rg
+----------
+6. ERROR in Rg.java (at line 15)
+	new Rg(unbox("s"), id("t"));
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The constructor Rg(int, id("t")) is undefined
+----------
+6 problems (6 errors)
