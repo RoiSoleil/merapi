@@ -9706,8 +9706,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !self.types().is_reifiable(&target)
         {
             let conv = self.types().is_castable_conv(&v.ty, &target);
-            if conv == crate::generics::Conversion::Unchecked
-                || !self.types().is_castable(&v.ty, &target)
+            if !(matches!(v.ty, Type::TypeVar(_)) && self.types().is_subtype(&v.ty, &target))
+                && (conv == crate::generics::Conversion::Unchecked
+                    || !self.types().is_castable(&v.ty, &target))
             {
                 let at = self.span_of(e.syntax());
                 let shown = match v.ty {
@@ -9723,6 +9724,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             && v.ty.is_reference()
             && !crate::enter::mentions_unresolved_class(self.model(), &target)
             && !self.types().is_reifiable(&target)
+            && !(self.syms().ecj
+                && matches!(v.ty, Type::TypeVar(_))
+                && self.types().is_subtype(&v.ty, &target))
             && self.types().is_castable_conv(&v.ty, &target)
                 == crate::generics::Conversion::Unchecked
         {
