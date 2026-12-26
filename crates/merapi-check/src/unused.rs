@@ -1268,7 +1268,10 @@ impl Unused<'_> {
                 if parameter && !declared(&mut lambda_parameters) {
                     continue;
                 }
-                if self.tainted.covers(file, &parent) || self.tainted.covers_flow(file, &parent) {
+                if self.tainted.covers(file, &parent)
+                    || self.tainted.covers_flow(file, &parent)
+                    || self.tainted.syntax_suppressed(file, var.pos)
+                {
                     continue;
                 }
                 if self.tainted.dead(file, var.pos) || self.suppressed_at(file_index, var.pos) {

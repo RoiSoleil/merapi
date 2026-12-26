@@ -1,0 +1,13 @@
+false
+----------
+1. ERROR in A.java (at line 6)
+	Object u() { return 1 }
+	                    ^
+Syntax error, insert ";" to complete BlockStatements
+----------
+2. WARNING in A.java (at line 10)
+	int z = 1;
+	    ^
+The value of the local variable z is not used
+----------
+2 problems (1 error, 1 warning)
