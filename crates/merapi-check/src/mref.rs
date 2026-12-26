@@ -4865,6 +4865,11 @@ impl MethodRefArg<'_, '_> {
             self.env.get_class_result(m, &site, &mtype.ret)
         };
         let free = types.ecj && cx.is_free_any(std::slice::from_ref(&desc.ret));
+        cx.warn.erases_result |= types.ecj
+            && is_unchecked
+            && !ctor
+            && self.targs.is_none()
+            && crate::generics::mentions(&info.ret, &info.type_params);
         let ret = if is_unchecked && !free && !(ctor && !types.is_raw(&site)) {
             types.erasure(&ret)
         } else {
@@ -5164,6 +5169,14 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
             self.ex_constraints(cx, &thrown, &desc);
             return Ok(());
         }
+        cx.warn.erases_result |= cx.types.ecj
+            && lookup.kind != Kind::Ctor
+            && self.targs.is_none()
+            && matches!(&inst, Some(Instantiation::Partial(p)) if p.is_unchecked())
+            && lookup
+                .method
+                .and_then(|m| cx.types.model().method(m))
+                .is_some_and(|i| crate::generics::mentions(&i.ret, &i.type_params));
         let ret = match inst {
             None => lookup.site.clone(),
             Some(Instantiation::Partial(p)) => {

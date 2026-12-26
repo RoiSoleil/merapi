@@ -13100,3 +13100,54 @@ class A {
         &[],
     );
 }
+
+#[test]
+fn references_to_generic_methods_on_raw_types_erase_the_result_like_ecj() {
+    check(
+        r#"import java.util.*; import java.util.function.*; import java.util.stream.*;
+class A {
+ static <T> T first(List<T> l) { return null; }
+ static <T> List<T> same(List<T> l) { return l; }
+ static <T> int size(List<T> l) { return 1; }
+ static String text(List<String> l) { return null; }
+ static <T> Stream<T> stream(List<T> l) { return null; }
+ static <X, Y> List<Y> map(List<X> l, Function<X, Y> f) { return null; }
+ static List raw() { return null; }
+ void m(Stream<List> s, Optional<List> o, List<List> l) {
+  List<String> a = Stream.of(raw()).map(A::first).toList();
+  List<Integer> b = s.map(A::same).toList();
+  List<Integer> c = s.map(A::size).toList();
+  List<String> d = s.map(A::text).toList();
+  List<Integer> e = s.map(x -> size(x)).toList();
+  Optional<String> f = o.map(A::first);
+  s.flatMap(A::stream).map(x -> x.toString()).forEach(x -> x.hashCode());
+  int g = map(l, A::first).size();
+  int h = map(l, A::size).get(0);
+  List<String> i = s.map(A::size).toList();
+  List<Object> j = s.map(A::first).collect(Collectors.toList());
+  s.map(A::same).forEach(x -> x.size());
+  List<Integer> k = s.map(x -> first(x)).toList();
+ }
+}
+"#,
+        &[
+            (
+                16,
+                "Type mismatch: cannot convert from Optional<Object> to Optional<String>",
+            ),
+            (
+                20,
+                "Type mismatch: cannot convert from List<Integer> to List<String>",
+            ),
+            (
+                21,
+                "Type mismatch: cannot convert from Object to List<Object>",
+            ),
+            (22, "The method size() is undefined for the type Object"),
+            (
+                23,
+                "Type mismatch: cannot convert from List<Object> to List<Integer>",
+            ),
+        ],
+    );
+}

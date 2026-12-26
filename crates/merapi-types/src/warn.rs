@@ -7,6 +7,7 @@ pub struct Warner {
     pub(crate) keeps_bounds: bool,
     pub(crate) collects: bool,
     pub(crate) waiting: bool,
+    pub erases_result: bool,
 }
 
 impl Warner {
@@ -46,5 +47,6 @@ impl Warner {
         self.varargs |= other.varargs;
         self.incorporated |= other.incorporated;
         self.waiting |= other.waiting;
+        self.erases_result |= other.erases_result;
     }
 }

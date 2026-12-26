@@ -3715,6 +3715,17 @@ impl Types<'_> {
                 warn = collecting;
             }
         }
+        if self.ecj
+            && warn.erases_result
+            && matches!(target, Target::None | Target::Assign(_))
+            && let Ok(Raw::Done { mt, .. }) = &mut raw
+            && !sig
+                .method
+                .and_then(|m| self.model.method(m))
+                .is_some_and(|m| m.is_constructor())
+        {
+            mt.ret = self.erasure(&mt.ret);
+        }
         if !warn.incorporated {
             return Ok(self.finish(raw?, sig, phase));
         }
