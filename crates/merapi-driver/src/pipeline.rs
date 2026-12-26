@@ -3708,7 +3708,7 @@ fn compact_diags(options: &Options) -> bool {
     })
 }
 
-fn header_dir(options: &Options) -> Option<PathBuf> {
+pub(crate) fn header_dir(options: &Options) -> Option<PathBuf> {
     options
         .flags
         .windows(2)

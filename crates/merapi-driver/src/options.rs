@@ -352,7 +352,7 @@ fn is_processor_key(key: &str) -> bool {
         .all(|part| JAVA_KEYWORDS.contains(&part) || is_identifier(part))
 }
 
-fn is_name(text: &str) -> bool {
+pub(crate) fn is_name(text: &str) -> bool {
     text.split('.').all(is_identifier)
 }
 
@@ -399,7 +399,41 @@ fn valid_choice_flag(arg: &str) -> bool {
             .into_iter()
             .all(|item| matches!(item, "lines" | "vars" | "source"));
     }
+    if let Some(list) = arg.strip_prefix("-Xdoclint:") {
+        return crate::lints::split_choices(list)
+            .into_iter()
+            .all(valid_doclint_choice);
+    }
+    if let Some(list) = arg.strip_prefix("-Xdoclint/package:") {
+        return crate::lints::split_choices(list)
+            .into_iter()
+            .all(valid_doclint_package);
+    }
     true
+}
+
+fn valid_doclint_choice(item: &str) -> bool {
+    let item = item.trim().to_lowercase();
+    if item == "none" || item == "stats" {
+        return true;
+    }
+    let (group, access) = match item.split_once('/') {
+        Some((group, access)) => (group, Some(access)),
+        None => (item.as_str(), None),
+    };
+    let known = |group: &str| {
+        matches!(
+            group,
+            "accessibility" | "html" | "missing" | "syntax" | "reference"
+        )
+    };
+    (group == "all" || known(group.strip_prefix('-').unwrap_or(group)))
+        && access.is_none_or(|a| matches!(a, "public" | "protected" | "package" | "private"))
+}
+
+fn valid_doclint_package(item: &str) -> bool {
+    let item = item.strip_prefix('-').unwrap_or(item);
+    item.is_empty() || item == "*" || is_name(item.strip_suffix(".*").unwrap_or(item))
 }
 
 pub(crate) fn parse_jobs(value: &str) -> Option<usize> {
@@ -731,6 +765,14 @@ impl Options {
 }
 
 pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> {
+    parse_command_line(mode, args, false)
+}
+
+pub(crate) fn parse_command_line(
+    mode: Mode,
+    args: Vec<String>,
+    refuse_launcher_args: bool,
+) -> Result<Options, Box<Diagnostic>> {
     let mut options = Options {
         mode,
         action: Action::Compile,
@@ -786,6 +828,9 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         if arg == "--times" {
             options.times = true;
             continue;
+        }
+        if refuse_launcher_args && arg.starts_with("-J") {
+            return Err(invalid(messages::INVALID_FLAG, arg));
         }
         match arg.as_str() {
             "-version" | "--version" => {
@@ -906,6 +951,13 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                     }
                     options.modules.patch_module.push(value);
                 }
+                "-profile" if mode != Mode::Ecj => {
+                    if !matches!(value.as_str(), "compact1" | "compact2" | "compact3") {
+                        return Err(invalid(messages::INVALID_PROFILE, value));
+                    }
+                    options.flags.push(arg);
+                    options.flags.push(value);
+                }
                 "-m" | "--module" => options.modules.module = Some(value),
                 "-bootclasspath" | "--boot-class-path" => {
                     options.modules.boot_class_path.push("--boot-class-path");
@@ -993,6 +1045,10 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                     "-Xbootclasspath:"
                 };
                 options.modules.boot_class_path.push(name);
+            } else if arg.starts_with("-Djava.ext.dirs=") {
+                options.modules.boot_class_path.push("-extdirs");
+            } else if arg.starts_with("-Djava.endorsed.dirs=") {
+                options.modules.boot_class_path.push("-endorseddirs");
             }
             options.flags.push(arg);
             continue;

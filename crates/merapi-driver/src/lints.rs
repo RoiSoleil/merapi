@@ -79,7 +79,9 @@ fn introduced(item: &str) -> u32 {
 
 pub fn invalid_for_javac(flags: &[String], javac: u32) -> Option<&String> {
     flags.iter().find(|flag| {
-        if flag.starts_with("-Werror:") && javac < 26 {
+        if flag.starts_with("-Werror:") && javac < 26
+            || *flag == "--disable-line-doc-comments" && javac < 23
+        {
             return true;
         }
         let Some(list) = flag

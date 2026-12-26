@@ -24,7 +24,7 @@ validation may differ), **planned** (milestone in parentheses).
 | `--help`, `-help`, `-?` | done | javac's text in `javac` mode. |
 | `--help-extra`, `-X` | done | |
 | `-implicit:{none,class}` | done | |
-| `-J<flag>` | done | Options of the embedded JVM, started only for processors and plug-ins. |
+| `-J<flag>` | done | Options of the embedded JVM, started only for processors and plug-ins. Read by the launcher, so refused in an `@argfile` or `JDK_JAVAC_OPTIONS` since JDK 18 and ignored there before. |
 | `--limit-modules` | done | M6. |
 | `--module`, `-m` | done | M6. |
 | `--module-path`, `-p` | done | M6. |
@@ -33,7 +33,7 @@ validation may differ), **planned** (milestone in parentheses).
 | `-nowarn` | done | Keeps mandatory (aggregated) and strict warnings, like `Log.emitWarnings`. |
 | `-parameters` | done | `MethodParameters` with names (runtime fixture). |
 | `-proc:{none,only,full}`, `-processor`, `--processor-path`, `-processorpath`, `--processor-module-path` | done | JDK 21–22 can discover processors implicitly on the class path. JDK 23+ requires an explicit request such as `-proc:full`. `-proc:none` disables processing. See [the host and probe](jvm-bridge.md#compilations-no-processor-claims). |
-| `-profile` | accepted | Value not validated yet. |
+| `-profile` | accepted | Value and target validated like `Arguments`; the profile does not limit the API. |
 | `--release` | done | M6, `ct.sym`. |
 | `-s` | done | `Filer` source output. |
 | `--source`, `-source` | done | |
@@ -54,11 +54,11 @@ validation may differ), **planned** (milestone in parentheses).
 | `--add-opens` | done | Warning `addopens.ignored` like javac. |
 | `--default-module-for-created-files` | done | Passed to the javac host. |
 | `--disable-line-doc-comments` | accepted | |
-| `-Djava.endorsed.dirs=`, `-Djava.ext.dirs=` | accepted | |
+| `-Djava.endorsed.dirs=`, `-Djava.ext.dirs=` | partial | Validated like `-endorseddirs` and `-extdirs`, not used for lookup. |
 | `--help-lint` | done | |
 | `-Xbootclasspath:`, `-Xbootclasspath/a:`, `-Xbootclasspath/p:` | partial | Validated, not used for lookup. |
 | `-Xdiags:{compact,verbose}` | done | Compact rewriting of single-candidate argument mismatches (`MethodResolutionDiagHelper`). |
-| `-Xdoclint`, `-Xdoclint:`, `-Xdoclint/package:` | accepted | No doclint checks. |
+| `-Xdoclint`, `-Xdoclint:`, `-Xdoclint/package:` | accepted | Values validated like `DocLint.isValidOption`; no doclint checks. |
 | `-Xlint` | done | Every category. |
 | `-Xlint:<key>(,<key>)*` | done | Set semantics of `Options.getLintCategoriesOf`, `all`, `none`, `-key`, aliases. |
 | `-Xmaxerrs`, `-Xmaxwarns` | done | Non-positive values mean unlimited, ill-formed numbers are ignored, `count.*.recompile` lines. |

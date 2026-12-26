@@ -644,8 +644,8 @@ forked path for now.
   process. Parallel builds therefore get up to `MERAPI_DAEMON_MAX` daemons (default: the
   number of CPUs, at most 4).
 - The key covers Merapi's version and commit, the binary (path, size, time), the JDK found as
-  for the host (`JAVA_HOME`, else the `PATH`), the `-J` options (also from
-  `JDK_JAVAC_OPTIONS` and `@argfiles`), and the variables read when the JVM starts:
+  for the host (`JAVA_HOME`, else the `PATH`), the `-J` options (javac 18
+  and later refuse them in `JDK_JAVAC_OPTIONS` and `@argfiles`, javac 17 ignores them there), and the variables read when the JVM starts:
   `CLASSPATH` (the host's `env.class.path`), `LANG`, `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES` (the
   JVM's default locale, so javac's messages, and its `stderr.encoding`), `JAVA_TOOL_OPTIONS`
   and `_JAVA_OPTIONS`. Other VM options, `-J-Xmx` included, therefore get their own daemons

@@ -289,6 +289,18 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
         sources: SourceMap::new(),
         raw: false,
     };
+    let mut args = args;
+    let mut launcher_args = Vec::new();
+    if raw_mode != Mode::Ecj {
+        if raw_mode == Mode::Javac && args.iter().any(|arg| arg == "-J") {
+            let _ = writeln!(
+                early.out.stderr,
+                "Error: The -J option should not be followed by a space."
+            );
+            return (ExitCode::Error, raw_mode);
+        }
+        launcher_args = args.extract_if(.., |arg| arg.starts_with("-J")).collect();
+    }
     let mut ecj_config = None;
     let expanded = if raw_mode == Mode::Ecj {
         match ecj::prepare(args, early.out) {
@@ -366,7 +378,14 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
     all_args.extend(expanded);
     early.raw = raw_diagnostics(&all_args);
     let requested_format = last_format(&all_args);
-    let mut options = match options::parse(mode, all_args) {
+    let mut refuse_launcher_args = false;
+    if mode == Mode::Javac && all_args.iter().any(|arg| arg.starts_with("-J")) {
+        refuse_launcher_args = pipeline::host_javac() >= 18;
+        if !refuse_launcher_args {
+            all_args.retain(|arg| !arg.starts_with("-J"));
+        }
+    }
+    let mut options = match options::parse_command_line(mode, all_args, refuse_launcher_args) {
         Ok(options) => options,
         Err(diagnostic) => {
             return early.fail(
@@ -378,6 +397,7 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
             );
         }
     };
+    options.flags.extend(launcher_args);
     options.ecj = ecj_config;
     let mode = options.mode;
     print_information(&options.action, mode, early.out.stdout);

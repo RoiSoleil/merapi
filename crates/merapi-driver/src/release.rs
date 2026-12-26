@@ -169,6 +169,38 @@ pub fn validate(
         },
         None => jdk,
     };
+    let mut failed = false;
+    if !ecj && !task {
+        for (option, paths) in [
+            ("--module-path", &m.module_path),
+            ("--upgrade-module-path", &m.upgrade_module_path),
+        ] {
+            let refused = paths
+                .iter()
+                .flatten()
+                .find(|path| refused_module_path(path));
+            if let Some(path) = refused {
+                out.push(
+                    Diagnostic::error(messages::ILLEGAL_ARGUMENT_FOR_OPTION)
+                        .arg(option)
+                        .arg(merapi_diag::display_path(path)),
+                );
+                failed = true;
+            }
+        }
+        let headers = crate::pipeline::header_dir(options);
+        let directories = [&options.output_dir, &options.source_output, &headers];
+        let file = directories.into_iter().flatten().find(|directory| {
+            std::fs::metadata(crate::pipeline::absolute(directory)).is_ok_and(|m| !m.is_dir())
+        });
+        if let Some(file) = file {
+            out.push(
+                Diagnostic::error(messages::FILE_NOT_DIRECTORY)
+                    .arg(merapi_diag::display_path(file)),
+            );
+            return (out, Outcome::Fail);
+        }
+    }
     if target < required_target(source) {
         match (&source_string, &target_string) {
             (_, None) => target = required_target(source),
@@ -223,7 +255,6 @@ pub fn validate(
             return (out, Outcome::Fail);
         }
     }
-    let mut failed = false;
     if !task && options.source_path.is_some() && !m.module_source_path.is_empty() {
         out.push(Diagnostic::error(
             messages::SOURCEPATH_MODULESOURCEPATH_CONFLICT,
@@ -312,6 +343,9 @@ pub fn validate(
         if !task {
             not_allowed.extend(m.boot_class_path.iter().copied());
         }
+        if !ecj && options.flags.iter().any(|f| f == "-profile") {
+            not_allowed.push("-profile");
+        }
     } else if !ecj {
         let checks: [(&str, bool); 10] = [
             (
@@ -352,6 +386,28 @@ pub fn validate(
     if obsolete {
         out.push(Diagnostic::warning(messages::OPTION_OBSOLETE_SUPPRESSION).lint("options"));
     }
+    if !ecj {
+        for (option, values, special) in [
+            (
+                "--add-modules",
+                &m.add_modules,
+                &["ALL-SYSTEM", "ALL-MODULE-PATH"][..],
+            ),
+            ("--limit-modules", &m.limit_modules, &[][..]),
+        ] {
+            for name in values.iter().flat_map(|value| value.split(',')) {
+                if name.is_empty() || special.contains(&name) || crate::options::is_name(name) {
+                    continue;
+                }
+                out.push(
+                    Diagnostic::error(messages::BAD_NAME_FOR_OPTION)
+                        .arg(option)
+                        .arg(name),
+                );
+                failed = true;
+            }
+        }
+    }
     if !m.add_opens.is_empty() {
         out.push(Diagnostic::warning(messages::ADDOPENS_IGNORED).lint("options"));
     }
@@ -366,6 +422,19 @@ pub fn validate(
             release,
         }),
     )
+}
+
+fn refused_module_path(path: &std::path::Path) -> bool {
+    let named = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| {
+            name.rfind('.')
+                .filter(|&dot| dot > 0)
+                .map(|dot| &name[dot..])
+        });
+    !matches!(named, Some(".jar" | ".jmod"))
+        && std::fs::metadata(crate::pipeline::absolute(path)).is_ok_and(|m| !m.is_dir())
 }
 
 #[cfg(test)]

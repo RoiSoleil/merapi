@@ -328,6 +328,22 @@ pub const SOURCE_NO_SYSTEM_MODULES_PATH_LEGACY: MessageKey = MessageKey {
     raw: "compiler.warn.source.no.system.modules.path: {0}",
 };
 
+pub const FILE_NOT_DIRECTORY: MessageKey = MessageKey {
+    code: "M4640",
+    merapi: "not a directory: {0}",
+    javac: "not a directory: {0}",
+    ecj: "file : {0} is not a directory",
+    raw: "compiler.err.file.not.directory: {0}",
+};
+
+pub const INVALID_PROFILE: MessageKey = MessageKey {
+    code: "M4641",
+    merapi: "invalid profile: {0}",
+    javac: "invalid profile: {0}",
+    ecj: "invalid profile: {0}",
+    raw: "compiler.err.invalid.profile: {0}",
+};
+
 pub const OPTION_NOT_ALLOWED_WITH_TARGET: MessageKey = MessageKey {
     code: "M0112",
     merapi: "option `{0}` is not allowed with target {1}",
@@ -357,7 +373,7 @@ pub const BAD_NAME_FOR_OPTION: MessageKey = MessageKey {
     merapi: "bad name `{1}` in the value of option `{0}`",
     javac: "bad name in value for {0} option: '{1}'",
     ecj: "bad name in value for {0} option: '{1}'",
-    raw: "compiler.warn.bad.name.for.option: {0}, {1}",
+    raw: "compiler.err.bad.name.for.option: {0}, {1}",
 };
 
 pub const ADD_EXPORTS_WITH_RELEASE: MessageKey = MessageKey {
