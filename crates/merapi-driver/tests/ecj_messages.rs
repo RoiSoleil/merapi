@@ -28102,3 +28102,31 @@ fn ecj_resources_escapes_and_static_calls() {
         ],
     );
 }
+
+#[test]
+fn ecj_tolerated_conditions_do_not_initialize() {
+    let unit = |statement: &str| {
+        format!(
+            "class Main {{ static final boolean T = true, F = false; void m() {{ int x; {statement} int y = x; }} }}"
+        )
+    };
+    for (statement, refused) in [
+        ("if (T) return;", true),
+        ("if (!F) { return; }", true),
+        ("if (!(F)) throw new RuntimeException();", true),
+        ("if (F) { } else return;", true),
+        ("if (true) return;", false),
+        ("if (T == true) return;", false),
+        ("if (T) x = 1;", false),
+        ("if (!T) return; else x = 1;", false),
+    ] {
+        let Some(found) = ecj_errors(&unit(statement), &["-21"]) else {
+            return;
+        };
+        let expected: &[&str] = match refused {
+            true => &["The local variable x may not have been initialized"],
+            false => &[],
+        };
+        assert_eq!(found, expected, "{statement}");
+    }
+}

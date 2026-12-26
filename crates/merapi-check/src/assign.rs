@@ -103,6 +103,18 @@ pub fn anon_outer_reads(units: &[ClassUnit]) -> AnonReads {
     map
 }
 
+fn ends_abruptly(s: &Stmt) -> bool {
+    match &s.kind {
+        StmtKind::Block(b) => b.stmts.last().is_some_and(ends_abruptly),
+        StmtKind::Return(_)
+        | StmtKind::Throw(_)
+        | StmtKind::Break(_)
+        | StmtKind::Continue(_)
+        | StmtKind::Yield { .. } => true,
+        _ => false,
+    }
+}
+
 struct Assign<'u> {
     unit: &'u ClassUnit,
     facts: &'u FlowFacts,
@@ -571,6 +583,33 @@ impl<'u> Assign<'u> {
         }
     }
 
+    fn ecj_tolerated_condition(&self, cond: &Expr) -> Option<bool> {
+        let mut e = cond;
+        if let ExprKind::Not(inner) = &e.kind {
+            e = inner;
+        }
+        let reference = matches!(
+            e.kind,
+            ExprKind::StaticField { .. } | ExprKind::Field { .. } | ExprKind::Local(_)
+        );
+        match reference {
+            true if is_true(cond) => Some(true),
+            true if is_false(cond) => Some(false),
+            _ => None,
+        }
+    }
+
+    #[cold]
+    fn ecj_tolerate_condition(&mut self, cond: &Expr, then: &Stmt, otherwise: Option<&Stmt>) {
+        match self.ecj_tolerated_condition(cond) {
+            Some(true) if ends_abruptly(then) => self.f_inits = self.t_inits.clone(),
+            Some(false) if otherwise.is_some_and(ends_abruptly) => {
+                self.t_inits = self.f_inits.clone();
+            }
+            _ => {}
+        }
+    }
+
     fn scan_cond(&mut self, e: &Expr) {
         if is_false(e) {
             self.t_inits = self.inits.clone();
@@ -999,6 +1038,9 @@ impl<'u> Assign<'u> {
                 otherwise,
             } => {
                 self.scan_cond(cond);
+                if self.ecj {
+                    self.ecj_tolerate_condition(cond, then, otherwise.as_deref());
+                }
                 let before_else = (self.f_inits.clone(), self.f_uninits.clone());
                 self.inits = self.t_inits.clone();
                 self.uninits = self.t_uninits.clone();
