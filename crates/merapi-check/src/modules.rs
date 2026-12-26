@@ -921,6 +921,8 @@ pub fn directives(
                         let at = Span::new(file, crate::unused::trimmed_range(n.syntax()));
                         ecj_required_module(cx, dep, target, at, diagnostics);
                     }
+                } else if let Some(d) = dep.and_then(|d| deprecated_module(cx, d, &md)) {
+                    diagnostics.push(d.arg(target.as_str()).at(name_span(file, &n)));
                 } else if dep
                     .is_some_and(|d| model.module_kind(d) == merapi_model::ModuleKind::Automatic)
                 {
@@ -1149,6 +1151,28 @@ fn module_name_choice(
         }
     }
     diagnostics.append(&mut attr.diags);
+}
+
+fn deprecated_module(
+    cx: &ClassCx<'_>,
+    required: ModuleId,
+    by: &ast::ModuleDecl,
+) -> Option<Diagnostic> {
+    use crate::lint_messages as lm;
+    let flags = effective_module_info(cx.model, cx.sources, required)?.flags;
+    let mods = by.modifiers();
+    let (key, category) = if flags.contains(Flags::DEPRECATED_REMOVAL) {
+        (lm::HAS_BEEN_DEPRECATED_FOR_REMOVAL_MODULE, "removal")
+    } else if flags.contains(Flags::DEPRECATED)
+        && !crate::enter::has_annotation(mods.as_ref(), "Deprecated")
+    {
+        (lm::HAS_BEEN_DEPRECATED_MODULE, "deprecation")
+    } else {
+        return None;
+    };
+    let bit = crate::lint::category_bit(category);
+    let suppressed = crate::lint::suppressions(mods.as_ref()) & bit != 0;
+    (!suppressed).then(|| Diagnostic::warning(key).lint(category))
 }
 
 fn ecj_required_module(

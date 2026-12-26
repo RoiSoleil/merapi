@@ -1561,6 +1561,7 @@ modules/patch-module-too-many
 modules/patch-sources-uses
 modules/recovery-directives
 modules/requires-cycle
+modules/requires-deprecated
 modules/requires-java-base
 modules/requires-java-base-release9
 modules/requires-java-base-transitive

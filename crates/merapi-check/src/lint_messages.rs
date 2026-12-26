@@ -152,6 +152,22 @@ pub const TRY_EXPLICIT_CLOSE_CALL: MessageKey = MessageKey {
     raw: "compiler.warn.try.explicit.close.call",
 };
 
+pub const HAS_BEEN_DEPRECATED_MODULE: MessageKey = MessageKey {
+    code: "W4990",
+    merapi: "module `{0}` has been deprecated",
+    javac: "module {0} has been deprecated",
+    ecj: "The module {0} is deprecated",
+    raw: "compiler.warn.has.been.deprecated.module: {0}",
+};
+
+pub const HAS_BEEN_DEPRECATED_FOR_REMOVAL_MODULE: MessageKey = MessageKey {
+    code: "W4991",
+    merapi: "module `{0}` has been deprecated and marked for removal",
+    javac: "module {0} has been deprecated and marked for removal",
+    ecj: "The module {0} has been deprecated and marked for removal",
+    raw: "compiler.warn.has.been.deprecated.for.removal.module: {0}",
+};
+
 pub const TRY_RESOURCE_NOT_REFERENCED: MessageKey = MessageKey {
     code: "W4020",
     merapi: "auto-closeable resource `{0}` is never referenced in the body of its `try` statement",
