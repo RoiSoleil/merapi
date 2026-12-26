@@ -1265,6 +1265,7 @@ errors/sourcepath-bad-file-qualified
 errors/sourcepath-bad-file-simple-name
 errors/sourcepath-bad-file-supertype
 errors/sourcepath-explicit-file-missing-class
+errors/space-escape-release11
 errors/static-class-from-parameterized-qualifier
 errors/static-context-ctor
 errors/static-context-javac

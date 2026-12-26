@@ -284,7 +284,30 @@ impl Scan {
             }
             UNDERSCORE if self.lang.ecj => self.ecj_underscore(t),
             UNDERSCORE => self.underscore(t),
+            STRING_LITERAL | CHAR_LITERAL => self.space_escapes(t),
             _ => {}
+        }
+    }
+
+    #[cold]
+    fn space_escapes(&mut self, t: &SyntaxToken) {
+        let mut escaped = false;
+        let at = t.text().char_indices().find(|&(_, c)| {
+            let found = escaped && c == 's';
+            escaped = c == '\\' && !escaped;
+            found
+        });
+        let Some((offset, _)) = at else {
+            return;
+        };
+        if self.lang.ecj {
+            self.out.push(
+                Diagnostic::error(merapi_syntax::messages::ILLEGAL_ESC_CHAR)
+                    .at(Span::new(self.file, t.text_range())),
+            );
+        } else {
+            let start = t.text_range().start();
+            self.report(Feature::TextBlocks, start + TextSize::from(offset as u32));
         }
     }
 
@@ -606,8 +629,14 @@ impl Scan {
         n
     }
 
-    fn token_wanted(&self, kind: u16) -> bool {
-        (kind == TEXT_BLOCK as u16 && self.want_text_block) || kind == UNDERSCORE as u16
+    fn token_wanted(&self, token: &rowan::GreenTokenData) -> bool {
+        let kind = token.kind().0;
+        let escaped = |text: &str| text.as_bytes().contains(&b'\\') && text.contains("\\s");
+        kind == UNDERSCORE as u16
+            || self.want_text_block
+                && (kind == TEXT_BLOCK as u16
+                    || (kind == STRING_LITERAL as u16 || kind == CHAR_LITERAL as u16)
+                        && escaped(token.text()))
     }
 
     fn node_wanted(&self, g: &rowan::GreenNodeData, kind: merapi_syntax::SyntaxKind) -> bool {
@@ -840,7 +869,7 @@ impl Scan {
                 }
                 rowan::NodeOrToken::Token(t) => {
                     let tk = t.kind().0;
-                    if (label && tk == COMMA as u16) || self.token_wanted(tk) {
+                    if (label && tk == COMMA as u16) || self.token_wanted(t) {
                         let n = self.red(depth);
                         if let Some(t) =
                             n.children_with_tokens().nth(j).and_then(|e| e.into_token())
@@ -1590,7 +1619,7 @@ pub fn source_diagnostics(
                 }
             }
             rowan::NodeOrToken::Token(t) => {
-                if scan.token_wanted(t.kind().0)
+                if scan.token_wanted(t)
                     && let Some(t) = root
                         .children_with_tokens()
                         .nth(i)
