@@ -463,6 +463,7 @@ impl<'u> Collector<'u, '_> {
                 cond,
                 then,
                 otherwise,
+                ..
             } => {
                 let value = cond.constant.as_ref().and_then(Const::as_bool);
                 self.expr(cond);

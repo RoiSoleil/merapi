@@ -2465,6 +2465,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 cond,
                 then,
                 otherwise,
+                ..
             } => {
                 let c = self.lowered_cond(cond, then, otherwise);
                 if c.is_true() {
@@ -3424,7 +3425,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 cond,
                 then,
                 otherwise,
-            } => self.gen_conditional(cond, then, otherwise, &e.ty, None),
+                parens,
+            } => self.gen_conditional((cond, then, otherwise), parens, &e.ty, None),
             ExprKind::Switch(sw) => {
                 self.resolve_pending();
                 self.gen_switch_expr(sw, &e.ty, None);
@@ -3536,12 +3538,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn gen_conditional(
         &mut self,
-        cond: &'u Expr,
-        then: &'u Expr,
-        otherwise: &'u Expr,
+        (cond, then, otherwise): (&'u Expr, &'u Expr, &'u Expr),
+        parens: &merapi_check::ir::ParenPositions,
         ty: &Type,
         converted: Option<Conversion>,
     ) {
+        let paren = |i: usize| parens.as_ref().and_then(|p| p[i]);
         let mut converted = converted;
         if let Type::Primitive(p) = ty
             && (has_reference_result(then) || has_reference_result(otherwise))
@@ -3555,7 +3557,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if let Some(kept) = self.pruned_branch(cond, then, otherwise) {
             return self.gen_result(kept, converted);
         }
-        self.stat_begin(cond.pos);
+        self.stat_begin(paren(0).unwrap_or(cond.pos));
         let c = self.lowered_cond(cond, then, otherwise);
         let else_chain = self.jump_false(&c);
         let mut then_exit = Chain::default();
@@ -3565,14 +3567,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         };
         if !c.is_false() {
             self.resolve(c.true_jumps);
-            self.stat_begin(self.kept_pos(then));
+            self.stat_begin(paren(1).unwrap_or_else(|| self.kept_pos(then)));
             self.gen_result(then, converted);
             self.force_stack_top(&vt);
             then_exit = self.branch(Opcode::Goto);
         }
         if !else_chain.is_empty() {
             self.resolve(else_chain);
-            self.stat_begin(self.kept_pos(otherwise));
+            self.stat_begin(paren(2).unwrap_or_else(|| self.kept_pos(otherwise)));
             self.gen_result(otherwise, converted);
             self.force_stack_top(&vt);
         }
@@ -3623,8 +3625,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     cond,
                     then,
                     otherwise,
+                    parens,
                 } if !self.lowers_to_cast(cond, then, otherwise) => {
-                    return self.gen_conditional(cond, then, otherwise, &e.ty, Some(conversion));
+                    return self.gen_conditional(
+                        (cond, then, otherwise),
+                        parens,
+                        &e.ty,
+                        Some(conversion),
+                    );
                 }
                 ExprKind::Switch(sw) if flowgen::converts_results(sw, from, to, exact) => {
                     self.resolve_pending();
@@ -3666,9 +3674,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 cond,
                 then,
                 otherwise,
+                parens,
             } => self
                 .pruned_branch(cond, then, otherwise)
-                .map_or(e.pos, |kept| self.kept_pos(kept)),
+                .map_or(e.pos, |kept| {
+                    let branch = 1 + usize::from(std::ptr::eq(kept, &**otherwise));
+                    let paren = parens.as_ref().and_then(|p| p[branch]);
+                    paren.unwrap_or_else(|| self.kept_pos(kept))
+                }),
             _ => e.pos,
         }
     }
@@ -3681,6 +3694,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 cond,
                 then,
                 otherwise,
+                ..
             } = &inner.kind
                 && inner.constant.is_none()
                 && let Some(kept) = self.pruned_branch(cond, then, otherwise)
@@ -4421,6 +4435,7 @@ fn kept_branch(e: &Expr) -> Option<&Expr> {
         cond,
         then,
         otherwise,
+        ..
     } = &e.kind
     else {
         return None;
@@ -4527,6 +4542,7 @@ fn compared_null(e: &Expr) -> bool {
         cond,
         then,
         otherwise,
+        ..
     } = &kept.kind
     {
         kept = match cond.constant.as_ref().and_then(Const::as_bool) {
@@ -4545,6 +4561,7 @@ fn null_literal(e: &Expr) -> bool {
             cond,
             then,
             otherwise,
+            ..
         } => {
             matches!(e.ty, Type::Null)
                 && match cond.constant.as_ref().and_then(Const::as_bool) {

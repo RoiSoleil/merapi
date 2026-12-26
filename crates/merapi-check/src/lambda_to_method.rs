@@ -168,6 +168,7 @@ impl<'m> Captures<'m> {
                 cond,
                 then,
                 otherwise,
+                ..
             } => {
                 let branched = cond.constant.as_ref().and_then(Const::as_bool);
                 let drop_cond = self.prune_dead
@@ -497,6 +498,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 cond,
                 then,
                 otherwise,
+                ..
             } => {
                 let branched = cond.constant.as_ref().and_then(Const::as_bool);
                 let drop_cond = self.prune_dead

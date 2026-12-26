@@ -47,6 +47,7 @@ fn ecj_expr_null(e: &Expr) -> bool {
             cond,
             then,
             otherwise,
+            ..
         } => ecj_expr_null(cond) || ecj_expr_null(then) || ecj_expr_null(otherwise),
         ExprKind::InstanceOf { expr, .. } | ExprKind::PatternTest { expr, .. } => {
             ecj_expr_null(expr)
@@ -10761,12 +10762,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         .filter(|_| target.is_primitive() || *target == self.syms().string_type());
         let (mut cond, mut then, mut otherwise) = (cond, then, otherwise);
-        self.conditional_lines((&ce, &mut cond), [(&te, &mut then), (&ee, &mut otherwise)]);
+        let parens =
+            self.conditional_lines((&ce, &mut cond), [(&te, &mut then), (&ee, &mut otherwise)]);
         let mut e = Expr::new(
             ExprKind::Conditional {
                 cond: Box::new(cond),
                 then: Box::new(then),
                 otherwise: Box::new(otherwise),
+                parens,
             },
             target.clone(),
             pos,
@@ -10895,27 +10898,53 @@ impl<'a, 'c> Attr<'a, 'c> {
         &self,
         cond: (&ast::Expr, &mut Expr),
         branches: [(&ast::Expr, &mut Expr); 2],
-    ) {
+    ) -> crate::ir::ParenPositions {
         if self.syms().ecj {
-            return;
+            return None;
         }
-        let (node, value) = cond;
-        if matches!(node, ast::Expr::ParenExpr(_))
-            && matches!(
-                value.kind,
-                ExprKind::CondAnd(..)
-                    | ExprKind::CondOr(..)
-                    | ExprKind::Binary { .. }
-                    | ExprKind::RefCompare { .. }
-            )
-        {
-            value.move_to(start(node.syntax()));
-        }
-        for (node, value) in branches {
+        let [then, otherwise] = branches;
+        let parens = [&cond, &then, &otherwise].map(|(node, value)| self.kept_paren(node, value));
+        for (node, value) in [then, otherwise] {
             if is_folded_literal(node.syntax()) {
                 value.move_to(start(node.syntax()));
             }
         }
+        parens.iter().any(Option::is_some).then(|| Box::new(parens))
+    }
+
+    fn kept_paren(&self, node: &ast::Expr, value: &Expr) -> Option<TextSize> {
+        let ast::Expr::ParenExpr(_) = node else {
+            return None;
+        };
+        let constant = |e: &Expr| e.constant.as_ref().and_then(Const::as_bool).is_some();
+        let replaced = match crate::lambda::strip_parens(node) {
+            ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
+                value.constant.is_none()
+                    && match &value.kind {
+                        ExprKind::Captured { .. } => true,
+                        ExprKind::Field { receiver, .. } => {
+                            matches!(receiver.kind, ExprKind::OuterThis { .. })
+                        }
+                        ExprKind::StaticField { field, simple, .. } => {
+                            let own = Type::class(self.cx.class);
+                            *simple && self.types().as_super(&own, field.owner).is_none()
+                        }
+                        _ => false,
+                    }
+            }
+            ast::Expr::ConditionalExpr(_) => {
+                matches!(&value.kind, ExprKind::Conditional { cond, .. } if constant(cond))
+            }
+            ast::Expr::SwitchExpr(_) => !matches!(&value.kind, ExprKind::Switch(sw)
+                if sw.kind == crate::ir::SwitchKind::Int
+                    && (sw.info.pattern || !sw.info.enum_selector)),
+            ast::Expr::BinaryExpr(_) => {
+                matches!(&value.kind, ExprKind::CondAnd(lhs, _) | ExprKind::CondOr(lhs, _)
+                    if constant(lhs))
+            }
+            _ => false,
+        };
+        (!replaced).then(|| start(node.syntax()))
     }
 
     fn conditional(&mut self, c: &ast::ConditionalExpr) -> Expr {
@@ -10934,8 +10963,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let combined = self.conditional_bindings(at, &cb, &tb, &fb);
         self.ecj_walk_cast(&then.ty, &otherwise.ty, node);
         let (mut cond, mut then, mut otherwise) = (cond, then, otherwise);
-        self.conditional_lines((&ce, &mut cond), [(&te, &mut then), (&ee, &mut otherwise)]);
-        let r = self.conditional_rest(cond, then, otherwise, pos);
+        let lines =
+            self.conditional_lines((&ce, &mut cond), [(&te, &mut then), (&ee, &mut otherwise)]);
+        let mut r = self.conditional_rest(cond, then, otherwise, pos);
+        if let ExprKind::Conditional { parens, .. } = &mut r.kind {
+            *parens = lines;
+        }
         self.bindings = combined;
         r
     }
@@ -11114,6 +11147,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 cond: Box::new(cond),
                 then: Box::new(then),
                 otherwise: Box::new(otherwise),
+                parens: None,
             },
             ty,
             pos,

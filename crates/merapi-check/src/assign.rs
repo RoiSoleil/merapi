@@ -616,6 +616,7 @@ impl<'u> Assign<'u> {
                 cond,
                 then,
                 otherwise,
+                ..
             } if Self::is_cond(e) => {
                 self.scan_cond(cond);
                 let before_else = (self.f_inits.clone(), self.f_uninits.clone());
@@ -805,6 +806,7 @@ impl<'u> Assign<'u> {
                 cond,
                 then,
                 otherwise,
+                ..
             } => {
                 self.scan_cond(cond);
                 let before_else = (self.f_inits.clone(), self.f_uninits.clone());

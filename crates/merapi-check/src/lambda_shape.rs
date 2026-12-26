@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 use crate::ir::*;
 use crate::walk::PartMut;
 
-const IGNORED: [&str; 14] = [
+const IGNORED: [&str; 15] = [
     "id",
     "pos",
     "start",
@@ -20,6 +20,7 @@ const IGNORED: [&str; 14] = [
     "endpos_lost",
     "missing",
     "expression",
+    "parens",
 ];
 
 pub(crate) fn shape(method: &MethodUnit, model: &Model, names: bool) -> Option<String> {
@@ -147,6 +148,7 @@ fn plain_expr(e: &mut Expr, model: &Model, lowered: bool) {
             cond,
             then,
             otherwise,
+            ..
         } = &mut e.kind
         && let Some(taken) = lowered_bool(cond)
     {

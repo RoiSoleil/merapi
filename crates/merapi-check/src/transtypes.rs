@@ -612,6 +612,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 cond,
                 then,
                 otherwise,
+                ..
             } => {
                 let ty = self.erase(&e.ty);
                 self.sub(cond, None);

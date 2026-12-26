@@ -91,10 +91,7 @@ pub fn sort_attribution(
         sources.class_index(info.superclass_id()?)
     };
     let named: Vec<Option<usize>> = members.iter().map(|&c| superclass(c)).collect();
-    let supers: Vec<Option<usize>> = named
-        .iter()
-        .map(|c| slots.get(&(*c)?).copied())
-        .collect();
+    let supers: Vec<Option<usize>> = named.iter().map(|c| slots.get(&(*c)?).copied()).collect();
     let foreigners: Vec<Option<usize>> = named
         .iter()
         .enumerate()

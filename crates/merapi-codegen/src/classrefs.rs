@@ -174,6 +174,7 @@ impl<'a, 'm> ClassRefs<'a, 'm> {
                 cond,
                 then,
                 otherwise,
+                ..
             } => {
                 self.visit(pool, cond, seen);
                 let taken = cond.constant.as_ref().and_then(Const::as_bool);
@@ -409,6 +410,7 @@ impl<'u, 'a> Pruned<'u, 'a> {
                 cond,
                 then,
                 otherwise,
+                ..
             } if cond.constant.as_ref().and_then(Const::as_bool).is_some() => {
                 let value = cond.constant.as_ref().and_then(Const::as_bool) == Some(true);
                 let (kept, dropped) = if value {

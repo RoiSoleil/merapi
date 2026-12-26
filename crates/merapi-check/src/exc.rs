@@ -248,6 +248,7 @@ impl<'u, 't> Exc<'u, 't> {
                 cond,
                 then,
                 otherwise,
+                ..
             } => {
                 self.expr(cond);
                 self.expr(then);
@@ -780,6 +781,7 @@ fn expr_assigns(x: &Expr, l: LocalId) -> bool {
             cond,
             then,
             otherwise,
+            ..
         } => r(cond) || r(then) || r(otherwise),
         ExprKind::Invoke { receiver, args, .. } => {
             receiver.as_deref().is_some_and(r) || args.iter().any(r)

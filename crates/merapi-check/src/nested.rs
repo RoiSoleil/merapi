@@ -554,6 +554,7 @@ pub fn walk_expr(e: &Expr, write: bool, f: &mut dyn FnMut(&Expr, bool)) {
             cond,
             then,
             otherwise,
+            ..
         } => {
             walk_expr(cond, false, f);
             walk_expr(then, false, f);

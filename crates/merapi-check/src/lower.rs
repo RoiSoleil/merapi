@@ -2153,6 +2153,7 @@ impl Rewriter<'_> {
                 cond,
                 then,
                 otherwise,
+                ..
             } => {
                 self.expr(ctx, cond);
                 let branched = self.branch_cond(cond, |side| {

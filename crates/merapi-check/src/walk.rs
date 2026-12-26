@@ -48,6 +48,7 @@ impl Expr {
                 cond,
                 then,
                 otherwise,
+                ..
             } => {
                 f(cond);
                 f(then);
@@ -139,6 +140,7 @@ impl Expr {
                 cond,
                 then,
                 otherwise,
+                ..
             } => {
                 f(cond);
                 f(then);

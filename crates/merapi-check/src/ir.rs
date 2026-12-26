@@ -173,6 +173,8 @@ pub struct Expr {
     pub before: [u8; 3],
 }
 
+pub type ParenPositions = Option<Box<[Option<TextSize>; 3]>>;
+
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Const,
@@ -250,6 +252,7 @@ pub enum ExprKind {
         cond: Box<Expr>,
         then: Box<Expr>,
         otherwise: Box<Expr>,
+        parens: ParenPositions,
     },
     InstanceOf {
         expr: Box<Expr>,
@@ -597,6 +600,7 @@ pub fn lowered_bool(e: &Expr) -> Option<bool> {
             cond,
             then,
             otherwise,
+            ..
         } => match lowered_bool(cond) {
             Some(true) => lowered_bool(then),
             Some(false) => lowered_bool(otherwise),
@@ -621,6 +625,7 @@ fn exp_value_is_null(equal: bool, t: &Expr) -> Option<bool> {
         cond,
         then,
         otherwise,
+        ..
     } = &t.kind
         && let Some(value) = cond.constant.as_ref().and_then(Const::as_bool)
     {

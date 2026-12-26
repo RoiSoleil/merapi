@@ -878,6 +878,7 @@ impl<'a> Analyzer<'a> {
                 cond,
                 then,
                 otherwise,
+                ..
             } => {
                 self.expr(cond);
                 self.discard();
