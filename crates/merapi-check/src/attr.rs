@@ -2810,7 +2810,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn incomplete(&self, t: &Type) -> bool {
         matches!(t, Type::Class(c) if !crate::enter::hierarchy_complete(self.model(), c.class))
     }

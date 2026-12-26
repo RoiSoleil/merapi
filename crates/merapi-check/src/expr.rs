@@ -2430,6 +2430,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         at: Span,
         receiver: Option<TextSize>,
     ) {
+        let unchained = receiver.is_none() || self.last_missing.is_none();
+        if unchained && crate::enter::hierarchy_complete(self.model(), class) {
+            return;
+        }
         if !(self.cx.sources.options.ecj.active || self.speculative || self.constant_only) {
             self.start_missing_lookup_slow(class, field, at, receiver);
         }
@@ -3311,6 +3315,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ => self.method_candidates_shared(&site_ty, site_class, &name, targs.as_deref()),
         };
         if self.missing_lookup.is_none()
+            && cargs
+                .exprs
+                .iter()
+                .any(|a| matches!(a.ty, Type::Null) || self.incomplete(&a.ty))
             && let Some(class) = self.missing_argument(&cands, &cargs.exprs)
         {
             let at = match site {
