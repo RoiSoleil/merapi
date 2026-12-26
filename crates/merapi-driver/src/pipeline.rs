@@ -392,19 +392,34 @@ fn parse_file(
         }
     }
     let implicit_class = parse.implicit_class_start();
-    let (green, _, _) = parse.into_parts();
+    let (mut green, _, _) = parse.into_parts();
     let root = merapi_syntax::SyntaxNode::new_root(green.clone());
     let features = merapi_check::features::source_diagnostics(file, &root, lang, implicit_class);
     if !features.is_empty() {
         diagnostics = merge_by_position(diagnostics, features);
     }
     if lang.ecj {
+        let mut reparse = |repairs: &[merapi_syntax::Repair]| {
+            let parse = merapi_syntax::parse_repaired(source.text(), options, repairs);
+            let mut diagnostics = parse.diagnostics(file);
+            let implicit_class = parse.implicit_class_start();
+            let (repaired, _, _) = parse.into_parts();
+            let root = merapi_syntax::SyntaxNode::new_root(repaired.clone());
+            let features =
+                merapi_check::features::source_diagnostics(file, &root, lang, implicit_class);
+            if !features.is_empty() {
+                diagnostics = merge_by_position(diagnostics, features);
+            }
+            green = repaired;
+            (root, diagnostics)
+        };
         let options = crate::ecj::syntax::Options {
             source: source_level,
             preview: lang.preview,
             module: options.module_info && source_level >= 9,
         };
-        diagnostics = crate::ecj::syntax::rediagnose(file, source.text(), options, diagnostics);
+        diagnostics =
+            crate::ecj::syntax::rediagnose(file, source.text(), options, diagnostics, &mut reparse);
     }
     if implicit_class.is_some() && !lang.ecj && !diagnostics.is_empty() {
         diagnostics.extend(merapi_check::features::package_of_implicit_class(
@@ -1438,6 +1453,7 @@ fn attempt(
         for file in &files {
             let (unit, diagnostics) = &parsed_cache[file];
             reporter.add_tree(*file, &unit.green);
+            let in_bodies = options.ecj.is_some() && ecj_bodies_only(unit, diagnostics);
             for d in diagnostics
                 .iter()
                 .filter(|d| d.severity == merapi_diag::Severity::Error)
@@ -1446,6 +1462,10 @@ fn attempt(
                     if let Some(l) = &d.primary {
                         restricted_errors.push((l.span.file, l.span.range.start()));
                     }
+                } else if in_bodies {
+                    syntax_errors = true;
+                    let at = d.primary.iter().map(|l| l.span.range.start());
+                    restricted_errors.extend(at.map(|at| (*file, at)));
                 } else if !broken_files.contains(file) {
                     syntax_errors = true;
                     broken_files.push(*file);
@@ -3477,6 +3497,19 @@ fn needs_package_info(
 fn unlikely_argument(d: &Diagnostic) -> bool {
     d.key == merapi_check::ecj_messages::UNLIKELY_EQUALS_ARGUMENT
         || d.key == merapi_check::ecj_messages::UNLIKELY_COLLECTION_ARGUMENT
+}
+
+fn ecj_bodies_only(unit: &ParsedFile, diagnostics: &[Diagnostic]) -> bool {
+    let key = merapi_syntax::messages::INSERT_TO_COMPLETE;
+    let mut errors = diagnostics
+        .iter()
+        .filter(|d| d.severity == merapi_diag::Severity::Error && !ecj_restricted_type_name(d))
+        .peekable();
+    errors.peek().is_some()
+        && errors.all(|d| {
+            !(d.key == key && d.args.get(1).is_some_and(|a| a == "MethodBody"))
+                && merapi_check::unused::in_method_body(&unit.green, d)
+        })
 }
 
 fn ecj_flow_error(d: &Diagnostic) -> bool {

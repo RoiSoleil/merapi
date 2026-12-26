@@ -88,6 +88,14 @@ enum Which {
     Next,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edit {
+    pub start: u32,
+    pub end: u32,
+    pub over: bool,
+    pub tokens: Vec<Token>,
+}
+
 pub struct Repair<'n> {
     pub code: Code,
     pub name: &'n str,
@@ -105,6 +113,7 @@ pub struct DiagnoseParser<'s> {
     level: i64,
     max: usize,
     problems: Vec<Problem>,
+    edits: Vec<Edit>,
     error_token: i32,
     error_start: u32,
     current: i32,
@@ -216,6 +225,7 @@ impl<'s> DiagnoseParser<'s> {
             level: i64::from(src.options.source + 44) << 16,
             max,
             problems: Vec::new(),
+            edits: Vec::new(),
             error_token: 0,
             error_start: 0,
             current: 0,
@@ -282,9 +292,9 @@ impl<'s> DiagnoseParser<'s> {
         }
     }
 
-    pub fn run(mut self) -> Vec<Problem> {
+    pub fn run(mut self) -> (Vec<Problem>, Vec<Edit>) {
         self.diagnose();
-        self.problems
+        (self.problems, self.edits)
     }
 
     fn diagnose(&mut self) {
@@ -1339,6 +1349,41 @@ impl<'s> DiagnoseParser<'s> {
         }
     }
 
+    fn edit(&mut self, code: Code, name: i32, start: u32, end: u32, completed: i32) {
+        let tables = self.tables;
+        let named = name > 0 && !tables.readable_name[name as usize].is_empty();
+        let (start, over, tokens) = match code {
+            Code::Eof => return,
+            Code::Deletion | Code::Misplaced => (start, true, Some(Vec::new())),
+            Code::Scope => {
+                if completed != 0 && !tables.repairs(completed as usize) {
+                    return;
+                }
+                let suffix = usize::from(tables.scope_suffix[-name as usize]);
+                let rhs = tables.scope_rhs[suffix..].iter().take_while(|&&s| s != 0);
+                let all: Option<Vec<_>> = rhs.map(|&s| tables.inserted(usize::from(s))).collect();
+                (end, false, all.map(|all| all.concat()))
+            }
+            Code::Before => (start + 1, false, tables.inserted(name.max(0) as usize)),
+            Code::Insertion => (end, false, tables.inserted(name.max(0) as usize)),
+            _ if !named => (start, true, Some(Vec::new())),
+            _ => (start, true, tables.inserted(name as usize)),
+        };
+        let Some(mut tokens) = tokens else {
+            return;
+        };
+        let removed = over && tokens.is_empty();
+        tokens.retain(|&token| token != super::token::RESTRICTED_RECORD);
+        if removed || !tokens.is_empty() {
+            self.edits.push(Edit {
+                start,
+                end,
+                over,
+                tokens,
+            });
+        }
+    }
+
     fn report(&mut self, code: Code, name: i32, left: i32, right: i32, completed: i32) {
         let tables = self.tables;
         let left = left.min(right);
@@ -1366,6 +1411,8 @@ impl<'s> DiagnoseParser<'s> {
             let names = rhs.map(|&s| tables.readable_name[usize::from(s)].as_str());
             inserted = names.collect::<Vec<_>>().join(" ");
         }
+        let end = self.lex.end(right);
+        self.edit(code, name, start, end, completed);
         let kind = self.lex.kind(right);
         let source = self.lex.name(right);
         let completed = (completed != 0).then(|| tables.readable_name[completed as usize].as_str());

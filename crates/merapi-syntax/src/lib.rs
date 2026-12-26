@@ -4,6 +4,7 @@ pub mod lexer;
 pub mod literals;
 pub mod messages;
 mod parser;
+mod repair;
 mod syntax_kind;
 pub mod unicode;
 
@@ -11,6 +12,7 @@ use merapi_diag::{Diagnostic, MessageKey};
 use merapi_span::{FileId, Span, TextRange, TextSize};
 
 pub use lexer::{LexError, Lexed, tokenize};
+pub use repair::{Repair, RepairPlace};
 pub use syntax_kind::{
     JavaLanguage, KeywordMatch, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxNodeChildren,
     SyntaxToken,
@@ -141,7 +143,18 @@ pub fn parse(text: &str) -> Parse {
 }
 
 pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
-    let mut lexed = Lexed::with_templates_recycled(text, options.string_templates);
+    let lexed = Lexed::with_templates_recycled(text, options.string_templates);
+    parse_lexed(lexed, options)
+}
+
+pub fn parse_repaired(text: &str, options: ParseOptions, repairs: &[Repair]) -> Parse {
+    parse_lexed(
+        Lexed::repaired(text, options.string_templates, repairs),
+        options,
+    )
+}
+
+fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
     let input = parser::Input::new(&lexed);
     let (events, parse_errors, implicit_class) = {
         let mut p = parser::Parser::new(&input, &lexed);

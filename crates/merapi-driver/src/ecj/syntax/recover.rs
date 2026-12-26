@@ -54,8 +54,9 @@ pub struct Method {
     pub semicolon: bool,
     modifiers: u8,
     in_interface: bool,
+    pub parameters: Vec<(i32, i32)>,
     pub start: i32,
-    name_end: i32,
+    pub name_end: i32,
     pub end: i32,
     pub declared_start: i32,
     pub declared_end: i32,
@@ -159,6 +160,7 @@ enum ItemKind {
 #[derive(Clone, Copy)]
 struct Item {
     kind: ItemKind,
+    start: i32,
     end: i32,
     modifiers: u8,
     void: bool,
@@ -213,6 +215,12 @@ pub struct Recovery<'s> {
     header_type: Option<usize>,
     header_method: Option<usize>,
     unit_end: i32,
+}
+
+pub struct TypeRegion {
+    pub start: i32,
+    pub end: i32,
+    pub members: Vec<(i32, i32, bool)>,
 }
 
 pub enum Member {
@@ -303,6 +311,50 @@ impl<'s> Recovery<'s> {
                 }
             }
         }
+    }
+
+    pub fn regions(&self) -> Vec<TypeRegion> {
+        let mut regions = Vec::new();
+        for element in &self.elements {
+            let Kind::Type(id) = element.kind else {
+                continue;
+            };
+            let ty = &self.types[id];
+            if ty.local || ty.kind == TypeKind::Enum || ty.body_end < ty.body_start {
+                continue;
+            }
+            let inner = [&element.members, &element.fields, &element.methods];
+            let mut members: Vec<(i32, i32, bool)> = inner
+                .into_iter()
+                .flatten()
+                .filter_map(|&e| match self.elements[e].kind {
+                    Kind::Type(id) => {
+                        let ty = &self.types[id];
+                        Some((ty.declared_start, ty.declared_end, false))
+                    }
+                    Kind::Method(id) => {
+                        let method = &self.methods[id];
+                        Some((method.declared_start, method.declared_end, false))
+                    }
+                    Kind::Field(id) => {
+                        let field = &self.fields[id];
+                        Some((field.declared_start, field.declared_end, true))
+                    }
+                    Kind::Initializer(id) => {
+                        let field = &self.fields[id];
+                        Some((field.declared_start, field.declared_end, false))
+                    }
+                    _ => None,
+                })
+                .collect();
+            members.sort();
+            regions.push(TypeRegion {
+                start: ty.body_start,
+                end: ty.body_end,
+                members,
+            });
+        }
+        regions
     }
 
     pub fn members(&self) -> Vec<Member> {
@@ -1631,7 +1683,7 @@ impl<'s> Recovery<'s> {
         let right = self.right_paren;
         self.methods[id].end = right;
         self.methods[id].body_start = right + 1;
-        self.items.clear();
+        self.methods[id].parameters = self.items.drain(..).map(|i| (i.start, i.end)).collect();
         self.check_point = right + 1;
         if self.elements[self.element].kind == Kind::Method(id) {
             return;
@@ -1809,6 +1861,7 @@ impl<'s> Recovery<'s> {
             semicolon: false,
             modifiers: modifiers.modifiers,
             in_interface: false,
+            parameters: Vec::new(),
             start: name.start,
             name_end: name.end,
             end: self.left_paren,
@@ -1841,6 +1894,7 @@ impl<'s> Recovery<'s> {
             semicolon: false,
             modifiers: parts[0].modifiers | if compact { DEFAULT } else { 0 },
             in_interface: false,
+            parameters: Vec::new(),
             start: name.start,
             name_end: name.end,
             end,
@@ -2198,6 +2252,7 @@ impl<'s> Recovery<'s> {
             }
             Action::ListedType => self.items.push(Item {
                 kind: ItemKind::Listed,
+                start: value.start,
                 end: value.end,
                 modifiers: 0,
                 void: false,
@@ -2220,8 +2275,10 @@ impl<'s> Recovery<'s> {
                     true => ItemKind::Component,
                     false => ItemKind::Parameter,
                 };
+                let typed = !parts[0].empty && parts[0].start >= 0;
                 self.items.push(Item {
                     kind,
+                    start: parts[usize::from(!typed)].start,
                     end: last.end,
                     modifiers: parts[0].modifiers,
                     void: parts[1].void && !last.array,

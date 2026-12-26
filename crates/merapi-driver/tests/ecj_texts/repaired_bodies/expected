@@ -1,0 +1,28 @@
+false
+----------
+1. ERROR in Ra.java (at line 2)
+	int lone(int b1) { b1; return missing; }
+	                   ^^
+Syntax error, insert "VariableDeclarators" to complete LocalVariableDeclaration
+----------
+2. ERROR in Ra.java (at line 3)
+	void cut(int n) { int a = unknown; Box<int> b = null; other(); }
+	                                       ^^^
+Syntax error, insert "Dimensions" to complete ReferenceType
+----------
+3. ERROR in Ra.java (at line 4)
+	void removed(String s) { s.trim() ); nothing(s); }
+	                                  ^
+Syntax error on token ")", delete this token
+----------
+4. ERROR in Ra.java (at line 5)
+	int fine(int n) { while (true) { if (n > 1) break; } return absent; }
+	                                                            ^^^^^^
+absent cannot be resolved to a variable
+----------
+5. ERROR in Ra.java (at line 6)
+	void last(Object o) { o.hashCode(; undefined(o); }
+	                                ^
+Syntax error, insert ")" to complete Expression
+----------
+5 problems (5 errors)

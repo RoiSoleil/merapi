@@ -336,6 +336,10 @@ impl SyntaxKind {
         )
     }
 
+    pub fn tokens() -> impl Iterator<Item = SyntaxKind> {
+        (0..COMPILATION_UNIT as u16).map(SyntaxKind::from_raw)
+    }
+
     pub fn from_raw(raw: u16) -> SyntaxKind {
         assert!(raw < (__LAST as u16));
         unsafe { std::mem::transmute::<u16, SyntaxKind>(raw) }

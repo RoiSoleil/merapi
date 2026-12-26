@@ -111,6 +111,7 @@ pub struct Tainted {
     syntax: Vec<(FileId, TextRange)>,
     hard_syntax: Vec<(FileId, TextRange)>,
     unit_syntax: FxHashSet<FileId>,
+    unparsed: FxHashSet<FileId>,
 }
 
 fn context_node(node: &SyntaxNode) -> bool {
@@ -225,6 +226,33 @@ pub(crate) fn duplicate_type_context(root: &SyntaxNode, pos: TextSize) -> Option
         }
     }
     outermost.or(immediate)
+}
+
+pub fn in_method_body(green: &rowan::GreenNode, d: &Diagnostic) -> bool {
+    use merapi_syntax::SyntaxKind::*;
+    let Some(pos) = d.primary.as_ref().map(|l| l.span.range.start()) else {
+        return false;
+    };
+    let root = SyntaxNode::new_root(green.clone());
+    let token = root.token_at_offset(pos).right_biased();
+    let member = token
+        .into_iter()
+        .flat_map(|t| t.parent_ancestors())
+        .filter(|n| {
+            matches!(
+                n.kind(),
+                METHOD_DECL
+                    | CONSTRUCTOR_DECL
+                    | COMPACT_CONSTRUCTOR_DECL
+                    | INITIALIZER
+                    | FIELD_DECL
+            )
+        });
+    let method = member
+        .last()
+        .filter(|m| !matches!(m.kind(), INITIALIZER | FIELD_DECL));
+    let body = method.and_then(|m| m.children().find(|c| c.kind() == BLOCK));
+    body.is_some_and(|b| b.text_range().start() < pos && pos < b.text_range().end())
 }
 
 pub fn tag_position(sources: &Sources, d: &Diagnostic) -> Option<(FileId, TextSize)> {
@@ -394,6 +422,7 @@ impl Tainted {
             syntax: Vec::new(),
             hard_syntax: Vec::new(),
             unit_syntax: FxHashSet::default(),
+            unparsed: FxHashSet::default(),
         }
     }
 
@@ -595,6 +624,7 @@ impl Tainted {
     ) {
         use merapi_syntax::SyntaxKind::*;
         for (file, range, insert_only) in errors {
+            self.unparsed.insert(file);
             let Some(f) = sources.files.iter().find(|f| f.file == file) else {
                 continue;
             };
@@ -1334,7 +1364,7 @@ impl Unused<'_> {
             return;
         };
         let file = self.sources.files[class.file].file;
-        if self.tainted.covers(file, &node) {
+        if self.tainted.unparsed.contains(&file) || self.tainted.covers(file, &node) {
             return;
         }
         if self.suppressed_by_enclosing_collision(class.file, &node) {

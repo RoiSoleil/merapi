@@ -1317,7 +1317,7 @@ impl<'a> ClassCx<'a> {
                     .at(at),
             );
         }
-        if decl.body().is_none() {
+        if decl.body().is_none() && self.ends_with_semicolon(member) {
             let m = Meth {
                 owner: self.class,
                 index,
@@ -3648,6 +3648,14 @@ impl<'a> ClassCx<'a> {
         out
     }
 
+    fn ends_with_semicolon(&self, member: &ast::Member) -> bool {
+        let mut parts = member.syntax().children_with_tokens();
+        !self.sources.options.ecj.active
+            || parts.any(|c| {
+                c.kind() == merapi_syntax::SyntaxKind::SEMICOLON && !c.text_range().is_empty()
+            })
+    }
+
     fn body_checks(
         &self,
         index: usize,
@@ -3668,6 +3676,12 @@ impl<'a> ClassCx<'a> {
         };
         let f = minfo.flags;
         match decl.body() {
+            None if !self.info.is_interface()
+                && f.intersects(Flags(Flags::ABSTRACT.0 | Flags::NATIVE.0))
+                && !self.ends_with_semicolon(member) =>
+            {
+                out.push(Diagnostic::error(messages::ABSTRACT_METH_CANT_HAVE_BODY).at(at));
+            }
             None => {
                 let ecj_iface_abstract = self.sources.options.ecj.active
                     && self.info.is_interface()
@@ -3678,11 +3692,7 @@ impl<'a> ClassCx<'a> {
                 if !ecj_iface_abstract
                     && (f.contains(Flags::DEFAULT)
                         || !f.intersects(Flags(Flags::ABSTRACT.0 | Flags::NATIVE.0)))
-                    && (!self.sources.options.ecj.active
-                        || member
-                            .syntax()
-                            .children_with_tokens()
-                            .any(|c| c.kind() == merapi_syntax::SyntaxKind::SEMICOLON))
+                    && self.ends_with_semicolon(member)
                 {
                     let m = Meth {
                         owner: self.class,

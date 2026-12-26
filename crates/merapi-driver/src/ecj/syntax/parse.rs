@@ -1,10 +1,10 @@
 use std::sync::OnceLock;
 
 use super::Problem;
-use super::diagnose::DiagnoseParser;
+use super::diagnose::{DiagnoseParser, Edit};
 use super::lex::{Interval, LexStream};
 use super::modifiers::{bodiless, modifier};
-use super::recover::{Member, Recovery};
+use super::recover::{Member, Recovery, TypeRegion};
 use super::scan::{Running, Scanner, Source, Stack};
 use super::tables::{ACCEPT_ACTION, ERROR_ACTION, NUM_RULES, START_STATE, Tables};
 use super::token::{self as t, Token};
@@ -63,9 +63,20 @@ enum Outcome {
     Lexical,
 }
 
+pub fn broken_at(src: &Source, start: u32, end: u32) -> Option<u32> {
+    match pass(src, t::TWIDDLE, start, end, false) {
+        Pass {
+            outcome: Outcome::Accepted,
+            ..
+        } => None,
+        Pass { at, .. } => Some(at),
+    }
+}
+
 struct Pass {
     outcome: Outcome,
     bodies: Vec<Body>,
+    at: u32,
 }
 
 fn pass(src: &Source, first: Token, start: u32, limit: u32, diet: bool) -> Pass {
@@ -161,11 +172,32 @@ fn pass(src: &Source, first: Token, start: u32, limit: u32, diet: bool) -> Pass 
             }
         }
     };
-    Pass { outcome, bodies }
+    Pass {
+        outcome,
+        bodies,
+        at: scanner.start,
+    }
+}
+
+pub struct Header {
+    pub start: u32,
+    pub name_end: u32,
+    pub parameters: Vec<(u32, u32)>,
+    pub closed: u32,
+    pub unclosed: Option<u32>,
+    pub end: u32,
+    pub body: bool,
 }
 
 pub struct Found {
+    pub headers: Vec<Header>,
+    pub regions: Vec<TypeRegion>,
+    pub removed: Vec<(u32, u32)>,
+    pub unclosed: Vec<u32>,
+    bare: Vec<(u32, u32)>,
+    pub failed: Vec<(u32, u32)>,
     pub problems: Vec<Problem>,
+    pub edits: Vec<Edit>,
     pub ignored: Vec<(u32, u32)>,
     pub untyped: Option<Vec<(u32, u32)>>,
     pub bodies: Vec<(u32, u32)>,
@@ -188,8 +220,15 @@ impl Found {
     ) {
         let scanner = Scanner::new(src, region.start, region.end);
         let lex = LexStream::new(scanner, first, region.start, region.end, skip);
-        let problems = DiagnoseParser::new(src, lex, max, end_name).run();
+        let (problems, edits) = DiagnoseParser::new(src, lex, max, end_name).run();
         self.problems.extend(problems);
+        if first == t::TWIDDLE {
+            for edit in edits {
+                if !self.edits.contains(&edit) {
+                    self.edits.push(edit);
+                }
+            }
+        }
     }
 
     fn body(&mut self, src: &Source, body: &Body, max: usize) {
@@ -197,6 +236,7 @@ impl Found {
         match read.outcome {
             Outcome::Accepted | Outcome::Lexical => {}
             Outcome::Syntax => {
+                self.failed.push((body.start, body.end));
                 let region = Region {
                     start: body.start,
                     end: body.end,
@@ -209,7 +249,14 @@ impl Found {
 
 pub fn unit(src: &Source, max: usize) -> Option<Found> {
     let mut found = Found {
+        headers: Vec::new(),
+        regions: Vec::new(),
+        removed: Vec::new(),
+        unclosed: Vec::new(),
+        bare: Vec::new(),
+        failed: Vec::new(),
         problems: Vec::new(),
+        edits: Vec::new(),
         ignored: Vec::new(),
         untyped: None,
         bodies: Vec::new(),
@@ -225,6 +272,14 @@ pub fn unit(src: &Source, max: usize) -> Option<Found> {
         match body.ignored {
             true => found.ignored.push((body.start, body.end)),
             false => found.body(src, body, max),
+        }
+    }
+    for whole in std::mem::take(&mut found.bare) {
+        let mut failed = found.failed.iter();
+        if failed.any(|f| whole.0 <= f.0 && f.0 < whole.1) {
+            found.removed.push(whole);
+        } else {
+            found.unclosed.extend(src.left_open(whole.1));
         }
     }
     (!src.exhausted()).then_some(found)
@@ -253,6 +308,9 @@ fn recovered(src: &Source, max: usize, syntax: bool, found: &mut Found) -> Vec<B
         });
         body
     };
+    if syntax {
+        found.regions = recovery.regions();
+    }
     for member in recovery.members() {
         match member {
             Member::Method(id) => {
@@ -260,11 +318,30 @@ fn recovered(src: &Source, max: usize, syntax: bool, found: &mut Found) -> Vec<B
                 if m.untyped {
                     let header = interval(m.start, m.end);
                     untyped.push((header.start, header.end));
+                    let method = interval(m.declared_start, m.declared_end);
+                    found.removed.push((method.start, method.end));
                 }
                 if m.semicolon {
                     continue;
                 }
-                if m.end + 1 == m.body_start || m.body_end == m.declared_end {
+                let bodyless = m.end + 1 == m.body_start;
+                let unclosed = m.body_end == m.declared_end;
+                let bare = bodyless || unclosed;
+                let after = |end: i32| (end + 1).max(0) as u32;
+                let parameters = m.parameters.iter();
+                found.headers.push(Header {
+                    start: m.declared_start.max(0) as u32,
+                    name_end: after(m.name_end),
+                    parameters: parameters.map(|p| (p.0 as u32, after(p.1))).collect(),
+                    closed: after(m.end),
+                    unclosed: (!bodyless && unclosed).then(|| after(m.declared_end)),
+                    end: match bodyless {
+                        true => after(m.declared_end),
+                        false => m.body_start.max(1) as u32 - 1,
+                    },
+                    body: !bodyless,
+                });
+                if bare {
                     let whole = interval(m.declared_start, m.declared_end);
                     skip.push(whole);
                     broken.push((if m.annotation { t::QUESTION } else { t::DIVIDE }, whole));
@@ -288,6 +365,7 @@ fn recovered(src: &Source, max: usize, syntax: bool, found: &mut Found) -> Vec<B
                     let whole = interval(f.declared_start, f.declared_end);
                     skip.push(whole);
                     broken.push((t::RIGHT_SHIFT, whole));
+                    found.bare.push((whole.start, whole.end));
                     add(f.body_start, f.body_end, "end of initializer");
                     continue;
                 }

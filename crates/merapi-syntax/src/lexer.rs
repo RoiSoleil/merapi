@@ -29,6 +29,12 @@ impl<'a> Lexed<'a> {
         Lexed::with_templates_impl(text, templates, false)
     }
 
+    pub fn repaired(text: &'a str, templates: bool, repairs: &[crate::Repair]) -> Lexed<'a> {
+        let mut lexed = Lexed::with_templates(text, templates);
+        crate::repair::apply(&mut lexed, repairs);
+        lexed
+    }
+
     pub(crate) fn with_templates_recycled(text: &'a str, templates: bool) -> Lexed<'a> {
         Lexed::with_templates_impl(text, templates, true)
     }
@@ -104,6 +110,10 @@ impl<'a> Lexed<'a> {
 
     pub(crate) fn raw_tokens(&self) -> &[(u32, SyntaxKind, SyntaxKind)] {
         &self.tokens
+    }
+
+    pub(crate) fn set_raw_tokens(&mut self, tokens: Vec<(u32, SyntaxKind, SyntaxKind)>) {
+        self.tokens = tokens;
     }
 
     pub(crate) fn recycle(self) {

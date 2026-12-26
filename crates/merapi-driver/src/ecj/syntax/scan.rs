@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
+use std::sync::OnceLock;
 
-use merapi_syntax::{Lexed, SyntaxKind as K, messages};
+use merapi_syntax::{Lexed, Repair, SyntaxKind as K, messages};
 use rustc_hash::FxHashMap;
 
 use super::tables::{ACCEPT_ACTION, ERROR_ACTION, NUM_RULES, START_STATE, Tables, tables};
@@ -174,6 +175,23 @@ fn terminal(kind: K) -> Token {
     }
 }
 
+pub fn kinds(token: Token) -> &'static [K] {
+    static KINDS: OnceLock<Vec<Vec<K>>> = OnceLock::new();
+    let kinds = KINDS.get_or_init(|| {
+        let mut kinds = vec![Vec::new(); t::ERROR as usize + 1];
+        for kind in K::tokens().filter(|&k| terminal(k) != t::IDENTIFIER) {
+            kinds[terminal(kind) as usize] = vec![kind];
+        }
+        kinds[t::IDENTIFIER as usize] = vec![K::IDENT];
+        kinds[t::RIGHT_SHIFT as usize] = vec![K::GT; 2];
+        kinds[t::UNSIGNED_RIGHT_SHIFT as usize] = vec![K::GT; 3];
+        kinds[t::AT308 as usize] = vec![K::AT];
+        kinds[t::CASE_ARROW as usize] = vec![K::ARROW];
+        kinds
+    });
+    &kinds[token as usize]
+}
+
 fn joined(last: Token, next: K) -> Option<(Token, bool)> {
     let merged = match (last, next) {
         (t::GREATER, K::GT) => t::RIGHT_SHIFT,
@@ -230,9 +248,103 @@ fn restricted_word(word: Token) -> Token {
     }
 }
 
+impl Raw {
+    fn within(&self, limit: u32) -> bool {
+        self.start < limit || self.start == limit && self.end == limit
+    }
+}
+
 impl<'a> Source<'a> {
     pub fn new(text: &'a str, options: Options) -> Source<'a> {
-        let lexed = Lexed::new(text);
+        Source::read(text, &Lexed::new(text), options)
+    }
+
+    pub fn repaired(&self, repairs: &[Repair]) -> Source<'a> {
+        Source::read(
+            self.text,
+            &Lexed::repaired(self.text, false, repairs),
+            self.options,
+        )
+    }
+
+    pub fn holds_more(&self, start: u32, end: u32) -> bool {
+        let raws = &self.raws[self.index(start)..self.index(end)];
+        let generic = raws.first().is_some_and(|r| r.kind == t::LESS);
+        raws.iter().any(|r| r.kind != t::SEMICOLON)
+            && !(generic && self.end_of(t::AT, end).is_some())
+    }
+
+    pub fn emptily_closed(&self, start: u32) -> bool {
+        self.left_open(start).is_some() && self.end_of(t::RBRACE, start).is_some()
+    }
+
+    pub fn past_arguments(&self, from: u32) -> u32 {
+        if self.end_of(t::LESS, from).is_none() {
+            return from;
+        }
+        let mut depth = 0;
+        for raw in &self.raws[self.index(from)..] {
+            match raw.kind {
+                t::LESS => depth += 1,
+                t::GREATER => depth -= 1,
+                t::RIGHT_SHIFT => depth -= 2,
+                t::UNSIGNED_RIGHT_SHIFT => depth -= 3,
+                t::SEMICOLON | t::LBRACE | t::RBRACE => return from,
+                _ => {}
+            }
+            if depth == 0 {
+                return raw.end;
+            }
+        }
+        from
+    }
+
+    pub fn opened_between(&self, start: u32, end: u32) -> Option<u32> {
+        let raws = &self.raws[self.index(start)..self.index(end)];
+        raws.iter().find(|r| r.kind == t::LBRACE).map(|r| r.end)
+    }
+
+    pub fn last_end(&self, end: u32) -> u32 {
+        self.raws[..self.index(end)].last().map_or(end, |r| r.end)
+    }
+
+    pub fn left_open(&self, end: u32) -> Option<u32> {
+        let last = self.raws[..self.index(end)].last();
+        last.filter(|r| r.kind == t::LBRACE).map(|r| r.end)
+    }
+
+    pub fn ended(&self, end: u32) -> bool {
+        let next = self.index(end);
+        let ends = |r: &Raw| matches!(r.kind, t::SEMICOLON | t::COMMA);
+        self.raws[..next].last().is_some_and(ends) || self.raws.get(next).is_some_and(ends)
+    }
+
+    pub fn end_of(&self, kind: Token, from: u32) -> Option<u32> {
+        let next = self.raws.get(self.index(from));
+        next.filter(|r| r.kind == kind).map(|r| r.end)
+    }
+
+    pub fn empty(&self, start: u32, end: u32) -> bool {
+        let next = self.raws.get(self.index(start));
+        next.is_none_or(|r| r.start >= end)
+    }
+
+    pub fn lone_name(&self, end: u32) -> bool {
+        let mut before = self.raws[..self.index(end)].iter().rev();
+        while before.next().is_some_and(|r| r.kind == t::IDENTIFIER) {
+            match before.next().map(|r| r.kind) {
+                Some(t::DOT) => {}
+                Some(t::SEMICOLON | t::LBRACE | t::RBRACE | t::RPAREN | t::ELSE | t::DO) => {
+                    return true;
+                }
+                None => return true,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    fn read(text: &'a str, lexed: &Lexed<'a>, options: Options) -> Source<'a> {
         let mut errors = lexed
             .errors()
             .iter()
@@ -647,7 +759,7 @@ impl<'s> Scanner<'s> {
             };
         }
         let raw = self.src.raws.get(self.next).copied();
-        let Some(raw) = raw.filter(|r| r.start < self.limit && !self.src.exhausted()) else {
+        let Some(raw) = raw.filter(|r| r.within(self.limit) && !self.src.exhausted()) else {
             self.current = self.next;
             self.start = self.limit;
             self.end = self.limit;

@@ -35,6 +35,10 @@ pub struct Tables {
     pub name: Vec<String>,
     pub rules_compliance: Vec<i64>,
     pub readable_name: Vec<String>,
+    symbols: Vec<i32>,
+    templates_index: Vec<u16>,
+    templates: Vec<u16>,
+    unrepaired: Vec<u16>,
 }
 
 fn shorts(bytes: &[u8]) -> Vec<u16> {
@@ -94,6 +98,15 @@ fn load() -> Tables {
         Some(text) if i as i32 >= NT_OFFSET && !text.is_empty() => text.clone(),
         _ => n.clone(),
     };
+    let terminal_index = shorts(table!("7"));
+    let non_terminal_index = shorts(table!("8"));
+    let mut symbols = vec![0; name.len()];
+    for (symbol, &index) in non_terminal_index.iter().enumerate().rev() {
+        symbols[usize::from(index)] = -(symbol as i32);
+    }
+    for (symbol, &index) in terminal_index.iter().enumerate().rev() {
+        symbols[usize::from(index)] = symbol as i32;
+    }
     Tables {
         lhs: shorts(table!("1")),
         check: shorts(table!("2")),
@@ -101,8 +114,8 @@ fn load() -> Tables {
         asr: shorts(table!("4")),
         nasb: shorts(table!("5")),
         nasr: shorts(table!("6")),
-        terminal_index: shorts(table!("7")),
-        non_terminal_index: shorts(table!("8")),
+        terminal_index,
+        non_terminal_index,
         term_action: shorts(table!("9")),
         scope_prefix: shorts(table!("10")),
         scope_suffix: shorts(table!("11")),
@@ -117,6 +130,10 @@ fn load() -> Tables {
         readable_name: name.iter().enumerate().map(readable).collect(),
         name,
         rules_compliance: longs(table!("21")),
+        symbols,
+        templates_index: shorts(table!("22")),
+        templates: shorts(table!("23")),
+        unrepaired: shorts(table!("24")),
     }
 }
 
@@ -124,6 +141,21 @@ impl Tables {
     fn original_state(&self, state: i32) -> usize {
         let index = (state - (NUM_RULES + 1)) as usize;
         -(i32::from(self.check[index]) - 32768) as usize
+    }
+
+    pub fn inserted(&self, name: usize) -> Option<Vec<i32>> {
+        let symbol = self.symbols[name];
+        if symbol > -1 {
+            return Some(vec![symbol]);
+        }
+        let start = usize::from(self.templates_index[-symbol as usize]);
+        let template = self.templates[start..].iter().take_while(|&&t| t != 0);
+        (start > 0).then(|| template.map(|&t| i32::from(t)).collect())
+    }
+
+    pub fn repairs(&self, completed: usize) -> bool {
+        let symbol = self.symbols[completed];
+        symbol >= 0 || self.unrepaired[-symbol as usize] == 0
     }
 
     pub fn asi(&self, state: i32) -> usize {

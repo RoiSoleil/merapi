@@ -1,0 +1,93 @@
+false
+----------
+1. ERROR in Rb.java (at line 5)
+	public void keep(int a, String b, public int c) { gone(a); }
+	                                             ^
+Illegal modifier for parameter c; only final is permitted
+----------
+2. ERROR in Rb.java (at line 5)
+	public void keep(int a, String b, public int c) { gone(a); }
+	                                                  ^^^^
+The method gone(int) is undefined for the type Rc
+----------
+3. ERROR in Rb.java (at line 6)
+	void call() { keep(1, "x"); keep(1); }
+	                            ^^^^
+The method keep(int, String) in the type Rb is not applicable for the arguments (int)
+----------
+4. ERROR in Rb.java (at line 7)
+	abstract void open(int a, ;
+	              ^^^^^
+Abstract methods do not specify a body
+----------
+5. ERROR in Rb.java (at line 7)
+	abstract void open(int a, ;
+	                          ^
+Syntax error on token ";", @ expected
+----------
+6. ERROR in Rb.java (at line 8)
+	Rc(int[ a, int b) { this.x = a; }
+	   ^^^
+Syntax error on token "int", invalid Expression
+----------
+7. ERROR in Rb.java (at line 8)
+	Rc(int[ a, int b) { this.x = a; }
+	        ^
+Syntax error, insert "]" to complete ArrayAccess
+----------
+8. ERROR in Rb.java (at line 8)
+	Rc(int[ a, int b) { this.x = a; }
+	        ^
+Syntax error, insert ")" to complete SingleMemberAnnotation
+----------
+9. ERROR in Rb.java (at line 8)
+	Rc(int[ a, int b) { this.x = a; }
+	        ^
+Syntax error, insert "Type VariableDeclaratorId" to complete SingleVariableDeclarator
+----------
+10. ERROR in Rb.java (at line 8)
+	Rc(int[ a, int b) { this.x = a; }
+	                                ^
+Syntax error on token "}", delete this token
+----------
+11. ERROR in Rb.java (at line 9)
+	String<int> twice() { return null; }
+	      ^
+Syntax error on token "<", delete this token
+----------
+12. ERROR in Rb.java (at line 9)
+	String<int> twice() { return null; }
+	      ^
+Syntax error, insert "VariableDeclarators" to complete LocalVariableDeclaration
+----------
+13. ERROR in Rb.java (at line 9)
+	String<int> twice() { return null; }
+	      ^
+Syntax error, insert ";" to complete LocalVariableDeclarationStatement
+----------
+14. ERROR in Rb.java (at line 9)
+	String<int> twice() { return null; }
+	      ^
+Syntax error, insert "}" to complete MethodBody
+----------
+15. ERROR in Rb.java (at line 9)
+	String<int> twice() { return null; }
+	            ^^^^^^^
+Return type for the method is missing
+----------
+16. ERROR in Rb.java (at line 10)
+	untyped(int a) { gone(a); int = 1; }
+	^^^^^^^^^^^^^^
+Return type for the method is missing
+----------
+17. ERROR in Rb.java (at line 10)
+	untyped(int a) { gone(a); int = 1; }
+	                          ^^^
+Syntax error, insert ". class" to complete Expression
+----------
+18. ERROR in Rb.java (at line 11)
+	void after() { untyped(1); }
+	               ^^^^^^^
+The method untyped(int) is undefined for the type Rc
+----------
+18 problems (18 errors)

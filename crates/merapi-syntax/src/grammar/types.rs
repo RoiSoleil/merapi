@@ -407,6 +407,17 @@ fn ecj_separates_arguments(p: &mut Parser<'_>) -> bool {
 }
 
 #[inline(always)]
+fn requires_dimensions(p: &mut Parser<'_>, ty: &CompletedMarker, completed: &str) {
+    if p.ecj && ty.kind() == PRIMITIVE_TYPE {
+        let range = p.node_range(ty);
+        p.push_error(
+            range,
+            messages::INSERT_TO_COMPLETE,
+            vec!["Dimensions".into(), completed.into()],
+        );
+    }
+}
+
 fn type_argument(p: &mut Parser<'_>, allow_void: bool) {
     let m = p.start();
     let restricted = restricted_here(p);
@@ -415,7 +426,9 @@ fn type_argument(p: &mut Parser<'_>, allow_void: bool) {
         p.bump(QUESTION);
         if p.at(EXTENDS_KW) || p.at(SUPER_KW) {
             p.bump_any();
-            parse_type(p);
+            if let Some(ty) = parse_type(p) {
+                requires_dimensions(p, &ty, "ReferenceType");
+            }
         } else if !p.ecj && super::is_lax_ident(p.current()) {
             let range = p.prev_range();
             ident_or_error(p);
@@ -438,6 +451,7 @@ fn type_argument(p: &mut Parser<'_>, allow_void: bool) {
             true => dims_opt(p, ty),
             false => type_dims_opt(p, ty),
         };
+        requires_dimensions(p, &ty, "ReferenceType");
         let restricted = match (restricted, &ty) {
             (Some((name, release, range)), ty) if p.ecj && ty.kind() == ARRAY_TYPE => Some((
                 name,
@@ -472,9 +486,10 @@ pub(crate) fn type_parameters(p: &mut Parser<'_>) {
 
 fn type_bound(p: &mut Parser<'_>) -> bool {
     let err_start = p.errors.len();
-    if parse_type(p).is_none() || !p.ecj {
+    let Some(ty) = parse_type(p).filter(|_| p.ecj) else {
         return false;
-    }
+    };
+    requires_dimensions(p, &ty, "ArrayType");
     p.errors[err_start..]
         .iter()
         .any(|(_, error)| fused_diamond_error(error))

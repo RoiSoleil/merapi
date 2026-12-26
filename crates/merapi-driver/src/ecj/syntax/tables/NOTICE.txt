@@ -1,4 +1,4 @@
-The files parser1.rsc to parser21.rsc and readableNames.props in this directory
+The files parser1.rsc to parser24.rsc and readableNames.props in this directory
 come unmodified from the Eclipse Compiler for Java (ECJ), package
 org.eclipse.jdt.internal.compiler.parser of org.eclipse.jdt.core.compiler.batch
 (https://github.com/eclipse-jdt/eclipse.jdt.core).

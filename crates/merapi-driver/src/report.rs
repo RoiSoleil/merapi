@@ -515,6 +515,14 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         true
     }
 
+    fn repeated(&self, d: &Diagnostic) -> bool {
+        let file = |d: &Diagnostic| d.primary.as_ref().map(|l| l.span.file);
+        crate::ecj::syntax::repeated(d)
+            && self.ecj_buffered_errors().iter().any(|(other, _)| {
+                other.key.ecj.starts_with("Syntax error") && file(other) == file(d)
+            })
+    }
+
     pub fn emit(&mut self, diagnostics: &[Diagnostic]) {
         if let Some(buffer) = &mut self.buffer {
             buffer.extend_from_slice(diagnostics);
@@ -541,7 +549,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                     && d.lint
                         .map(lint::category_bit)
                         .is_some_and(|bit| bit != 0 && !self.lint.is_enabled(bit));
-                if !disabled {
+                if !disabled && !self.repeated(d) {
                     let suppressed = self.suppressed_at(d);
                     let tree = d
                         .primary
