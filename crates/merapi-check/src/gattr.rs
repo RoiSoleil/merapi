@@ -459,7 +459,9 @@ impl Attr<'_, '_> {
             }
             if !param_missing
                 && cand.raw_site.is_none()
-                && (!unchecked.is_empty() || cand.unchecked_targs)
+                && (!unchecked.is_empty()
+                    || cand.unchecked_targs
+                    || self.ecj_unchecked_bounds(cand))
                 && let Some(m) = cand.method
                 && let Some(info) = self.model().method(m)
                 && !info.type_params.is_empty()
@@ -467,6 +469,7 @@ impl Attr<'_, '_> {
                 let short = crate::unused::Short(self.model());
                 let ctor = cand.name.as_str() == "<init>";
                 let parameterized_alloc = ctor
+                    && !unchecked.is_empty()
                     && site.is_some_and(
                         |s| matches!(s, Type::Class(c) if !c.args.is_empty() && c.class == m.class),
                     );

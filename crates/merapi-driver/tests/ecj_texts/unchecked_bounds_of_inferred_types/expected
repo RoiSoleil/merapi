@@ -1,0 +1,78 @@
+true
+----------
+1. WARNING in A.java (at line 3)
+	static Object f(Class<? extends Enum> c, String s) { return Enum.valueOf(c, s); }
+	                                ^^^^
+Enum is a raw type. References to generic type Enum<E> should be parameterized
+----------
+2. WARNING in A.java (at line 3)
+	static Object f(Class<? extends Enum> c, String s) { return Enum.valueOf(c, s); }
+	                                                            ^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked invocation valueOf(Class<capture#1-of ? extends Enum>, String) of the generic method valueOf(Class<T>, String) of type Enum
+----------
+3. WARNING in A.java (at line 5)
+	A() { this(HashSet.class); }
+	      ^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked invocation A(Class<HashSet>) of the generic constructor A(Class<S>) of type A<P>
+----------
+4. WARNING in A.java (at line 6)
+	static Object n() { return new A<String>(HashSet.class); }
+	                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked invocation A(Class<HashSet>) of the generic constructor A(Class<S>) of type A<String>
+----------
+5. WARNING in A.java (at line 7)
+	<S extends Set<P>> void q(Class<S> c) { q(HashSet.class); this.q(TreeSet.class); }
+	                                        ^^^^^^^^^^^^^^^^
+Type safety: Unchecked invocation q(Class<HashSet>) of the generic method q(Class<S>) of type A<P>
+----------
+6. WARNING in A.java (at line 7)
+	<S extends Set<P>> void q(Class<S> c) { q(HashSet.class); this.q(TreeSet.class); }
+	                                                          ^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked invocation q(Class<TreeSet>) of the generic method q(Class<S>) of type A<P>
+----------
+7. WARNING in A.java (at line 8)
+	static class C1 implements Comparable { public int compareTo(Object o) { return 0; } }
+	                           ^^^^^^^^^^
+Comparable is a raw type. References to generic type Comparable<T> should be parameterized
+----------
+8. WARNING in A.java (at line 12)
+	Collections.sort(a); Collections.sort(b); Collections.sort(c); Collections.sort(d);
+	^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked invocation sort(List<A.C1>) of the generic method sort(List<T>) of type Collections
+----------
+9. WARNING in A.java (at line 13)
+	C1 m = Collections.max(a); C3 n = Collections.max(c); Arrays.asList(HashSet.class, TreeSet.class);
+	   ^
+The value of the local variable m is not used
+----------
+10. WARNING in A.java (at line 13)
+	C1 m = Collections.max(a); C3 n = Collections.max(c); Arrays.asList(HashSet.class, TreeSet.class);
+	       ^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked invocation max(List<A.C1>) of the generic method max(Collection<? extends T>) of type Collections
+----------
+11. WARNING in A.java (at line 13)
+	C1 m = Collections.max(a); C3 n = Collections.max(c); Arrays.asList(HashSet.class, TreeSet.class);
+	                              ^
+The value of the local variable n is not used
+----------
+12. WARNING in A.java (at line 17)
+	B() { super(HashSet.class); }
+	      ^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked invocation A(Class<HashSet>) of the generic constructor A(Class<S>) of type A<T>
+----------
+13. WARNING in A.java (at line 19)
+	void p(C1 x, C2 y, C3 z) { o(x); o(y); o(z); o("a"); o(1); C1 v = o(x); }
+	                           ^^^^
+Type safety: Unchecked invocation o(A.C1) of the generic method o(U) of type A.B<T>
+----------
+14. WARNING in A.java (at line 19)
+	void p(C1 x, C2 y, C3 z) { o(x); o(y); o(z); o("a"); o(1); C1 v = o(x); }
+	                                                              ^
+The value of the local variable v is not used
+----------
+15. WARNING in A.java (at line 19)
+	void p(C1 x, C2 y, C3 z) { o(x); o(y); o(z); o("a"); o(1); C1 v = o(x); }
+	                                                                  ^^^^
+Type safety: Unchecked invocation o(A.C1) of the generic method o(U) of type A.B<T>
+----------
+15 problems (15 warnings)

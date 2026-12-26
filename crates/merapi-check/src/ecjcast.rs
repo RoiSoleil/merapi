@@ -1,5 +1,5 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{ClassId, MethodId, ModuleId, PrimitiveType, Type, Wildcard};
+use merapi_model::{ClassId, MethodId, ModuleId, PrimitiveType, Type, TypeVarId, Wildcard};
 use merapi_span::{Span, TextSize};
 use merapi_syntax::SyntaxKind::{self, *};
 use merapi_syntax::SyntaxNode;
@@ -290,6 +290,40 @@ fn first_variable(e: &Expr) -> &Expr {
 }
 
 impl Attr<'_, '_> {
+    pub(crate) fn ecj_unchecked_bounds(&self, cand: &Cand) -> bool {
+        fn bind<'t>(declared: &Type, actual: &'t Type, found: &mut Vec<(TypeVarId, &'t Type)>) {
+            match (declared, actual) {
+                (Type::TypeVar(v), actual) => found.push((*v, actual)),
+                (Type::Array(d), Type::Array(a)) => bind(d, a, found),
+                (Type::Wildcard(d), Type::Wildcard(a)) => match (&**d, &**a) {
+                    (Wildcard::Extends(d), Wildcard::Extends(a))
+                    | (Wildcard::Super(d), Wildcard::Super(a)) => bind(d, a, found),
+                    _ => {}
+                },
+                (Type::Class(d), Type::Class(a)) if d.class == a.class => {
+                    for (d, a) in d.args.iter().zip(a.args.iter()) {
+                        bind(d, a, found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(info) = cand.method.and_then(|m| self.model().method(m)) else {
+            return false;
+        };
+        let mut found = Vec::new();
+        for (declared, actual) in info.params.iter().zip(cand.params.iter()) {
+            bind(declared, actual, &mut found);
+        }
+        found.iter().any(|(v, actual)| {
+            info.type_params.contains(v)
+                && self.model().type_var_info(*v).is_some_and(|var| {
+                    let mut bounds = var.bounds();
+                    bounds.any(|bound| self.is_unchecked_conversion(actual, bound))
+                })
+        })
+    }
+
     pub(crate) fn ecj_forced_to_be_raw(&self, e: &Expr, node: &SyntaxNode) -> bool {
         self.cx.sources.options.ecj.avoidable_generics_only
             && !matches!(node.kind(), merapi_syntax::SyntaxKind::CAST_EXPR)
