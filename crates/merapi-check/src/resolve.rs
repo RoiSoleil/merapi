@@ -3926,11 +3926,11 @@ impl Attr<'_, '_> {
                     _ => true,
                 };
         }
-        if m2.params.len() == k + 1 {
-            ok && subtype(m1, m2, k)
-        } else {
-            ok
-        }
+        let length = match ecj {
+            true => k + usize::from(m2.params.len() == k + 1),
+            false => m1.params.len().max(m2.params.len()),
+        };
+        ok && (k..length).all(|i| subtype(m1, m2, i))
     }
 
     pub fn select(&self, cands: &[Cand], args: &[Expr]) -> Selection {

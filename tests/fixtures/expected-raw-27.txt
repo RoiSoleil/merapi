@@ -1352,6 +1352,7 @@ errors/var-decl-not-allowed
 errors/var-lambda-parameter-release8
 errors/var-top-level-pattern
 errors/var-upward-recursive-capture
+errors/varargs-longer-signature
 errors/void-array-parameter
 errors/void-expressions
 errors/void-parameters
