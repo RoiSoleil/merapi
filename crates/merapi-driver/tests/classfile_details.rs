@@ -329,6 +329,16 @@ fn lines_of_references_made_lambdas_match_javac() {
 }
 
 #[test]
+fn lines_of_lowered_code_match_javac() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("source_lines");
+    for jdk in jdk::discover().into_iter().filter(|jdk| jdk.feature >= 21) {
+        let _work = compare_details(&jdk, &fixture, &[]);
+    }
+}
+
+#[test]
 fn bound_method_references_match_javac() {
     compare_with_every_jdk("bound_mrefs");
 }

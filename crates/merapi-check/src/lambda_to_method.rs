@@ -43,6 +43,18 @@ struct Ctx<'v> {
     source_types: FxHashMap<LocalId, Type>,
 }
 
+fn lowered_start(e: &Expr, javac: u32) -> Option<TextSize> {
+    let mut e = e;
+    loop {
+        match &e.kind {
+            ExprKind::CheckCast(inner) => return (!inner.is_parenthesized()).then_some(e.pos),
+            ExprKind::Let { .. } => return (javac < LET_START_SINCE).then_some(e.pos),
+            _ if e.is_parenthesized() => return None,
+            _ => e = e.leading()?,
+        }
+    }
+}
+
 impl Ctx<'_> {
     fn source_type(&self, local: LocalId) -> Type {
         self.source_types
@@ -638,8 +650,14 @@ impl<'t, 'a> Lowering<'t, 'a> {
         }
         let mut body = l.body;
         if l.expression
-            && let Some(s) = body.stmts.first()
+            && let Some(s) = body.stmts.first_mut()
         {
+            if let StmtKind::Return(Some(value)) = &s.kind
+                && !l.from_method_ref
+                && let Some(start) = lowered_start(value, self.javac)
+            {
+                s.pos = start;
+            }
             body.end = s.pos;
         }
         {
@@ -883,6 +901,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
     }
 }
 
+const LET_START_SINCE: u32 = 28;
 const POST_ORDER_NAMES_BEFORE: u32 = 24;
 const SYNTHETIC_LAMBDA_LOCALS_SINCE: u32 = 27;
 const LOWERED_LOCALS: [&str; 6] = ["arr$", "len$", "i$", "t$", "x2", "rec$"];
