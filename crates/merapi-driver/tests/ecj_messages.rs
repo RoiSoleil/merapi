@@ -27801,3 +27801,18 @@ fn deep_erroneous_nesting_ends_quickly() {
         }
     }
 }
+
+#[test]
+fn misplaced_types_do_not_show_an_internal_message() {
+    let source = "class T {\n  static final String S = \"\" + 1 + { + 2;\n  static void m(String[] a) { }\n}\n";
+    for release in ["8", "11", "21"] {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", release]) else {
+            return;
+        };
+        assert!(!lines.is_empty());
+        assert!(
+            !lines.iter().any(|line| line.contains("not implemented")),
+            "{lines:?}"
+        );
+    }
+}

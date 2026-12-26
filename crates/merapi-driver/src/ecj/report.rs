@@ -171,6 +171,20 @@ fn is_static(method: &merapi_syntax::SyntaxNode) -> bool {
     tokens.any(|t| t.kind() == STATIC_KW)
 }
 
+fn drop_unimplemented(all: &mut Vec<Diagnostic>) {
+    let internal = |d: &Diagnostic| d.key == merapi_diag::messages::NOT_IMPLEMENTED;
+    let file = |d: &Diagnostic| d.primary.as_ref().map(|label| label.span.file);
+    if !all.iter().any(internal) {
+        return;
+    }
+    let explained: Vec<_> = all
+        .iter()
+        .filter(|d| d.severity == merapi_diag::Severity::Error && !internal(d))
+        .map(file)
+        .collect();
+    all.retain(|d| !internal(d) || !explained.contains(&file(d)));
+}
+
 impl EcjReport {
     pub fn new(config: Arc<Config>) -> EcjReport {
         EcjReport {
@@ -501,6 +515,7 @@ impl EcjReport {
         self.report_unused_suppressions();
         let mut all = std::mem::take(&mut self.buffered);
         let _ = std::mem::take(&mut self.buffered_mandatory);
+        drop_unimplemented(&mut all);
         let modules_first = self.config.compliance_level() >= 9;
         let rank = |d: &Diagnostic| {
             match d.primary.as_ref() {
