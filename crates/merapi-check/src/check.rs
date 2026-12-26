@@ -993,11 +993,13 @@ impl<'a> ClassCx<'a> {
         };
         let stimpl = self.implementation(other, st);
         if self.is_interface_class(other.owner) {
-            if self.direct_interfaces(self.class).contains(&other.owner) {
-                false
-            } else {
-                stimpl.is_some()
-            }
+            let generic = |c| {
+                self.model
+                    .complete(c)
+                    .is_ok_and(|i| !i.type_params.is_empty())
+            };
+            let listed = self.direct_interfaces(self.class).contains(&other.owner);
+            stimpl.is_some() && !(listed && !generic(other.owner))
         } else {
             !stimpl.is_some_and(|i| i.owner == other.owner && std::ptr::eq(i.info, other.info))
         }

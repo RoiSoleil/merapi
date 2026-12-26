@@ -1388,6 +1388,7 @@ lints/classfile-todo-order-shared
 lints/completion-order-annotations-permits
 lints/dangling-interface-header
 lints/deprecated-enum-constants
+lints/deprecated-override-generic-interface
 lints/deprecation-method-type-var-shadow
 lints/deprecation-parameterized-qualifier
 lints/deprecation-qualifier-type-args
