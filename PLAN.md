@@ -228,6 +228,11 @@ Known gaps of `ecj` mode: a call without a target type is refused like javac whe
 
 Still refused by mistake in `ecj` mode: `run(() -> { new Object() { { throw new IOException(); } }; })` with `<E extends Exception> void run(Runner<E> r) throws E`. ECJ infers `E` from the initializers of the anonymous classes of the lambda, Merapi from its statements only ([anon-init-lambda-inference](tests/fixtures/errors/anon-init-lambda-inference)).
 
+ECJ behaviors that depend on the order and are not replicated in `ecj` mode:
+
+- `SwitchStatement.unenumeratedConstants` returns a `HashSet` of bindings without `hashCode`, so the order of the missing enum constants changes between runs. Merapi keeps the declaration order.
+- `new DataInputStream(in).readInt()` with a parameter `in` is a resource leak for ECJ only while the hierarchy of the wrapper is not resolved yet (`AllocationExpression.analyseCode` reads `BitWrapperCloseable` too early). An earlier use of the class hides it. Merapi never reports it (`wrapped_parameters_without_owning`).
+
 Compatibility checks to retain from earlier triage: type annotations in method bodies (method-reference lowering, intersection casts, nested array dimensions), pre-10 uses of `var`, `LocalVariableTable` and `LineNumberTable` ranges, boxed postfix operations on qualified `super` fields and the order of `sun.proprietary` warnings. Track ECJ diagnostics separately from [bytecode comparisons](docs/ecj-mode.md).
 
 Milestones overlap: once M1 lands, front-end, type system, codegen and test corpora progress in parallel worktrees.
