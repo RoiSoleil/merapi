@@ -2822,16 +2822,14 @@ fn attempt(
             .zip(ecj_warnings)
             .map(Some)
             .collect();
-        let schedule = if options.ecj.is_none() {
+        let mut schedule = if options.ecj.is_none() {
             let classes: Vec<usize> = results
                 .iter()
                 .map(|r| r.as_ref().map_or(usize::MAX, |(((i, _), _), _)| *i))
                 .collect();
-            javac_schedule(&model, &sources_db, &classes)
+            Schedule::new(&model, &sources_db, &classes)
         } else {
-            (0..results.len())
-                .flat_map(|k| [(k, true), (k, false)])
-                .collect()
+            Schedule::in_order(&model, &sources_db, results.len())
         };
         let debug = debug_info(options);
         let opts = CodegenOptions {
@@ -2849,13 +2847,36 @@ fn attempt(
             && sources_db
                 .binary_flat_names
                 .load(std::sync::atomic::Ordering::Relaxed);
+        let silent = !reporter.holds_warnings()
+            && deferred_lints.is_empty()
+            && results.iter().flatten().all(|(((_, a), flow), _)| {
+                let flow = flow.iter().flat_map(|(flow, warn)| flow.iter().chain(warn));
+                !a.diagnostics
+                    .iter()
+                    .chain(&a.annotate_diagnostics)
+                    .chain(&a.validate_diagnostics)
+                    .chain(&a.signature_diagnostics)
+                    .chain(flow)
+                    .any(|d| is_shown(&sources_db, d))
+            });
         let mut lowered: Vec<Vec<Diagnostic>> = vec![Vec::new(); results.len()];
         let pending_bad = late_bad_sources.len();
-        for (k, attr_part) in schedule {
+        let mut generated_units: Vec<(usize, Vec<merapi_check::ir::ClassUnit>)> = Vec::new();
+        while let Some((k, attr_part)) = schedule.next(|| {
+            silent
+                || stop(
+                    CompileState::TransTypes,
+                    reporter.error_count() + pending_bad,
+                )
+        }) {
             if !attr_part {
                 let Some((((i, a), flow), ecj)) = results[k].take() else {
                     continue;
                 };
+                if let Some(node) = sources_db.class_node(i) {
+                    let file = sources_db.files[sources_db.classes()[i].file].file;
+                    reporter.attributed(file, node.text_range());
+                }
                 let lower = std::mem::take(&mut lowered[k]);
                 if (options.ecj.is_some()
                     || !stop(CompileState::Flow, reporter.error_count() + pending_bad))
@@ -2969,7 +2990,7 @@ fn attempt(
                             );
                         }
                     }
-                    todo.extend(units);
+                    generated_units.push((schedule.positions[k], units));
                 }
                 continue;
             }
@@ -3043,12 +3064,12 @@ fn attempt(
             } else {
                 reporter.emit(&diagnostics);
             }
-            if let Some(node) = sources_db.class_node(i) {
-                let file = sources_db.files[sources_db.classes()[i].file].file;
-                reporter.attributed(file, node.text_range());
-                attributed_files.insert(file);
+            if sources_db.class_node(i).is_some() {
+                attributed_files.insert(sources_db.files[sources_db.classes()[i].file].file);
             }
         }
+        generated_units.sort_by_key(|(position, _)| *position);
+        todo.extend(generated_units.into_iter().flat_map(|(_, units)| units));
         if ecj_unused_private && let Some((index, tainted)) = &use_index {
             for file_index in 0..sources_db.files.len() {
                 if attributed_files.contains(&sources_db.files[file_index].file) {
@@ -3658,60 +3679,202 @@ fn canonical_absolute(absolute: PathBuf) -> PathBuf {
     }
 }
 
-fn javac_schedule(
-    model: &merapi_model::Model,
-    sources: &merapi_check::Sources,
-    classes: &[usize],
-) -> Vec<(usize, bool)> {
-    let defers_lints = sources.options.javac <= 25;
-    let pos: FxHashMap<usize, usize> = classes.iter().enumerate().map(|(k, &i)| (i, k)).collect();
-    let rank: FxHashMap<usize, usize> = merapi_check::javac_todo_order(model, sources)
-        .into_iter()
-        .enumerate()
-        .map(|(r, i)| (i, r))
-        .collect();
-    let mut envs: Vec<usize> = (0..classes.len()).collect();
-    envs.sort_by_key(|&k| {
-        let i = classes[k];
-        let kind = sources.classes().get(i).map(|c| c.node.kind);
-        if defers_lints
-            && matches!(
-                kind,
-                Some(
-                    merapi_syntax::SyntaxKind::PACKAGE_DECL
-                        | merapi_syntax::SyntaxKind::MODULE_DECL
-                )
-            )
-        {
-            return (false, i);
+fn is_shown(sources: &merapi_check::Sources, d: &Diagnostic) -> bool {
+    d.severity == merapi_diag::Severity::Error
+        || d.lint.is_none_or(|category| {
+            sources.options.lints & merapi_check::lint::category_bit(category) != 0
+        })
+}
+
+enum Step {
+    Attribute(usize),
+    Flow(usize),
+    Desugar(usize),
+    Depend(usize),
+}
+
+struct Schedule<'a> {
+    model: &'a merapi_model::Model,
+    sources: &'a merapi_check::Sources,
+    classes: Vec<usize>,
+    pos: FxHashMap<usize, usize>,
+    envs: Vec<usize>,
+    positions: Vec<usize>,
+    next_env: usize,
+    supers_done: Vec<bool>,
+    attributed: Vec<bool>,
+    flowed: Vec<bool>,
+    steps: Vec<Step>,
+    trees: Vec<Vec<usize>>,
+}
+
+impl<'a> Schedule<'a> {
+    fn in_order(
+        model: &'a merapi_model::Model,
+        sources: &'a merapi_check::Sources,
+        count: usize,
+    ) -> Schedule<'a> {
+        Schedule {
+            model,
+            sources,
+            classes: Vec::new(),
+            pos: FxHashMap::default(),
+            envs: (0..count).collect(),
+            positions: (0..count).collect(),
+            next_env: 0,
+            supers_done: Vec::new(),
+            attributed: vec![false; count],
+            flowed: vec![false; count],
+            steps: Vec::new(),
+            trees: Vec::new(),
         }
-        let package_info = kind == Some(merapi_syntax::SyntaxKind::PACKAGE_DECL);
-        (!package_info, rank.get(&i).copied().unwrap_or(usize::MAX))
-    });
-    let mut schedule = Vec::with_capacity(classes.len() * 2);
-    let mut supers_done = vec![false; sources.classes().len()];
-    let mut attributed = vec![false; classes.len()];
-    for k in envs {
-        if let Some(&i) = classes.get(k)
-            && i < supers_done.len()
+    }
+
+    fn new(
+        model: &'a merapi_model::Model,
+        sources: &'a merapi_check::Sources,
+        classes: &[usize],
+    ) -> Schedule<'a> {
+        let defers_lints = sources.options.javac <= 25;
+        let rank: FxHashMap<usize, usize> = merapi_check::javac_todo_order(model, sources)
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(r, i)| (i, r))
+            .collect();
+        let mut schedule = Schedule::in_order(model, sources, classes.len());
+        schedule.envs.sort_by_key(|&k| {
+            let i = classes[k];
+            let kind = sources.classes().get(i).map(|c| c.node.kind);
+            if defers_lints
+                && matches!(
+                    kind,
+                    Some(
+                        merapi_syntax::SyntaxKind::PACKAGE_DECL
+                            | merapi_syntax::SyntaxKind::MODULE_DECL
+                    )
+                )
+            {
+                return (false, i);
+            }
+            let package_info = kind == Some(merapi_syntax::SyntaxKind::PACKAGE_DECL);
+            (!package_info, rank.get(&i).copied().unwrap_or(usize::MAX))
+        });
+        for (position, &k) in schedule.envs.iter().enumerate() {
+            schedule.positions[k] = position;
+        }
+        schedule.pos = classes.iter().enumerate().map(|(k, &i)| (i, k)).collect();
+        schedule.classes = classes.to_vec();
+        schedule.supers_done = vec![false; sources.classes().len()];
+        schedule
+    }
+
+    fn next(&mut self, mut stopped: impl FnMut() -> bool) -> Option<(usize, bool)> {
+        loop {
+            match self.steps.pop() {
+                Some(Step::Attribute(k)) => return Some((k, true)),
+                Some(Step::Flow(k)) => {
+                    self.flowed[k] = true;
+                    return Some((k, false));
+                }
+                Some(Step::Depend(k)) => {
+                    if !self.flowed[k] {
+                        self.push_env(k);
+                    }
+                }
+                Some(Step::Desugar(k)) => {
+                    if !stopped() {
+                        let dependencies = self.dependencies(k);
+                        let steps = dependencies.into_iter().rev().map(Step::Depend);
+                        self.steps.extend(steps);
+                    }
+                }
+                None => {
+                    let k = *self.envs.get(self.next_env)?;
+                    self.next_env += 1;
+                    if !self.flowed[k] {
+                        self.push_env(k);
+                    }
+                }
+            }
+        }
+    }
+
+    fn push_env(&mut self, k: usize) {
+        let mut attributed = Vec::new();
+        if let Some(&i) = self.classes.get(k)
+            && i < self.supers_done.len()
         {
             attrib_class_order(
-                model,
-                sources,
+                self.model,
+                self.sources,
                 i,
-                &pos,
-                &mut supers_done,
+                &self.pos,
+                &mut self.supers_done,
+                &mut self.attributed,
                 &mut attributed,
-                &mut schedule,
             );
+            self.steps.push(Step::Desugar(k));
         }
-        if !attributed[k] {
-            attributed[k] = true;
-            schedule.push((k, true));
+        if !self.attributed[k] {
+            self.attributed[k] = true;
+            attributed.push(k);
         }
-        schedule.push((k, false));
+        self.steps.push(Step::Flow(k));
+        self.steps
+            .extend(attributed.into_iter().rev().map(Step::Attribute));
     }
-    schedule
+
+    fn top(&self, mut class: usize) -> usize {
+        while let Some(outer) = self.sources.classes()[class].outer {
+            class = outer;
+        }
+        class
+    }
+
+    fn dependencies(&mut self, k: usize) -> Vec<usize> {
+        if self.trees.is_empty() {
+            self.trees = vec![Vec::new(); self.classes.len()];
+            for class in 0..self.sources.classes().len() {
+                if let Some(&k) = self.pos.get(&self.top(class)) {
+                    self.trees[k].push(class);
+                }
+            }
+            for tree in &mut self.trees {
+                tree.sort_by_key(|&c| self.sources.classes()[c].node.range.start());
+            }
+        }
+        let mut found = Vec::new();
+        self.scan_nested(k, k, &mut found);
+        found
+    }
+
+    fn scan_nested(&self, tree: usize, env: usize, found: &mut Vec<usize>) {
+        for &class in &self.trees[tree] {
+            let mut current = self.sources.classes()[class].id;
+            while let Some(sup) = self
+                .model
+                .complete(current)
+                .ok()
+                .and_then(|info| info.superclass_id())
+            {
+                current = sup;
+                let Some(k) = self
+                    .sources
+                    .class_index(sup)
+                    .and_then(|i| self.pos.get(&self.top(i)).copied())
+                    .filter(|&k| k != env)
+                else {
+                    continue;
+                };
+                if !found.contains(&k) {
+                    found.push(k);
+                    self.scan_nested(k, env, found);
+                }
+                break;
+            }
+        }
+    }
 }
 
 fn javac_read_units(
@@ -3727,7 +3890,8 @@ fn javac_read_units(
         .collect();
     let mut rank = vec![u32::MAX; count];
     let mut next = 0u32;
-    for (k, attr_part) in javac_schedule(model, sources, &tops) {
+    let mut schedule = Schedule::new(model, sources, &tops);
+    while let Some((k, attr_part)) = schedule.next(|| true) {
         if attr_part
             && let Some(&i) = tops.get(k)
             && rank[i] == u32::MAX
@@ -3757,7 +3921,7 @@ fn attrib_class_order(
     pos: &FxHashMap<usize, usize>,
     supers_done: &mut [bool],
     attributed: &mut [bool],
-    schedule: &mut Vec<(usize, bool)>,
+    schedule: &mut Vec<usize>,
 ) {
     let entry = &sources.classes()[class];
     if !supers_done[class] {
@@ -3793,7 +3957,7 @@ fn attrib_class_order(
         && !attributed[k]
     {
         attributed[k] = true;
-        schedule.push((k, true));
+        schedule.push(k);
     }
 }
 

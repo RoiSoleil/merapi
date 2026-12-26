@@ -1477,6 +1477,7 @@ lints/source8-internal-api
 lints/strictfp-classes
 lints/sun-proprietary
 lints/sun-proprietary-release
+lints/superclass-flow-order
 lints/suppress
 lints/suppress-notes
 lints/text-block-unicode-whitespace

@@ -215,6 +215,7 @@ struct Declarations {
     files: FxHashMap<FileId, Vec<Declaration>>,
     ready: Vec<(usize, Diagnostic)>,
     held: usize,
+    waiting_files: FxHashMap<FileId, usize>,
 }
 
 impl Declarations {
@@ -274,14 +275,27 @@ impl Declarations {
 
     fn hold(&mut self, (file, i): (FileId, usize), order: usize, d: Diagnostic) {
         if let Some(decls) = self.files.get_mut(&file) {
+            self.waiting_files.entry(file).or_insert(order);
             decls[i].waiting.push((order, d));
         }
     }
 
     fn take_ready(&mut self) -> Vec<(usize, Diagnostic)> {
         let mut ready = std::mem::take(&mut self.ready);
-        ready.sort_unstable_by_key(|(order, _)| *order);
+        ready.sort_by_cached_key(|(order, d)| {
+            let file = d.primary.as_ref().map(|label| label.span.file);
+            let first = file.and_then(|file| self.waiting_files.get(&file));
+            (first.copied(), *order)
+        });
         ready
+    }
+
+    fn forget_flushed_files(&mut self) {
+        let files = &self.files;
+        self.waiting_files.retain(|file, _| {
+            let decls = files.get(file);
+            decls.is_some_and(|decls| decls.iter().any(|decl| !decl.waiting.is_empty()))
+        });
     }
 }
 
@@ -495,13 +509,22 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             .map(|i| (file, i))
     }
 
+    pub fn holds_warnings(&self) -> bool {
+        self.decls.held != 0
+    }
+
     fn flush_pending(&mut self) {
-        for (order, d) in self.decls.take_ready() {
+        let ready = self.decls.take_ready();
+        if ready.is_empty() {
+            return;
+        }
+        for (order, d) in ready {
             match self.awaited_lint(&d) {
                 Some(decl) => self.decls.hold(decl, order, d),
                 None => self.mapped_warning(&d),
             }
         }
+        self.decls.forget_flushed_files();
     }
 
     pub fn flush(&mut self) {
@@ -1184,7 +1207,7 @@ mod tests {
         decls.set(ranges.clone());
         let mut model: Vec<(FileId, TextRange, bool)> =
             ranges.iter().map(|&(f, r)| (f, r, false)).collect();
-        let mut pending: Vec<(FileId, TextSize, String)> = Vec::new();
+        let mut pending: Vec<(FileId, Vec<(TextSize, String)>)> = Vec::new();
         let (mut expected, mut actual) = (Vec::new(), Vec::new());
         for step in 0..200 {
             if step == 199 {
@@ -1208,7 +1231,10 @@ mod tests {
                 let (file, at) = (files[next(3) as usize], TextSize::from(next(60)));
                 let id = step.to_string();
                 if waits(&model, file, at) {
-                    pending.push((file, at, id.clone()));
+                    match pending.iter_mut().find(|(f, _)| *f == file) {
+                        Some((_, waiting)) => waiting.push((at, id.clone())),
+                        None => pending.push((file, vec![(at, id.clone())])),
+                    }
                 } else {
                     expected.push(id.clone());
                 }
@@ -1224,13 +1250,16 @@ mod tests {
                     None => actual.push(id),
                 }
             } else {
-                for (file, at, id) in std::mem::take(&mut pending) {
-                    if waits(&model, file, at) {
-                        pending.push((file, at, id));
-                    } else {
-                        expected.push(id);
-                    }
+                for (file, waiting) in &mut pending {
+                    waiting.retain(|(at, id)| {
+                        let kept = waits(&model, *file, *at);
+                        if !kept {
+                            expected.push(id.clone());
+                        }
+                        kept
+                    });
                 }
+                pending.retain(|(_, waiting)| !waiting.is_empty());
                 for (order, d) in decls.take_ready() {
                     let span = d.primary.as_ref().unwrap().span;
                     match decls.unattributed_at(span.file, span.range.start()) {
@@ -1238,13 +1267,14 @@ mod tests {
                         None => actual.push(d.args[0].clone()),
                     }
                 }
+                decls.forget_flushed_files();
             }
         }
         (expected, actual)
     }
 
     #[test]
-    fn declarations_release_warnings_like_a_full_replay() {
+    fn declarations_release_warnings_like_a_replay_by_file() {
         for seed in 1..=500 {
             let (expected, actual) = declaration_scenario(seed);
             assert_eq!(expected, actual, "seed {seed}");

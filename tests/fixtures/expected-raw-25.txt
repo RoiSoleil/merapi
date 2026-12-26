@@ -1477,6 +1477,7 @@ lints/source-no-bootclasspath-target
 lints/source-no-system-modules-target
 lints/source8-internal-api
 lints/strictfp-classes
+lints/superclass-flow-order
 lints/suppress
 lints/suppress-notes
 lints/text-block-unicode-whitespace
