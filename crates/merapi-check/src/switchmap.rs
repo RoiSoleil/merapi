@@ -362,6 +362,7 @@ impl Sources {
             annotations: Default::default(),
             module: None,
             final_assigns: Vec::new(),
+            init_return: None,
         })
     }
 }

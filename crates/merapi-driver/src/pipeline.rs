@@ -3216,6 +3216,13 @@ fn attempt(
         nests
             .par_iter_mut()
             .for_each(|units| merapi_check::private_access(&model, units, major_version, jdk));
+        merapi_check::init_return::place_returns(
+            &mut nests,
+            &sources_db,
+            &model,
+            jdk,
+            options.ecj.is_some(),
+        );
         let mut todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
         if options.ecj.is_none() {
             let conflicts = merapi_check::lower::synthetic_conflicts(&types, &todo);

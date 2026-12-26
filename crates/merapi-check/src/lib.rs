@@ -27,6 +27,7 @@ mod gattr;
 pub mod generics;
 mod identity;
 mod infer;
+pub mod init_return;
 pub mod ir;
 pub mod jstring;
 mod lambda;

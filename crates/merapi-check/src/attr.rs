@@ -4260,6 +4260,7 @@ pub fn attribute_with<'a>(
         annotations,
         module,
         final_assigns: cx.final_assigns.take(),
+        init_return: None,
     };
     if sources.options.javac >= 22 {
         diagnostics.extend(crate::check::super_init_calls(

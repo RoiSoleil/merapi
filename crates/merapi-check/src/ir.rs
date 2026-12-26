@@ -953,6 +953,7 @@ pub struct ClassUnit {
     pub annotations: crate::annotate::ClassAnnotations,
     pub module: Option<Box<ModuleDirectives>>,
     pub final_assigns: Vec<(LocalId, TextSize, TextSize)>,
+    pub init_return: Option<TextSize>,
 }
 
 #[derive(Clone, Debug)]

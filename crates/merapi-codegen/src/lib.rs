@@ -103,6 +103,7 @@ fn init_code_end(unit: &ClassUnit, opts: &CodegenOptions) -> Option<TextSize> {
             Initializer::Block { .. } => None,
         })
         .or(unit.uses_assert.then_some(unit.start_pos))
+        .or(unit.init_return)
 }
 
 fn last_init_end(unit: &ClassUnit) -> Option<TextSize> {
