@@ -577,6 +577,8 @@ impl EcjReport {
                     0
                 } else if d.lint == Some("rawtypes") {
                     1
+                } else if d.key == merapi_check::ecj_messages::MISSING_DEFAULT_CASE {
+                    3
                 } else {
                     2
                 },
@@ -584,7 +586,10 @@ impl EcjReport {
             None => (1, 1, None, 0, 1, 2, 1, 1),
         }
         };
-        let max = self.config.max_problems.unwrap_or(100);
+        let max = self.config.max_problems.unwrap_or_else(|| {
+            let per_unit = "org.eclipse.jdt.core.compiler.maxProblemPerUnit";
+            self.config.get(per_unit).trim().parse().unwrap_or(100)
+        });
         let file = |d: &Diagnostic| d.primary.as_ref().map(|l| l.span.file);
         let modules = [
             merapi_check::messages::REQUIRED_MODULE_NOT_FOUND,

@@ -1,0 +1,188 @@
+true
+----------
+1. WARNING in Boxes.java (at line 11)
+	first = 1;
+	^^^^^
+The parameter first should not be assigned
+----------
+2. WARNING in Boxes.java (at line 12)
+	(first) += 3;
+	^^^^^^^
+The parameter first should not be assigned
+----------
+3. WARNING in Boxes.java (at line 13)
+	first++;
+	^^^^^
+The parameter first should not be assigned
+----------
+4. WARNING in Boxes.java (at line 14)
+	rest = null;
+	^^^^
+The parameter rest should not be assigned
+----------
+5. WARNING in Boxes.java (at line 16)
+	first = 9;
+	^^^^^
+The parameter first should not be assigned
+----------
+6. WARNING in Boxes.java (at line 19)
+	z = z * 2;
+	^
+The parameter z should not be assigned
+----------
+7. WARNING in Boxes.java (at line 31)
+	count = 1;
+	^^^^^
+Unqualified access to the field Boxes<T>.count 
+----------
+8. WARNING in Boxes.java (at line 33)
+	next.count = shared;
+	^^^^
+Unqualified access to the field Boxes<T>.next 
+----------
+9. WARNING in Boxes.java (at line 34)
+	Runnable r = () -> (count)++;
+	                    ^^^^^
+Unqualified access to the field Boxes<T>.count 
+----------
+10. WARNING in Boxes.java (at line 39)
+	own = count;
+	^^^
+Unqualified access to the field .own 
+----------
+11. WARNING in Boxes.java (at line 39)
+	own = count;
+	      ^^^^^
+Unqualified access to the field Boxes<T>.count 
+----------
+12. WARNING in Boxes.java (at line 45)
+	int x = i;
+	        ^
+The expression of type Integer is unboxed into int
+----------
+13. WARNING in Boxes.java (at line 46)
+	long wide = i;
+	            ^
+The expression of type Integer is unboxed into long
+----------
+14. WARNING in Boxes.java (at line 47)
+	Byte small = 1;
+	             ^
+The expression of type int is boxed into Byte
+----------
+15. WARNING in Boxes.java (at line 48)
+	Short cast = (short) 2;
+	             ^^^^^^^^^
+The expression of type short is boxed into Short
+----------
+16. WARNING in Boxes.java (at line 49)
+	i++;
+	^
+The expression of type Integer is unboxed into int
+----------
+17. WARNING in Boxes.java (at line 49)
+	i++;
+	^^^
+The expression of type int is boxed into Integer
+----------
+18. WARNING in Boxes.java (at line 49)
+	i++;
+	^
+The parameter i should not be assigned
+----------
+19. WARNING in Boxes.java (at line 50)
+	i += 2;
+	^
+The expression of type Integer is unboxed into int
+----------
+20. WARNING in Boxes.java (at line 50)
+	i += 2;
+	^^^^^^
+The expression of type int is boxed into Integer
+----------
+21. WARNING in Boxes.java (at line 50)
+	i += 2;
+	^
+The parameter i should not be assigned
+----------
+22. WARNING in Boxes.java (at line 51)
+	if (b) {
+	    ^
+The expression of type Boolean is unboxed into boolean
+----------
+23. WARNING in Boxes.java (at line 52)
+	x = (i + 1);
+	     ^
+The expression of type Integer is unboxed into int
+----------
+24. WARNING in Boxes.java (at line 54)
+	Integer choice = b ? i : 3;
+	                 ^
+The expression of type Boolean is unboxed into boolean
+----------
+25. WARNING in Boxes.java (at line 54)
+	Integer choice = b ? i : 3;
+	                 ^^^^^^^^^
+The expression of type int is boxed into Integer
+----------
+26. WARNING in Boxes.java (at line 54)
+	Integer choice = b ? i : 3;
+	                     ^
+The expression of type Integer is unboxed into int
+----------
+27. WARNING in Boxes.java (at line 55)
+	list.add(3);
+	         ^
+The expression of type int is boxed into Integer
+----------
+28. WARNING in Boxes.java (at line 57)
+	for (int e : array) { }
+	             ^^^^^
+The expression of type Integer is unboxed into int
+----------
+29. WARNING in Boxes.java (at line 58)
+	for (Object e : ints) { }
+	                ^^^^
+The expression of type int is boxed into Object
+----------
+30. WARNING in Boxes.java (at line 59)
+	switch (c) {
+	        ^
+The expression of type Character is unboxed into int
+----------
+31. WARNING in Boxes.java (at line 62)
+	int unwrapped = (int) o;
+	                      ^
+The expression of type Object is unboxed into int
+----------
+32. WARNING in Boxes.java (at line 63)
+	Object all = Arrays.asList(1, x, i);
+	                           ^
+The expression of type int is boxed into Integer
+----------
+33. WARNING in Boxes.java (at line 63)
+	Object all = Arrays.asList(1, x, i);
+	                              ^
+The expression of type int is boxed into Integer
+----------
+34. WARNING in Boxes.java (at line 64)
+	Supplier<Integer> one = () -> 1;
+	                              ^
+The expression of type int is boxed into Integer
+----------
+35. WARNING in Boxes.java (at line 69)
+	class Numbers extends ArrayList<Integer> implements List<Integer>, Cloneable {
+	                                                    ^^^^
+Redundant superinterface List<Integer> for the type Numbers, already defined by ArrayList<Integer>
+----------
+36. WARNING in Boxes.java (at line 69)
+	class Numbers extends ArrayList<Integer> implements List<Integer>, Cloneable {
+	                                                                   ^^^^^^^^^
+Redundant superinterface Cloneable for the type Numbers, already defined by ArrayList<Integer>
+----------
+37. WARNING in Boxes.java (at line 74)
+	return count;
+	       ^^^^^
+Unqualified access to the field Boxes<String>.count 
+----------
+37 problems (37 warnings)

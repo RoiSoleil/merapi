@@ -566,6 +566,10 @@ pub fn documented_fallthrough(sources: &Sources, file: merapi_span::FileId, pos:
     }) else {
         return false;
     };
+    has_leading_tag(&label, "$FALL-THROUGH$")
+}
+
+pub(crate) fn has_leading_tag(label: &SyntaxNode, tag: &str) -> bool {
     let Some(first) = label.first_token() else {
         return false;
     };
@@ -585,7 +589,7 @@ pub fn documented_fallthrough(sources: &Sources, file: merapi_span::FileId, pos:
                 .unwrap_or(text);
             return rest
                 .trim_start_matches(|c: char| c.is_whitespace())
-                .starts_with("$FALL-THROUGH$");
+                .starts_with(tag);
         }
         tok = t.prev_token();
     }

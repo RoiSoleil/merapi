@@ -343,6 +343,21 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub(crate) fn ecj_implicit_owner_name(&self, owner: ClassId) -> String {
+        let classes = self.cx.sources.classes();
+        let mut around = self.cx.sources.class_index(owner);
+        let anonymous =
+            around.is_some_and(|i| classes[i].kind == crate::enter::NestKind::Anonymous);
+        while let Some(i) = around.filter(|_| anonymous) {
+            let class = &classes[i];
+            if !self.types().type_params(class.id).is_empty() {
+                return String::new();
+            }
+            around = class.outer.filter(|_| class.has_outer_this);
+        }
+        crate::unused::Short(self.model()).short_type(&self.ecj_implicit_owner(owner))
+    }
+
     pub(crate) fn ecj_implicit_owner(&self, owner: ClassId) -> Type {
         let mut c = self.cx.class;
         loop {

@@ -2196,6 +2196,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                             .at(at),
                     );
                 }
+            } else if self.cx.sources.options.ecj.boxing
+                && !iterable_mode
+                && ecj_fallback.is_none()
+                && component.is_primitive() != declared.is_primitive()
+                && let Some(e) = f.iterable()
+            {
+                let key = match component.is_primitive() {
+                    true => crate::ecj_messages::BOXING_CONVERSION,
+                    false => crate::ecj_messages::UNBOXING_CONVERSION,
+                };
+                let range = crate::unused::trimmed_range(e.syntax());
+                let d = Diagnostic::warning(key)
+                    .arg(self.ecj_short_type(component))
+                    .arg(self.ecj_short_type(&declared))
+                    .at(Span::new(self.cx.file, range));
+                self.diags.push(d);
             }
         }
         let var = match &name_tok {

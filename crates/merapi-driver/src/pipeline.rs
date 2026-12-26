@@ -1984,6 +1984,14 @@ fn attempt(
             .iter()
             .any(|k| c.enabled(&format!("org.eclipse.jdt.core.compiler.problem.{k}")))
         });
+        let ecj_analyses = options.ecj.as_ref().map_or_else(Default::default, |c| {
+            let on = |k: &str| c.enabled(&format!("org.eclipse.jdt.core.compiler.problem.{k}"));
+            merapi_check::ecj_analyses::Options {
+                parameter_assignment: on("parameterAssignment"),
+                boxing: on("autoboxing"),
+                redundant_superinterface: on("redundantSuperinterface"),
+            }
+        });
         let entered = merapi_check::enter(
             &model,
             units,
@@ -1995,7 +2003,7 @@ fn attempt(
                 raw_diags: reporter.emitter.raw(),
                 javac: jdk,
                 lints: reporter.lint.enabled,
-                record_uses: ecj_unused_private,
+                record_uses: ecj_unused_private || ecj_analyses.needs_uses(),
                 ecj: options
                     .ecj
                     .as_ref()
@@ -2032,6 +2040,13 @@ fn attempt(
                                 .get(&problem("unavoidableGenericTypeProblems"))
                                 == "disabled",
                             api_leak: c.enabled(&problem("APILeak")),
+                            missing_default: c.enabled(&problem("missingDefaultCase")),
+                            enum_case_despite_default: c
+                                .get(&problem("missingEnumCaseDespiteDefault"))
+                                == "enabled"
+                                && c.enabled(&problem("incompleteEnumSwitch")),
+                            boxing: ecj_analyses.boxing,
+                            unqualified_field: c.enabled(&problem("unqualifiedFieldAccess")),
                             unused_type_arguments: c
                                 .enabled(&problem("unusedTypeArgumentsForMethodInvocation")),
                             deprecation_everywhere: c.get(&problem("deprecationInDeprecatedCode"))
@@ -2838,7 +2853,7 @@ fn attempt(
                     .map(|l| (l.span.file, l.span.range.start())),
             );
         }
-        let ecj_warnings: Vec<Vec<Diagnostic>> = attributed
+        let mut ecj_warnings: Vec<Vec<Diagnostic>> = attributed
             .par_iter()
             .map(|(_, a)| match &use_index {
                 Some((index, tainted)) if ecj_unused_private => {
@@ -2855,6 +2870,25 @@ fn attempt(
                 _ => Vec::new(),
             })
             .collect();
+        let analysed: Vec<Vec<Diagnostic>> = match &use_index {
+            Some((_, tainted)) if ecj_analyses.any() => {
+                let uses = merapi_check::ecj_analyses::Uses::new(&sources_db);
+                attributed
+                    .par_iter()
+                    .map(|(_, a)| {
+                        merapi_check::ecj_analyses::analyse(
+                            &sources_db,
+                            &types,
+                            &a.units,
+                            &uses,
+                            tainted,
+                            ecj_analyses,
+                        )
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         reporter.times.mark("flow");
         let mut attributed_files = FxHashSet::default();
         let mut collected = sources_db.take_ecj_diags();
@@ -2880,6 +2914,9 @@ fn attempt(
                 }
             })
             .collect();
+        for (warnings, found) in ecj_warnings.iter_mut().zip(analysed) {
+            warnings.extend(found);
+        }
         let ecj_warnings: Vec<Vec<Diagnostic>> = ecj_warnings
             .into_iter()
             .zip(dead_code)

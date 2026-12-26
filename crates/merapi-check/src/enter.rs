@@ -302,6 +302,10 @@ pub struct EcjChecks {
     pub avoidable_generics_only: bool,
     pub unnecessary_type_check: bool,
     pub api_leak: bool,
+    pub missing_default: bool,
+    pub enum_case_despite_default: bool,
+    pub boxing: bool,
+    pub unqualified_field: bool,
 }
 
 impl CheckOptions {

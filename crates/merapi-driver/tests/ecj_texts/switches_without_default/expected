@@ -1,0 +1,33 @@
+true
+----------
+1. WARNING in Switches.java (at line 5)
+	switch (i) {
+	        ^
+The switch statement should have a default case
+----------
+2. WARNING in Switches.java (at line 8)
+	switch (s) {
+	        ^
+The switch statement should have a default case
+----------
+3. WARNING in Switches.java (at line 11)
+	switch (c) {
+	        ^
+The switch over the enum type Switches.Color should have a default case
+----------
+4. WARNING in Switches.java (at line 15)
+	switch (c) {
+	        ^
+The enum constant GREEN should have a corresponding case label in this enum switch on Switches.Color. To suppress this problem, add a comment //$CASES-OMITTED$ on the line above the 'default:'
+----------
+5. WARNING in Switches.java (at line 19)
+	switch (c) {
+	        ^
+The enum constant GREEN should have a corresponding case label in this enum switch on Switches.Color. To suppress this problem, add a comment //$CASES-OMITTED$ on the line above the 'default:'
+----------
+6. WARNING in Switches.java (at line 28)
+	return switch (c) {
+	               ^
+The enum constant GREEN should have a corresponding case label in this enum switch on Switches.Color. To suppress this problem, add a comment //$CASES-OMITTED$ on the line above the 'default:'
+----------
+6 problems (6 warnings)

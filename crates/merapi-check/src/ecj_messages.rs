@@ -869,6 +869,28 @@ pub const INCOMPATIBLE_EXCEPTION_NON_INHERITED: MessageKey = ecj(
     "Exception {0} is not compatible with throws clause in {1}, thus this interface cannot be implemented",
 );
 pub const UNDOCUMENTED_EMPTY_BLOCK: MessageKey = ecj("W4720", "Empty block should be documented");
+pub const PARAMETER_ASSIGNMENT: MessageKey =
+    ecj("W4960", "The parameter {0} should not be assigned");
+pub const UNQUALIFIED_FIELD_ACCESS: MessageKey =
+    ecj("W4961", "Unqualified access to the field {0}.{1} ");
+pub const BOXING_CONVERSION: MessageKey =
+    ecj("W4962", "The expression of type {0} is boxed into {1}");
+pub const UNBOXING_CONVERSION: MessageKey =
+    ecj("W4963", "The expression of type {0} is unboxed into {1}");
+pub const REDUNDANT_SUPERINTERFACE: MessageKey = ecj(
+    "W4964",
+    "Redundant superinterface {0} for the type {1}, already defined by {2}",
+);
+pub const MISSING_DEFAULT_CASE: MessageKey =
+    ecj("W4965", "The switch statement should have a default case");
+pub const MISSING_ENUM_DEFAULT_CASE: MessageKey = ecj(
+    "W4966",
+    "The switch over the enum type {0} should have a default case",
+);
+pub const MISSING_ENUM_CONSTANT_CASE_DESPITE_DEFAULT: MessageKey = ecj(
+    "W4967",
+    "The enum constant {1} should have a corresponding case label in this enum switch on {0}. To suppress this problem, add a comment //$CASES-OMITTED$ on the line above the 'default:'",
+);
 pub const UNSTABLE_AUTOMATIC_MODULE: MessageKey = ecj(
     "W4850",
     "Name of automatic module '{0}' is unstable, it is derived from the module's file name.",

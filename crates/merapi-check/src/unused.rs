@@ -1177,7 +1177,7 @@ pub fn abandoned_lambdas(sources: &Sources, d: &Diagnostic) -> Vec<(FileId, Text
     later.map(|n| (at.file, n.text_range())).collect()
 }
 
-fn declares_lambda_parameter(node: &SyntaxNode) -> bool {
+pub(crate) fn declares_lambda_parameter(node: &SyntaxNode) -> bool {
     let mut around = node.ancestors();
     around
         .find(|n| {
@@ -1946,6 +1946,7 @@ impl Short<'_> {
             Ok(Nesting::Member { outer }) => {
                 format!("{}.{}", self.raw_short(outer), self.simple(class))
             }
+            Ok(Nesting::Anonymous { .. }) => self.short_class(class),
             _ => self.simple(class),
         }
     }

@@ -1280,6 +1280,18 @@ impl Attr<'_, '_> {
             let lambda = self.serializable_lambda;
             self.warn_serializable_access(field.class, &fname, fpublic, at, lambda);
         }
+        if self.cx.sources.options.ecj.unqualified_field
+            && whole_at.range == name_at.range
+            && !is_static
+        {
+            let shown = self.ecj_implicit_owner_name(field.class);
+            self.diags.push(
+                merapi_diag::Diagnostic::warning(crate::ecj_messages::UNQUALIFIED_FIELD_ACCESS)
+                    .arg(shown)
+                    .arg(name.as_str())
+                    .at(name_at),
+            );
+        }
         self.cx
             .sources
             .record_use(crate::unused::Used::Field(field), at.file, pos);

@@ -36,6 +36,25 @@ enum SelKind {
     Error,
 }
 
+fn ecj_omitted_cases(nodes: &[ast::SwitchCase]) -> bool {
+    let mut preceding = 0;
+    for case in nodes {
+        for part in case.syntax().children() {
+            let first = part.first_token().map(|t| t.kind());
+            let label = matches!(
+                part.kind(),
+                merapi_syntax::SyntaxKind::SWITCH_LABEL | merapi_syntax::SyntaxKind::DEFAULT_LABEL
+            );
+            let default = label && first == Some(merapi_syntax::SyntaxKind::DEFAULT_KW);
+            if default && preceding > 1 {
+                return crate::ecj_spans::has_leading_tag(&part, "$CASES-OMITTED$");
+            }
+            preceding += 1;
+        }
+    }
+    false
+}
+
 fn strip_parens(e: &ast::Expr) -> ast::Expr {
     match e {
         ast::Expr::ParenExpr(p) => p
@@ -1159,11 +1178,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
         }
         if let (SelKind::Enum(class), Some(selector)) = (kind, &selector_node)
-            && !expression
-            && !has_default
-            && self.cx.sources.options.ecj.active
+            && match has_default {
+                true => self.cx.sources.options.ecj.enum_case_despite_default,
+                false => !expression && self.cx.sources.options.ecj.active,
+            }
         {
-            self.ecj_missing_constants(&cases, &cases_ast, class, selector.syntax());
+            self.ecj_missing_constants(&cases, &cases_ast, class, selector.syntax(), has_default);
+        }
+        if !expression
+            && !unconditional
+            && !pattern_switch
+            && kind != SelKind::Error
+            && self.cx.sources.options.ecj.missing_default
+            && let Some(selector) = &selector_node
+        {
+            self.ecj_missing_default(enum_class, selector.syntax());
         }
         let needs_exhaustive = pattern_switch;
         let mut exhaustive = false;
@@ -1289,22 +1318,42 @@ impl<'a, 'c> Attr<'a, 'c> {
         nodes: &[ast::SwitchCase],
         class: ClassId,
         selector: &SyntaxNode,
+        despite_default: bool,
     ) {
         let names = self.enum_constant_names(class);
         let constants = Self::ecj_label_constants(cases, nodes, &names);
-        if constants.len() < nodes.len() || constants.len() == names.len() {
+        let labels = nodes.len() - usize::from(despite_default);
+        if constants.len() < labels || constants.len() == names.len() {
             return;
         }
+        let key = match despite_default {
+            true if ecj_omitted_cases(nodes) => return,
+            true => crate::ecj_messages::MISSING_ENUM_CONSTANT_CASE_DESPITE_DEFAULT,
+            false => crate::ecj_messages::MISSING_ENUM_CONSTANT_CASE,
+        };
         let at = Span::new(self.cx.file, crate::unused::trimmed_range(selector));
         let shown = self.ecj_short_type(&Type::class(class));
         for name in names.iter().filter(|n| !constants.contains(n)) {
             self.diags.push(
-                merapi_diag::Diagnostic::warning(crate::ecj_messages::MISSING_ENUM_CONSTANT_CASE)
+                merapi_diag::Diagnostic::warning(key)
                     .arg(shown.clone())
                     .arg(name.as_str())
                     .at(at),
             );
         }
+    }
+
+    fn ecj_missing_default(&mut self, enum_class: Option<ClassId>, selector: &SyntaxNode) {
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(selector));
+        let d = match enum_class {
+            Some(class) => {
+                let shown = self.ecj_short_type(&Type::class(class));
+                merapi_diag::Diagnostic::warning(crate::ecj_messages::MISSING_ENUM_DEFAULT_CASE)
+                    .arg(shown)
+            }
+            None => merapi_diag::Diagnostic::warning(crate::ecj_messages::MISSING_DEFAULT_CASE),
+        };
+        self.diags.push(d.at(at));
     }
 
     #[allow(clippy::too_many_arguments)]
