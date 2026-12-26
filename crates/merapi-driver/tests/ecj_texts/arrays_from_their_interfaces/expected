@@ -1,0 +1,28 @@
+false
+----------
+1. WARNING in A.java (at line 4)
+	void a2(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { T[] x = (T[]) o; }
+	                                                                                           ^^^^^^^
+Type safety: Unchecked cast from Object to T[]
+----------
+2. WARNING in A.java (at line 5)
+	void a3(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { T[] x = (T[]) oa; }
+	                                                                                           ^^^^^^^^
+Type safety: Unchecked cast from Object[] to T[]
+----------
+3. WARNING in A.java (at line 8)
+	void a6(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { List<String>[] x = (List<String>[]) o; }
+	                                                                                                      ^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to List<String>[]
+----------
+4. WARNING in A.java (at line 9)
+	void a7(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { List<String>[] x = (List<String>[]) ca; }
+	                                                                                                      ^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Cloneable[] to List<String>[]
+----------
+5. ERROR in A.java (at line 15)
+	void a13(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { if (o instanceof T[] z) { } }
+	                                                                                        ^^^^^^^^^^^^^^^^^^
+Type Object cannot be safely cast to T[]
+----------
+5 problems (1 error, 4 warnings)

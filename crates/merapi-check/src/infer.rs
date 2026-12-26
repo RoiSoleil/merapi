@@ -866,10 +866,27 @@ impl<'a, 'c> Attr<'a, 'c> {
             .types()
             .is_castable_conv(captured.as_ref().unwrap_or(s), t);
         match found {
+            crate::generics::Conversion::Unchecked if self.ecj_array_from_interface(s, t) => {
+                crate::generics::Conversion::Ok
+            }
             crate::generics::Conversion::Ok if self.ecj_unsafe_from_variable(s, t) => {
                 crate::generics::Conversion::Unchecked
             }
             _ => found,
+        }
+    }
+
+    fn ecj_array_from_interface(&self, s: &Type, t: &Type) -> bool {
+        match (s, t) {
+            (Type::Array(s), Type::Array(t)) => self.ecj_array_from_interface(s, t),
+            (Type::Class(c), Type::Array(_)) => {
+                self.syms().ecj
+                    && matches!(
+                        self.model().class_name(c.class).as_str(),
+                        "java/lang/Cloneable" | "java/io/Serializable"
+                    )
+            }
+            _ => false,
         }
     }
 
