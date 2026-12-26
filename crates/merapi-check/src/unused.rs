@@ -112,6 +112,7 @@ pub struct Tainted {
     hard_syntax: Vec<(FileId, TextRange)>,
     unit_syntax: FxHashSet<FileId>,
     unparsed: FxHashSet<FileId>,
+    broken_interfaces: FxHashSet<(FileId, TextRange)>,
 }
 
 fn context_node(node: &SyntaxNode) -> bool {
@@ -430,6 +431,7 @@ impl Tainted {
             hard_syntax: Vec::new(),
             unit_syntax: FxHashSet::default(),
             unparsed: FxHashSet::default(),
+            broken_interfaces: FxHashSet::default(),
         }
     }
 
@@ -652,6 +654,14 @@ impl Tainted {
             };
             let at = token.text_range().start();
             let mut collected: Vec<TextRange> = Vec::new();
+            let mut ancestors = token.parent_ancestors();
+            let class = ancestors.find(|n| {
+                let opened = |b: &SyntaxNode| b.first_token().is_some_and(|t| t.text().is_empty());
+                n.kind() == INTERFACE_DECL || n.kind() == CLASS_BODY && !opened(n)
+            });
+            if let Some(class) = class.filter(|c| c.kind() == INTERFACE_DECL) {
+                self.broken_interfaces.insert((file, class.text_range()));
+            }
             for anc in token.parent_ancestors() {
                 if anc.kind() == BLOCK
                     && anc.parent().is_some_and(|p| {
@@ -677,6 +687,14 @@ impl Tainted {
                     .extend(collected.into_iter().map(|r| (file, r)));
             }
         }
+    }
+
+    pub fn body_of_broken_interface(&self, d: &Diagnostic) -> bool {
+        d.key == messages::INTF_METH_CANT_HAVE_BODY
+            && d.primary.as_ref().is_some_and(|l| {
+                let mut interfaces = self.broken_interfaces.iter();
+                interfaces.any(|(f, r)| *f == l.span.file && r.contains_range(l.span.range))
+            })
     }
 
     pub fn hard_syntax_suppressed(&self, file: FileId, pos: TextSize) -> bool {

@@ -3098,6 +3098,7 @@ fn attempt(
                                         ))
                             }))
                             && !tainted.flow_suppressed(d)
+                            && !tainted.body_of_broken_interface(d)
                             && !tainted.suppress_lambda_missing(&sources_db, d)
                             && d.primary.as_ref().is_none_or(|l| {
                                 !tainted.syntax_suppressed(l.span.file, l.span.range.start())

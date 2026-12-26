@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in A.java (at line 3)
+	interface K goto I { }
+	            ^^^^
+Syntax error on token "goto", permits expected
+----------
+1 problem (1 error)
