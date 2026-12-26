@@ -82,3 +82,45 @@ class Main { record Member(Class c) { } }
 ";
     compare(source, &["-Xlint:rawtypes,unchecked"]);
 }
+
+#[test]
+fn ambiguous_overloads_follow_the_order_of_each_jdk() {
+    let source = "import java.util.function.*;
+
+class Main {
+    void m(Function<String, String> f) { }
+    void m(UnaryOperator<String> f) { }
+    void m(Consumer<String> f) { }
+    static void s(Consumer<String> f) { }
+    static void s(Predicate<String> f) { }
+    void s(Function<String, String> f) { }
+    @SuppressWarnings(\"overloads\") void q(Consumer<String> f) { }
+    void q(Predicate<String> f) { }
+    void q(Function<String, String> f) { }
+}
+
+class First extends Main {
+    void m(Predicate<String> f) { }
+    void m(Consumer<String> f) { }
+    void q(ToLongFunction<String> f) { }
+}
+
+class Second extends Main {
+    void m(ToLongFunction<String> f) { }
+    void q(ToLongFunction<String> f) { }
+}
+
+interface Shape {
+    void i(Consumer<String> f);
+    void i(Predicate<String> f);
+}
+
+class Square implements Shape {
+    public void i(Consumer<String> f) { }
+    public void i(Predicate<String> f) { }
+    <T> void g(Function<T, T> f) { }
+    <T> void g(Consumer<T> f) { }
+}
+";
+    compare(source, &["-Xlint:overloads"]);
+}

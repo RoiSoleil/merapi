@@ -3608,7 +3608,7 @@ impl<'a> ClassCx<'a> {
     }
 }
 
-fn class_suppressions(sources: &Sources, index: usize) -> crate::lint::LintSet {
+pub(crate) fn class_suppressions(sources: &Sources, index: usize) -> crate::lint::LintSet {
     let mods = sources
         .decl(index)
         .as_ref()
@@ -4130,7 +4130,10 @@ pub fn attribute_with<'a>(
     } else if sources.classes()[index].kind == crate::enter::NestKind::Anonymous {
         diagnostics.extend(crate::identity::anonymous(&cx));
     }
-    if sources.options.lints & const { crate::lint::category_bit("overloads") } != 0 {
+    let lints_overloads =
+        sources.options.lints & const { crate::lint::category_bit("overloads") } != 0;
+    let class_overloads = sources.options.javac >= crate::overloads::CLASS_OVERLOADS;
+    if lints_overloads && class_overloads {
         let mut attr = Attr::new(&cx, false);
         attr.lint_overloads(&cx, cx.members());
         diagnostics.extend(attr.diags);
@@ -4349,6 +4352,21 @@ pub fn attribute_with<'a>(
             .map(std::mem::take)
             .unwrap_or_default();
         diagnostics.append(&mut lints.own);
+        if lints_overloads
+            && !class_overloads
+            && let ast::Member::MethodDecl(method) = member
+            && let Some(name) = method.name()
+            && let Some(i) = method_of_member(member_index)
+        {
+            let mut attr = Attr::new(&cx, false);
+            let at = node_span(cx.file, name.text_range().start(), method.syntax());
+            let sym = merapi_model::MethodId {
+                class: cx.class,
+                index: i as u32,
+            };
+            attr.lint_method_overloads(sym, at);
+            diagnostics.append(&mut attr.diags);
+        }
         match member {
             ast::Member::FieldDecl(f) => {
                 let mut validated = Vec::new();

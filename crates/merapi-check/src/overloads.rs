@@ -7,6 +7,8 @@ use crate::enter::MethodSource;
 use crate::lint_messages as lm;
 use merapi_syntax::ast::{self, AstNode};
 
+pub(crate) const CLASS_OVERLOADS: u32 = 21;
+
 const FIRST: u8 = 1;
 const SECOND: u8 = 2;
 
@@ -50,7 +52,13 @@ fn remove_preempted<T: Copy>(list: &mut Vec<T>, preempts: impl Fn(T, T) -> bool)
 }
 
 impl Attr<'_, '_> {
-    fn closure(&self, class: ClassId, seen: &mut FxHashSet<ClassId>, out: &mut Vec<MethodId>) {
+    fn closure(
+        &self,
+        class: ClassId,
+        interfaces: bool,
+        seen: &mut FxHashSet<ClassId>,
+        out: &mut Vec<MethodId>,
+    ) {
         if !seen.insert(class) {
             return;
         }
@@ -63,11 +71,11 @@ impl Attr<'_, '_> {
                 });
             }
             if let Some(s) = info.superclass_id() {
-                self.closure(s, seen, out);
+                self.closure(s, interfaces, seen, out);
             }
-            for i in info.interfaces.iter().rev() {
+            for i in info.interfaces.iter().rev().filter(|_| interfaces) {
                 if let Some(c) = i.class_id() {
-                    self.closure(c, seen, out);
+                    self.closure(c, interfaces, seen, out);
                 }
             }
         }
@@ -191,7 +199,9 @@ impl Attr<'_, '_> {
             return;
         }
         let site = mt.make_intersection(bounds.to_vec());
-        if lints & const { crate::lint::category_bit("overloads") } != 0 {
+        if lints & const { crate::lint::category_bit("overloads") } != 0
+            && self.cx.sources.options.javac >= CLASS_OVERLOADS
+        {
             self.lint_intersection_overloads(mt, &site, bounds, at);
         }
         if lints & const { crate::lint::category_bit("try") } != 0 {
@@ -248,6 +258,120 @@ impl Attr<'_, '_> {
         }
     }
 
+    fn method_overload_pairs(
+        &self,
+        index: usize,
+        ambiguous: &mut FxHashSet<MethodId>,
+    ) -> Vec<(MethodId, MethodId)> {
+        let sources = self.cx.sources;
+        let model = self.model();
+        let bit = const { crate::lint::category_bit("overloads") };
+        let mut found = Vec::new();
+        let (Some(mt), Some(header)) = (self.types().mt, sources.header(model, index)) else {
+            return found;
+        };
+        let class = &sources.classes()[index];
+        let owners = std::iter::successors(Some(index), |&i| sources.classes()[i].outer);
+        let suppressed = owners.fold(0, |all, i| {
+            all | crate::attr::class_suppressions(sources, i)
+        });
+        if suppressed & bit != 0 {
+            return found;
+        }
+        let site = class.id;
+        let site_type = sources.source_this_type(index);
+        let members = sources.members(index);
+        for (i, source) in header.methods.iter().enumerate() {
+            let sym = MethodId {
+                class: site,
+                index: i as u32,
+            };
+            let MethodSource::Declared { member } = source else {
+                continue;
+            };
+            let Some(ast::Member::MethodDecl(decl)) = members.get(*member) else {
+                continue;
+            };
+            let Some(name) = model.method(sym).map(|info| info.name) else {
+                continue;
+            };
+            if crate::lint::suppressions(decl.modifiers().as_ref()) & bit != 0 {
+                continue;
+            }
+            let hides = mt.method_flags(sym).contains(Flags::STATIC);
+            let mut all = Vec::new();
+            self.closure(site, !hides, &mut FxHashSet::default(), &mut all);
+            all.retain(|&m| {
+                model
+                    .method(m)
+                    .is_some_and(|info| info.name == name && !info.flags.contains(Flags::SYNTHETIC))
+                    && mt.is_inherited_in(m, site)
+            });
+            if hides {
+                let own = mt.method_type(&site_type, sym);
+                all.retain(|&m| !mt.is_sub_signature(&own, &mt.method_type(&site_type, m)));
+            } else if all
+                .iter()
+                .any(|&m| m != sym && mt.overrides(sym, m, site, false))
+            {
+                continue;
+            } else {
+                all.retain(|&m| m != sym);
+                all.reverse();
+            }
+            for m in all {
+                if !ambiguous.contains(&sym)
+                    && !ambiguous.contains(&m)
+                    && self.ambiguous_overload(&site_type, sym, m)
+                {
+                    ambiguous.extend([sym, m]);
+                    found.push((sym, m));
+                }
+            }
+        }
+        found
+    }
+
+    fn attribute_overloads(&self) -> FxHashMap<MethodId, Vec<MethodId>> {
+        let sources = self.cx.sources;
+        let mut done = FxHashSet::default();
+        let mut ambiguous = FxHashSet::default();
+        let mut found: FxHashMap<MethodId, Vec<MethodId>> = FxHashMap::default();
+        for index in 0..sources.classes().len() {
+            let mut pending = vec![index];
+            while let Some(&next) = pending.last() {
+                let class = &sources.classes()[next];
+                let info = self.model().complete(class.id).ok();
+                let superclass = info.and_then(|info| info.superclass_id());
+                let before = [superclass.and_then(|c| sources.class_index(c)), class.outer];
+                let before = before.into_iter().flatten();
+                let before = before.filter(|c| !done.contains(c) && !pending.contains(c));
+                if let Some(first) = before.collect::<Vec<_>>().first() {
+                    pending.push(*first);
+                    continue;
+                }
+                pending.pop();
+                if done.insert(next) {
+                    for (sym, m) in self.method_overload_pairs(next, &mut ambiguous) {
+                        found.entry(sym).or_default().push(m);
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    pub(crate) fn lint_method_overloads(&mut self, sym: MethodId, at: Span) {
+        let sources = self.cx.sources;
+        let found = sources
+            .ambiguous_overloads
+            .get_or_init(|| self.attribute_overloads());
+        for &m in found.get(&sym).into_iter().flatten() {
+            let site = self.cx.this_type.clone();
+            self.warn_ambiguous_overload(&site, sym, m, at);
+        }
+    }
+
     pub(crate) fn lint_overloads(&mut self, cx: &ClassCx<'_>, members: &[ast::Member]) {
         let Some(mt) = self.types().mt else {
             return;
@@ -259,7 +383,7 @@ impl Attr<'_, '_> {
         }
         let object = self.syms().object;
         let mut all = Vec::new();
-        self.closure(site, &mut FxHashSet::default(), &mut all);
+        self.closure(site, true, &mut FxHashSet::default(), &mut all);
         let mut names: Vec<String> = Vec::new();
         let mut groups: FxHashMap<String, Vec<MethodId>> = FxHashMap::default();
         for m in all {
