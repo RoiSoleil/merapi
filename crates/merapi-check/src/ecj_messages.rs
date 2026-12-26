@@ -865,6 +865,46 @@ pub const INCOMPATIBLE_EXCEPTION_NON_INHERITED: MessageKey = ecj(
 );
 pub const UNDOCUMENTED_EMPTY_BLOCK: MessageKey = ecj("W4720", "Empty block should be documented");
 
+pub const ILLEGAL_MODIFIER_FOR_MODULE: MessageKey = ecj(
+    "M4610",
+    "Illegal modifier for module {0}; only open is permitted",
+);
+
+pub const MODIFIER_ON_REQUIRES_JAVA_BASE: MessageKey = ecj(
+    "M4611",
+    "Modifiers are not allowed for dependence on module 'java.base'",
+);
+
+pub const MODIFIER_TRANSITIVE_ON_REQUIRES_JAVA_BASE_BELOW_25: MessageKey = ecj(
+    "M4612",
+    "Modifiers are not allowed for dependence on module 'java.base' for source level below 25",
+);
+
+pub const CYCLIC_MODULE_DEPENDENCY: MessageKey = ecj(
+    "M4613",
+    "Cycle exists in module dependencies, Module {0} requires itself via {1}",
+);
+
+pub const INVALID_SERVICE_IMPL_TYPE: MessageKey = ecj(
+    "M4614",
+    "Invalid service implementation {0}, must be a public class or interface type",
+);
+
+pub const ABSTRACT_SERVICE_IMPLEMENTATION: MessageKey = ecj(
+    "M4615",
+    "Invalid service implementation, the type {0} is abstract",
+);
+
+pub const NESTED_SERVICE_IMPL: MessageKey = ecj(
+    "M4616",
+    "Invalid service implementation, the type {0} is an inner class",
+);
+
+pub const SERVICE_IMPL_DEFAULT_CONSTRUCTOR_NOT_PUBLIC: MessageKey = ecj(
+    "M4617",
+    "The no-arg constructor of service implementation {0} is not public",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

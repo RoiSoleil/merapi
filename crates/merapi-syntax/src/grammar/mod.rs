@@ -99,7 +99,9 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
         }
         if first && (p.at_ckw(OPEN_KW) || p.at_ckw(MODULE_KW)) {
             if p.at_ckw(OPEN_KW) && p.nth_at_ckw(1, MODULE_KW) {
+                p.suspect_ecj(seen_package);
                 module_decl(p, decl);
+                p.suspect_ecj(!p.at(EOF));
                 first = false;
                 if !p.ecj {
                     close_module_file(p);
@@ -107,7 +109,9 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
                 continue;
             }
             if p.at_ckw(MODULE_KW) && (!p.ecj || p.nth_at(1, IDENT)) {
+                p.suspect_ecj(seen_package);
                 module_decl(p, decl);
+                p.suspect_ecj(!p.at(EOF));
                 first = false;
                 if !p.ecj {
                     close_module_file(p);
@@ -1070,13 +1074,13 @@ fn module_directive(p: &mut Parser<'_>) -> bool {
                     if matches!(p.nth(1), SEMICOLON | DOT) {
                         break;
                     }
-                    if transitive {
+                    if transitive && !p.ecj {
                         p.error_here_args(messages::REPEATED_MODIFIER, vec!["transitive".into()]);
                     }
                     transitive = true;
                     p.bump_remap(TRANSITIVE_KW);
                 } else if p.at(STATIC_KW) {
-                    if is_static {
+                    if is_static && !p.ecj {
                         p.error_here_args(messages::REPEATED_MODIFIER, vec!["static".into()]);
                     }
                     is_static = true;

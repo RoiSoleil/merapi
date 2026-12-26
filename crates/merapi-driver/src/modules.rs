@@ -1197,6 +1197,7 @@ pub fn structure_and_completed_diagnostics(
     options: &Options,
     model: &merapi_model::Model,
     units: &[ParsedFile],
+    lang: merapi_check::features::Lang,
     whole_graph: bool,
 ) -> Vec<Diagnostic> {
     if !model.is_modular() || options.mode == merapi_diag::Mode::Ecj {
@@ -1210,8 +1211,9 @@ pub fn structure_and_completed_diagnostics(
                 unit.module,
                 unit.file,
                 &root(unit),
-                false,
+                lang,
                 whole_graph,
+                &mut Vec::new(),
             );
             parts.push((unit.module, directives, clashes));
         }
@@ -1280,10 +1282,11 @@ pub fn structure_and_completed_diagnostics(
 pub fn structure_diagnostics(
     model: &merapi_model::Model,
     units: &[ParsedFile],
-    ecj: bool,
+    lang: merapi_check::features::Lang,
     whole_graph: bool,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
+    let mut cut = Vec::new();
     for unit in units {
         if is_module_info(unit) && unit.module != merapi_model::ModuleId::UNNAMED {
             out.extend(merapi_check::modules::structure_diagnostics(
@@ -1291,12 +1294,13 @@ pub fn structure_diagnostics(
                 unit.module,
                 unit.file,
                 &root(unit),
-                ecj,
+                lang,
                 whole_graph,
+                &mut cut,
             ));
         }
     }
-    if ecj {
+    if lang.ecj {
         for unit in units {
             out.extend(merapi_check::modules::ecj_package_conflicts(
                 model,

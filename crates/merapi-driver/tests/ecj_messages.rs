@@ -3693,8 +3693,12 @@ fn ecj_module_info_below_source_9_is_a_syntax_error_and_other_units_compile() {
         "module m {}\n",
         &["--mode=javac", "-source", "8", "-target", "8"],
     );
-    assert!(output.status.success(), "{text}");
-    assert!(root.join("out/module-info.class").is_file(), "{text}");
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("module-info.java:1: error: modules are not supported in -source 8"),
+        "{text}"
+    );
+    assert!(!root.join("out/module-info.class").exists(), "{text}");
 }
 
 #[test]

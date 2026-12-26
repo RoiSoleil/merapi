@@ -1775,13 +1775,14 @@ fn attempt(
         structure.extend(crate::modules::graph_diagnostics(options, &model, &units));
         if options.mode == merapi_diag::Mode::Ecj {
             structure.extend(crate::modules::structure_diagnostics(
-                &model, &units, true, false,
+                &model, &units, lang, false,
             ));
         } else {
             structure.extend(crate::modules::structure_and_completed_diagnostics(
                 options,
                 &model,
                 &units,
+                lang,
                 lint_javac >= 26,
             ));
         }

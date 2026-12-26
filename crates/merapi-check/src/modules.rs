@@ -4,11 +4,12 @@ use merapi_model::{
     ProvidesInfo, RequiresInfo,
 };
 use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
-use merapi_syntax::SyntaxKind::DOT;
+use merapi_syntax::SyntaxKind::{DOT, MODULE_KW, STATIC_KW, TRANSITIVE_KW};
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::ClassCx;
+use crate::features::{Feature, Lang};
 use crate::ir::ModuleDirectives;
 use crate::messages;
 
@@ -595,6 +596,91 @@ fn check_service(
     }
 }
 
+fn java_base_modifiers(
+    file: FileId,
+    directive: &ast::RequiresDirective,
+    lang: Lang,
+) -> Option<Diagnostic> {
+    let transitive = directive.is_transitive();
+    let is_static = directive.is_static();
+    let range = directive.syntax().text_range();
+    if lang.ecj {
+        let key = if is_static {
+            crate::ecj_messages::MODIFIER_ON_REQUIRES_JAVA_BASE
+        } else if transitive && !Feature::JavaBaseTransitive.allowed_in(lang.source) {
+            crate::ecj_messages::MODIFIER_TRANSITIVE_ON_REQUIRES_JAVA_BASE_BELOW_25
+        } else {
+            return None;
+        };
+        let start = directive
+            .syntax()
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| matches!(t.kind(), STATIC_KW | TRANSITIVE_KW))?;
+        return Some(Diagnostic::error(key).at(Span::new(
+            file,
+            TextRange::new(
+                start.text_range().start(),
+                directive.name()?.syntax().text_range().end(),
+            ),
+        )));
+    }
+    if lang.source < 10 {
+        return None;
+    }
+    let at = Span::new(file, TextRange::empty(range.start()));
+    if is_static {
+        return Some(
+            Diagnostic::error(messages::MOD_NOT_ALLOWED_HERE)
+                .arg("static")
+                .at(at),
+        );
+    }
+    if !transitive {
+        return None;
+    }
+    if lang.javac < 23 {
+        return Some(
+            Diagnostic::error(messages::MODIFIER_NOT_ALLOWED_HERE_REQUIRES)
+                .arg("transitive")
+                .at(at),
+        );
+    }
+    lang.check(Feature::JavaBaseTransitive, at)
+}
+
+fn requires_itself(
+    model: &Model,
+    module: ModuleId,
+    required: ModuleId,
+    cut: &[(ModuleId, ModuleId)],
+) -> bool {
+    let mut seen = vec![required];
+    let mut index = 0;
+    while let Some(&current) = seen.get(index) {
+        index += 1;
+        if current == module {
+            return true;
+        }
+        if model.module_kind(current) == ModuleKind::Automatic {
+            continue;
+        }
+        let Ok(Some(info)) = model.module_info(current) else {
+            continue;
+        };
+        for r in &info.requires {
+            if let Some(dep) = model.module(r.module.as_str())
+                && model.in_graph(dep)
+                && !cut.contains(&(current, dep))
+                && !seen.contains(&dep)
+            {
+                seen.push(dep);
+            }
+        }
+    }
+    false
+}
+
 pub fn directives(
     cx: &ClassCx<'_>,
     node: &SyntaxNode,
@@ -808,11 +894,12 @@ pub fn structure_diagnostics(
     module: ModuleId,
     file: FileId,
     root: &ast::CompilationUnit,
-    ecj: bool,
+    lang: Lang,
     whole_graph: bool,
+    cut: &mut Vec<(ModuleId, ModuleId)>,
 ) -> Vec<Diagnostic> {
     let (mut out, clashes) =
-        structure_diagnostics_parts(model, module, file, root, ecj, whole_graph);
+        structure_diagnostics_parts(model, module, file, root, lang, whole_graph, cut);
     out.extend(clashes);
     out
 }
@@ -822,9 +909,11 @@ pub fn structure_diagnostics_parts(
     module: ModuleId,
     file: FileId,
     root: &ast::CompilationUnit,
-    ecj: bool,
+    lang: Lang,
     whole_graph: bool,
+    cut: &mut Vec<(ModuleId, ModuleId)>,
 ) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    let ecj = lang.ecj;
     let mut out = Vec::new();
     let mut clashes = Vec::new();
     let Some(md) = root.module() else {
@@ -833,6 +922,19 @@ pub fn structure_diagnostics_parts(
     let mut requires: Vec<Symbol> = Vec::new();
     let mut exports: Vec<(Symbol, Vec<Symbol>)> = Vec::new();
     let mut opens: Vec<(Symbol, Vec<Symbol>)> = Vec::new();
+    let mut unobservable: Vec<Symbol> = Vec::new();
+    let mut cycles: Vec<Diagnostic> = Vec::new();
+    let resolved = model.in_graph(module);
+    if ecj
+        && let Some(name) = md.name()
+        && crate::enter::modifier_flags(md.modifiers().as_ref()).0 != 0
+    {
+        out.push(
+            Diagnostic::error(crate::ecj_messages::ILLEGAL_MODIFIER_FOR_MODULE)
+                .arg(name_text(&name))
+                .at(Span::new(file, name.syntax().text_range())),
+        );
+    }
     for directive in md.directives() {
         match directive {
             ast::ModuleDirective::RequiresDirective(r) => {
@@ -854,12 +956,35 @@ pub fn structure_diagnostics_parts(
                             .arg(target.as_str())
                             .at(at),
                     ),
-                    Some(dep) if dep == module => out.push(
-                        Diagnostic::error(messages::CYCLIC_REQUIRES)
-                            .arg(target.as_str())
-                            .at(at),
-                    ),
-                    Some(_) => {}
+                    Some(dep) => {
+                        if ecj && resolved && !model.in_graph(dep) {
+                            out.push(
+                                Diagnostic::error(messages::REQUIRED_MODULE_NOT_FOUND)
+                                    .arg(target.as_str())
+                                    .at(at),
+                            );
+                            continue;
+                        }
+                        if target.as_str() == "java.base" {
+                            out.extend(java_base_modifiers(file, &r, lang));
+                        }
+                        if !model.in_graph(dep) {
+                            if resolved {
+                                unobservable.push(target);
+                            }
+                        } else if requires_itself(model, module, dep, cut) {
+                            let key = match ecj {
+                                true => crate::ecj_messages::CYCLIC_MODULE_DEPENDENCY,
+                                false => messages::CYCLIC_REQUIRES,
+                            };
+                            let mut d = Diagnostic::error(key);
+                            if ecj {
+                                cut.push((module, dep));
+                                d = d.arg(model.module_name(module).to_string());
+                            }
+                            cycles.push(d.arg(target.as_str()).at(at));
+                        }
+                    }
                 }
             }
             ast::ModuleDirective::ExportsDirective(e) => {
@@ -876,7 +1001,9 @@ pub fn structure_diagnostics_parts(
                                 TextRange::empty(o.syntax().text_range().start()),
                             )),
                     );
-                    continue;
+                    if ecj {
+                        continue;
+                    }
                 }
                 let names: Vec<ast::Name> = o.names().collect();
                 package_structure(model, file, &names, true, ecj, &mut opens, &mut out);
@@ -884,6 +1011,19 @@ pub fn structure_diagnostics_parts(
             _ => {}
         }
     }
+    if let Some(keyword) = md
+        .syntax()
+        .children_with_tokens()
+        .find(|e| e.kind() == MODULE_KW)
+    {
+        let at = Span::new(file, TextRange::empty(keyword.text_range().start()));
+        out.extend(unobservable.iter().map(|name| {
+            Diagnostic::error(messages::REQUIRED_MODULE_NOT_FOUND)
+                .arg(name.as_str())
+                .at(at)
+        }));
+    }
+    out.append(&mut cycles);
     if ecj {
         let sets = model.visible_package_clash_sets(module);
         if !sets.is_empty() {

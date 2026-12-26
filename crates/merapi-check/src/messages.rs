@@ -3456,7 +3456,7 @@ pub const MODIFIER_NOT_ALLOWED_HERE_REQUIRES: MessageKey = MessageKey {
     merapi: "modifier `{0}` is not allowed here",
     javac: "modifier {0} not allowed here",
     ecj: "Illegal modifier for the requires statement; only transitive and static are permitted",
-    raw: "compiler.err.mod.not.allowed.here: {0}",
+    raw: "compiler.err.modifier.not.allowed.here: {0}",
 };
 
 pub const TOO_MANY_MODULES: MessageKey = MessageKey {

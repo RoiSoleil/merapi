@@ -8,6 +8,8 @@ use crate::messages;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Feature {
+    Modules,
+    JavaBaseTransitive,
     PrivateInterfaceMethods,
     DiamondWithAnonymousClassCreation,
     VarInTryWithResources,
@@ -97,7 +99,8 @@ impl Lang {
 impl Feature {
     pub fn min_source(self) -> u32 {
         match self {
-            Feature::PrivateInterfaceMethods
+            Feature::Modules
+            | Feature::PrivateInterfaceMethods
             | Feature::DiamondWithAnonymousClassCreation
             | Feature::VarInTryWithResources => 9,
             Feature::VarSyntaxImplicitLambdas => 11,
@@ -112,7 +115,10 @@ impl Feature {
             Feature::CaseNull | Feature::PatternSwitch | Feature::RecordPatterns => 21,
             Feature::UnnamedVariables => 22,
             Feature::PrimitivePatterns => 23,
-            Feature::ImplicitClasses | Feature::FlexibleConstructors | Feature::ModuleImports => 25,
+            Feature::JavaBaseTransitive
+            | Feature::ImplicitClasses
+            | Feature::FlexibleConstructors
+            | Feature::ModuleImports => 25,
             Feature::StringTemplates => u32::MAX,
             Feature::ValueClasses => 28,
         }
@@ -121,6 +127,7 @@ impl Feature {
     pub fn preview_in(self, javac: u32) -> bool {
         match self {
             Feature::UnnamedVariables | Feature::ImplicitClasses => javac == 21,
+            Feature::JavaBaseTransitive => matches!(javac, 23 | 24),
             Feature::StringTemplates => matches!(javac, 21 | 22),
             Feature::ValueClasses => javac >= 28,
             Feature::PrimitivePatterns => matches!(javac, 23..=27),
@@ -137,6 +144,8 @@ impl Feature {
 
     pub fn name(self) -> &'static str {
         match self {
+            Feature::Modules => "modules",
+            Feature::JavaBaseTransitive => "transitive modifier for java.base",
             Feature::PrivateInterfaceMethods => "private interface methods",
             Feature::DiamondWithAnonymousClassCreation => "'<>' with anonymous inner classes",
             Feature::VarInTryWithResources => "variables in try-with-resources",
@@ -1493,6 +1502,25 @@ pub fn package_of_implicit_class(
     Some(Diagnostic::error(key).at(Span::new(file, keyword.text_range())))
 }
 
+fn module_header(scan: &mut Scan, module: &ast::ModuleDecl) {
+    let mut tokens = module.syntax().children_with_tokens();
+    let Some(keyword) = tokens.find(|e| e.kind() == merapi_syntax::SyntaxKind::MODULE_KW) else {
+        return;
+    };
+    let at = keyword.text_range().start();
+    let flags = crate::enter::modifier_flags(module.modifiers().as_ref()).0;
+    if flags != 0 {
+        scan.out.push(
+            Diagnostic::error(messages::MOD_NOT_ALLOWED_HERE)
+                .arg(crate::enter::flag_set(flags.isolate_lowest_one()))
+                .at(Span::new(scan.file, TextRange::empty(at))),
+        );
+    }
+    if !Feature::Modules.allowed_in(scan.source) {
+        scan.report(Feature::Modules, at);
+    }
+}
+
 pub fn source_diagnostics(
     file: FileId,
     root: &SyntaxNode,
@@ -1536,6 +1564,11 @@ pub fn source_diagnostics(
     let first_member = first_member.filter(|m| m.parent().as_ref() == Some(root));
     if scan.lang.ecj && implicit {
         scan.out.extend(implicit_package_diagnostics(file, root));
+    }
+    if !lang.ecj
+        && let Some(module) = cu.as_ref().and_then(ast::CompilationUnit::module)
+    {
+        module_header(&mut scan, &module);
     }
     let green = root.green();
     for (i, child) in green.children().enumerate() {

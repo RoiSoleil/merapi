@@ -1677,6 +1677,8 @@ modules/implicit-outside
 modules/implicit-source-path
 modules/limit-modules
 modules/module-deprecated-javadoc
+modules/module-modifier
+modules/module-release8
 modules/msp-illegal
 modules/multi
 modules/multi-braces
@@ -1697,6 +1699,11 @@ modules/patch-module-name-mismatch
 modules/patch-module-too-many
 modules/patch-sources-uses
 modules/recovery-directives
+modules/requires-cycle
+modules/requires-java-base
+modules/requires-java-base-release9
+modules/requires-java-base-transitive
+modules/requires-unobservable
 modules/resource-package
 modules/single
 modules/structure-errors

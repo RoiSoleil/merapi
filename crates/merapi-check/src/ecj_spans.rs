@@ -112,7 +112,7 @@ pub fn module_reference(d: &mut Diagnostic, tree: Option<&rowan::GreenNode>) {
         messages::REQUIRED_MODULE_NOT_FOUND,
         messages::PACKAGE_EMPTY_OR_NOT_FOUND,
         messages::DUPLICATE_REQUIRES,
-        messages::CYCLIC_REQUIRES,
+        crate::ecj_messages::CYCLIC_MODULE_DEPENDENCY,
     ];
     let (Some(label), Some(tree)) = (&mut d.primary, tree) else {
         return;
