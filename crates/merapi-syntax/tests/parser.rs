@@ -814,6 +814,7 @@ fn syntax_errors_mirror_javac() {
             ecj: false,
             restricted_array_bracket: false,
             javac: 0,
+            modified_locals: false,
         },
     );
     assert!(!parse.has_errors());
@@ -831,6 +832,7 @@ fn syntax_errors_mirror_javac() {
             ecj: false,
             restricted_array_bracket: false,
             javac: 0,
+            modified_locals: false,
         },
     );
     assert_eq!(parse.errors()[0].key, messages::EXPECTED_MODULE_OR_OPEN);
@@ -1179,6 +1181,7 @@ fn ecj_restricted_supertype_creation_and_permits_entry() {
                 ecj: true,
                 restricted_array_bracket: false,
                 javac: 0,
+                modified_locals: false,
                 ..ParseOptions::default()
             },
         )
@@ -1229,6 +1232,7 @@ fn ecj_restricted_supertype_creation_and_permits_entry() {
                 source_level: 21,
                 restricted_array_bracket: true,
                 javac: 0,
+                modified_locals: false,
                 ..ParseOptions::default()
             },
         )
@@ -1247,6 +1251,7 @@ fn ecj_restricted_supertype_creation_and_permits_entry() {
                 ecj: true,
                 restricted_array_bracket: false,
                 javac: 0,
+                modified_locals: false,
                 ..ParseOptions::default()
             },
         )

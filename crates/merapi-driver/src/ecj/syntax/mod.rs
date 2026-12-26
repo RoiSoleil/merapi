@@ -41,6 +41,18 @@ fn replaced(d: &Diagnostic) -> bool {
         && (d.key.ecj.starts_with("Syntax error") || d.key == messages::PREMATURE_EOF)
 }
 
+fn directive(kind: SyntaxKind) -> bool {
+    use SyntaxKind::*;
+    matches!(
+        kind,
+        REQUIRES_DIRECTIVE
+            | EXPORTS_DIRECTIVE
+            | OPENS_DIRECTIVE
+            | USES_DIRECTIVE
+            | PROVIDES_DIRECTIVE
+    )
+}
+
 fn emptied(source: &Source, region: &recover::TypeRegion, repairs: &mut Vec<Repair>) {
     let mut from = region.start.max(0) as u32;
     let first = region.members.first().map_or(region.end, |m| m.0).max(0) as u32;
@@ -157,7 +169,8 @@ pub fn rediagnose(
         })
     };
     if found.problems.is_empty() {
-        let kept = diagnostics.into_iter();
+        let (_, repaired) = reparse(&[]);
+        let kept = repaired.into_iter();
         return kept
             .filter(|d| !replaced(d) || !within(d, &found.ignored))
             .collect();
@@ -207,6 +220,25 @@ pub fn rediagnose(
             place: RepairPlace::Over(start, end),
             kinds: Vec::new(),
         });
+    }
+    if options.module {
+        let (root, _) = reparse(&[]);
+        let directives = root.descendants().filter(|n| directive(n.kind()));
+        for node in directives {
+            let range = partial::trimmed(&node);
+            let list = node.kind() == SyntaxKind::PROVIDES_DIRECTIVE;
+            let words = node.children_with_tokens();
+            let mut words = words.filter(|w| !w.kind().is_trivia());
+            let first = words.nth(1).map_or(0, |w| w.text_range().end().into());
+            let (start, end) = (range.start().into(), range.end().into());
+            let mut problems = found.problems.iter();
+            if problems.any(|p| start <= p.start && p.start < end && !(list && p.start > first)) {
+                repairs.push(Repair {
+                    place: RepairPlace::Over(start, end),
+                    kinds: Vec::new(),
+                });
+            }
+        }
     }
     let touched = |&(start, _): &(u32, u32)| {
         !source.emptily_closed(start)

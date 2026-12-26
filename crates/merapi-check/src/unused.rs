@@ -264,11 +264,18 @@ pub fn tag_position(sources: &Sources, d: &Diagnostic) -> Option<(FileId, TextSi
     {
         return None;
     }
-    if d.key != messages::DUPLICATE_NESTED_TYPE {
+    let local = d.key == messages::ILLEGAL_MODIFIER_FOR_LOCAL_CLASS;
+    if d.key != messages::DUPLICATE_NESTED_TYPE && !local {
         return Some((file, pos));
     }
     let data = sources.files.iter().find(|f| f.file == file)?;
     let root = SyntaxNode::new_root(data.green.clone());
+    if local {
+        let token = root.token_at_offset(pos).right_biased()?;
+        let mut parents = token.parent_ancestors();
+        let block = parents.find(|n| n.kind() == merapi_syntax::SyntaxKind::BLOCK)?;
+        return Some((file, block.text_range().start()));
+    }
     Some((
         file,
         duplicate_type_context(&root, pos).map_or(pos, |n| n.text_range().start()),

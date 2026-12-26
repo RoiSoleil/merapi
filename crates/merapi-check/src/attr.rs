@@ -1737,7 +1737,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.syms().ecj {
             let end = at.range.start() + TextSize::of(name.as_str());
             let at = Span::new(at.file, TextRange::new(at.range.start(), end));
-            let key = crate::ecj_messages::ILLEGAL_MODIFIER_FOR_VARIABLE;
+            let key = match mods.is_some_and(|m| in_method_scope(m.syntax())) {
+                true => messages::ECJ_PARAMETER_MODIFIER,
+                false => crate::ecj_messages::ILLEGAL_MODIFIER_FOR_VARIABLE,
+            };
             self.error(key, at, &[name.to_string()]);
         } else {
             let shown = crate::enter::flag_set(flags);
@@ -4862,4 +4865,16 @@ fn enclosing_name_clash(cx: &ClassCx<'_>, node: &SyntaxNode) -> Option<Diagnosti
     shown_types.extend(m.params.iter().cloned());
     d.where_clause = cx.types.where_clause(&shown_types);
     Some(d)
+}
+
+fn in_method_scope(modifiers: &SyntaxNode) -> bool {
+    use merapi_syntax::SyntaxKind::*;
+    let block = modifiers.ancestors().nth(2).filter(|n| n.kind() == BLOCK);
+    let owner = block.and_then(|b| b.parent());
+    owner.is_some_and(|n| {
+        matches!(
+            n.kind(),
+            METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL | INITIALIZER | LAMBDA_EXPR
+        )
+    })
 }

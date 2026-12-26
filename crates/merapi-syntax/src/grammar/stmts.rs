@@ -140,6 +140,7 @@ fn block_statements_loop(p: &mut Parser<'_>, is_method_body: bool) -> bool {
         }
         if is_method_body
             && p.ecj
+            && !p.modified_locals
             && !p.last_error_at_current()
             && starts_ecj_member_not_statement(p)
         {
@@ -314,7 +315,7 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
         L_BRACE | IF_KW | FOR_KW | WHILE_KW | DO_KW | TRY_KW | SWITCH_KW | SYNCHRONIZED_KW
         | RETURN_KW | THROW_KW | BREAK_KW | CONTINUE_KW | SEMICOLON | ELSE_KW | FINALLY_KW
         | CATCH_KW | ASSERT_KW => return Some(statement(p)),
-        AT | FINAL_KW => {
+        kind if matches!(kind, AT | FINAL_KW) || modified_local(p, 0) => {
             let m = p.start();
             modifiers(p);
             if is_declaration(p) {
@@ -774,12 +775,23 @@ pub(crate) fn statement(p: &mut Parser<'_>) -> SyntaxKind {
     m.complete(p, kind).kind()
 }
 
+fn modified_local(p: &Parser<'_>, mut n: usize) -> bool {
+    if !p.modified_locals || !super::MODIFIER_KEYWORDS.contains(p.nth(n)) {
+        return false;
+    }
+    while super::MODIFIER_KEYWORDS.contains(p.nth(n)) {
+        n += 1;
+    }
+    !matches!(p.nth(n), L_BRACE | L_PAREN | COLON | ARROW)
+}
+
 fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
     p.bump(FOR_KW);
     p.expect(L_PAREN);
     let init_range = p.current_range();
     if !p.at(FINAL_KW)
         && !p.at(AT)
+        && !modified_local(p, 0)
         && let Some(end) = scan_type(p, 0)
         && p.nth_at(end, COLON)
     {
@@ -812,6 +824,7 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
             });
         let is_decl = p.at(FINAL_KW)
             || p.at(AT)
+            || modified_local(p, 0)
             || scan_end.is_some_and(|end| is_lax_ident(p.nth(end)))
             || (p.ecj && scan_end.is_some_and(|end| p.nth_at(end, SEMICOLON)))
             || (p.ecj && scan_end.is_some_and(|end| p.nth_at(end, EQ) && scan_has(p, end, LT)))

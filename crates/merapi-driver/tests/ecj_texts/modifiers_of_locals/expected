@@ -1,0 +1,33 @@
+false
+----------
+1. ERROR in Rd.java (at line 3)
+	static int a = 1;
+	           ^
+Illegal modifier for parameter a; only final is permitted
+----------
+2. ERROR in Rd.java (at line 4)
+	private String b = "";
+	               ^
+Illegal modifier for parameter b; only final is permitted
+----------
+3. ERROR in Rd.java (at line 5)
+	for (static int i = 0; i < 3; i++) { protected int c = i; }
+	                ^
+Illegal modifier for the variable i; only final is permitted
+----------
+4. ERROR in Rd.java (at line 5)
+	for (static int i = 0; i < 3; i++) { protected int c = i; }
+	                                                   ^
+Illegal modifier for the variable c; only final is permitted
+----------
+5. ERROR in Rd.java (at line 6)
+	for (final static int e : all) { }
+	                      ^
+Illegal modifier for the variable e; only final is permitted
+----------
+6. ERROR in Rd.java (at line 7)
+	static class Local { }
+	             ^^^^^
+Illegal modifier for the local class Local; only abstract or final is permitted
+----------
+6 problems (6 errors)

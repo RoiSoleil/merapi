@@ -118,6 +118,7 @@ pub struct ParseOptions {
     pub ecj: bool,
     pub restricted_array_bracket: bool,
     pub javac: u32,
+    pub modified_locals: bool,
 }
 
 impl ParseOptions {
@@ -134,6 +135,7 @@ impl ParseOptions {
             ecj: false,
             restricted_array_bracket: false,
             javac: 0,
+            modified_locals: false,
         }
     }
 }
@@ -147,7 +149,8 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
     parse_lexed(lexed, options)
 }
 
-pub fn parse_repaired(text: &str, options: ParseOptions, repairs: &[Repair]) -> Parse {
+pub fn parse_repaired(text: &str, mut options: ParseOptions, repairs: &[Repair]) -> Parse {
+    options.modified_locals = true;
     parse_lexed(
         Lexed::repaired(text, options.string_templates, repairs),
         options,
@@ -169,6 +172,7 @@ fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
         p.ecj = options.ecj;
         p.restricted_array_bracket = options.restricted_array_bracket;
         p.javac = options.javac;
+        p.modified_locals = options.modified_locals;
         grammar::compilation_unit(&mut p);
         let events = std::mem::take(&mut p.events);
         (events, std::mem::take(&mut p.errors), p.implicit_class)
