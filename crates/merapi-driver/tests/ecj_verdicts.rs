@@ -13055,3 +13055,24 @@ class A {
         &[(14, "The method size() is undefined for the type Object")],
     );
 }
+
+#[test]
+fn a_recursive_bound_keeps_the_variables_already_solved_like_ecj() {
+    check(
+        r#"import java.util.*;
+class A {
+ static <T> T id(T t) { return t; }
+ static <T> T first(T a, T b) { return a; }
+ static <T> T head(List<T> l) { return null; }
+ static <T extends Comparable<T>> T max(List<T> l) { return null; }
+ void m(List raw, List<String> strs, boolean b) {
+  Object a = id(first(new Object(), max(null)));
+  Object c = id(first(max(null), strs));
+  Object d = id(first(head(b ? raw : strs), max(null)));
+  String e = id(first(new Object(), max(null)));
+ }
+}
+"#,
+        &[(11, "Type mismatch: cannot convert from Object to String")],
+    );
+}

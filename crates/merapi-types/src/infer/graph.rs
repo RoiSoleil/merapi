@@ -307,6 +307,41 @@ fn solve_node(
     Ok(())
 }
 
+fn solve_uninferred(
+    ic: &InferenceContext,
+    types: &Types,
+    warn: &mut Warner,
+    vars: &[InferVar],
+) -> Result<(), InferenceError> {
+    ic.instantiate_as_uninferred(types, vars)?;
+    ic.do_incorporation(types, warn)
+}
+
+fn solve_partly(
+    ic: &InferenceContext,
+    types: &Types,
+    warn: &mut Warner,
+    vars: &[InferVar],
+) -> Vec<InferVar> {
+    loop {
+        let left: Vec<InferVar> = vars.iter().copied().filter(|&v| ic.is_rest(v)).collect();
+        let saved = ic.save();
+        let solved = STEP_SETS
+            .iter()
+            .find_map(|steps| match ic.solve_basic(types, &left, steps) {
+                Ok(solved) if solved.is_empty() => None,
+                Ok(_) => Some(ic.do_incorporation(types, warn).is_ok()),
+                Err(_) => Some(false),
+            })
+            .unwrap_or(false);
+        if !solved {
+            ic.rollback(saved);
+            return left;
+        }
+        ic.commit(saved);
+    }
+}
+
 pub(super) fn solve(
     ic: &InferenceContext,
     types: &Types,
@@ -337,8 +372,24 @@ pub(super) fn solve(
         }
         if attempt.is_err() {
             ic.rollback(saved);
-            ic.instantiate_as_uninferred(types, &vars_to_solve)?;
-            ic.do_incorporation(types, warn)?;
+            let saved = (types.ecj && vars_to_solve.len() > 1).then(|| ic.save());
+            let uninferred = solve_uninferred(ic, types, warn, &vars_to_solve);
+            match saved {
+                Some(saved) if uninferred.is_err() => {
+                    ic.rollback(saved);
+                    let left = solve_partly(ic, types, warn, &vars_to_solve);
+                    if left.len() == vars_to_solve.len() {
+                        return uninferred;
+                    }
+                    solve_uninferred(ic, types, warn, &left)?;
+                }
+                saved => {
+                    if let Some(saved) = saved {
+                        ic.commit(saved);
+                    }
+                    uninferred?;
+                }
+            }
         } else {
             ic.commit(saved);
         }
