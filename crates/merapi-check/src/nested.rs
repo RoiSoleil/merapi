@@ -1432,7 +1432,7 @@ impl<'a> Attr<'a, '_> {
                 if (!level.instance || self.is_static || ecj && self.outside_class)
                     && !problem_field
                 {
-                    self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
+                    self.error(self.non_static_field(f.class), at, &[name.to_string()]);
                     return Some(Resolved::Error);
                 }
                 let receiver = Expr::new(

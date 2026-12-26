@@ -14002,6 +14002,18 @@ impl TypeScope<'_> {
                         .arg(self.sources.class_symbol(self.model, class))
                 };
                 diagnostics.push(d.at(at));
+            } else if !self.sources.options.ecj.active {
+                let formals = self.param_count(class);
+                if !*denied && !bad && !missing && args.args().count() != formals {
+                    let from = args.syntax().text_range().start();
+                    let d = match formals {
+                        0 => Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
+                            .arg(self.sources.class_symbol(self.model, class)),
+                        _ => Diagnostic::error(messages::WRONG_NUMBER_TYPE_ARGS)
+                            .arg(formals.to_string()),
+                    };
+                    diagnostics.push(d.at(node_span(self.file_id(), from, ct.syntax())));
+                }
             } else if self.sources.options.ecj.active && !*denied && !bad && !missing {
                 let syntax_args: Vec<ast::Type> = args.args().collect();
                 if syntax_args.len() != self.param_count(class) {

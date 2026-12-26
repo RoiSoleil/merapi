@@ -219,6 +219,14 @@ pub const NON_STATIC_VAR: MessageKey = MessageKey {
     raw: "compiler.err.non-static.cant.be.ref: kindname.variable, {0}",
 };
 
+pub const NON_STATIC_COMPONENT: MessageKey = MessageKey {
+    code: "M4104",
+    merapi: "record component `{0}` used in a static context",
+    javac: "non-static record component {0} cannot be referenced from a static context",
+    ecj: "Cannot make a static reference to the non-static field {0}",
+    raw: "compiler.err.non-static.cant.be.ref: kindname.record.component, {0}",
+};
+
 pub const NON_STATIC_METHOD: MessageKey = MessageKey {
     code: "M2018",
     merapi: "instance method `{0}({1})` used in a static context",

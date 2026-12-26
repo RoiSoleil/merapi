@@ -8120,6 +8120,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.error(key, at, &[shown]);
                     return self.erroneous_new(n, pos);
                 }
+                if !ecj {
+                    let new = self.new_expr_span(node, true);
+                    self.upcast_pos.insert(pos, new.range.start());
+                }
                 Some(v)
             }
             None => None,
@@ -8505,6 +8509,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if let Some(init) = a.initializer() {
             let mut out = self.array_literal(&init, &ty);
+            if !self.syms().ecj && out.pos != pos {
+                self.upcast_pos.insert(out.pos, pos);
+            }
             out.annos = elem_annos;
             return out;
         }
@@ -8956,7 +8963,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 [source, self.ecj_cast_name(&target)]
             } else {
-                let source = match self.types().mt.filter(|_| target.is_primitive()) {
+                let source = match self.types().mt {
                     Some(mt) => mt.capture(&v.ty),
                     None => v.ty.clone(),
                 };

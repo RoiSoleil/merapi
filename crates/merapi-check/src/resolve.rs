@@ -883,6 +883,14 @@ impl Attr<'_, '_> {
         out
     }
 
+    pub(crate) fn non_static_field(&self, class: ClassId) -> MessageKey {
+        let info = self.model().complete(class);
+        match info.is_ok_and(|i| i.flags.contains(Flags::RECORD)) && !self.syms().ecj {
+            true => messages::NON_STATIC_COMPONENT,
+            false => messages::NON_STATIC_VAR,
+        }
+    }
+
     pub fn access_error_key(flags: Flags) -> MessageKey {
         if flags.contains(Flags::PRIVATE) {
             messages::PRIVATE_ACCESS
@@ -1309,7 +1317,7 @@ impl Attr<'_, '_> {
             }
         } else {
             if explicit_type && !missing_type_problem {
-                self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
+                self.error(self.non_static_field(field.class), at, &[name.to_string()]);
                 if !self.syms().ecj {
                     return Expr::new(ExprKind::Error, ty, pos);
                 }
@@ -1321,7 +1329,7 @@ impl Attr<'_, '_> {
                 Some(r) => r,
                 None => {
                     if self.is_static && !missing_type_problem {
-                        self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
+                        self.error(self.non_static_field(field.class), at, &[name.to_string()]);
                         if !self.syms().ecj {
                             return Expr::new(ExprKind::Error, ty, pos);
                         }

@@ -1291,6 +1291,7 @@ errors/type-variable-annotation
 errors/type-variable-deref
 errors/type-variable-instantiation
 errors/type-variable-member-type-ambiguity
+errors/types-shown-in-messages
 errors/unchecked-call-poly-arg
 errors/unchecked-thrown-override
 errors/underscore-identifiers

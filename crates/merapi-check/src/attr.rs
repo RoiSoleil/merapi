@@ -594,6 +594,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.error(key, at, &[name.to_string(), kind.to_string(), owner]);
     }
 
+    fn owner_params(&self, params: &[Type]) -> String {
+        let own = |m: &&merapi_model::MethodInfo| std::ptr::eq(&*m.params, params);
+        let own = self.cx.info.methods.iter().find(own);
+        let varargs = !self.syms().ecj && own.is_some_and(|m| m.is_varargs());
+        self.types().method_params(None, params, varargs)
+    }
+
     pub(crate) fn owner_desc(&self) -> (&'static str, String) {
         match self.owner {
             OwnerDesc::Class => ("class", self.cx.types.class_symbol(self.cx.class)),
@@ -606,7 +613,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 format!(
                     "{}{name}({})",
                     self.owner_type_params(type_params),
-                    self.types().display_list(params)
+                    self.owner_params(params)
                 ),
             ),
             OwnerDesc::Constructor {
@@ -618,7 +625,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     "{}{}({})",
                     self.owner_type_params(type_params),
                     self.cx.types.class_symbol(self.cx.class),
-                    self.types().display_list(params)
+                    self.owner_params(params)
                 ),
             ),
             OwnerDesc::Initializer(kind) => (kind, String::new()),
