@@ -25,6 +25,10 @@ fn compare_on(jdk: &Jdk, work: &Path, args: &[&str]) {
     assert_eq!(shown(&merapi), shown(&javac), "{} {args:?}", jdk.feature);
 }
 
+fn compare(source: &str, args: &[&str]) {
+    compare_since(17, source, args);
+}
+
 fn compare_since(since: u32, source: &str, args: &[&str]) {
     let work = tempfile::tempdir().unwrap();
     std::fs::write(work.path().join("Main.java"), source).unwrap();
@@ -51,4 +55,30 @@ class Main {
 }
 ";
     compare_since(21, source, &["-Xlint:unchecked"]);
+}
+
+#[test]
+fn raw_types_of_record_components_are_reported() {
+    let source = "import java.util.*;
+
+record Implicit(List<Class> l, Map.Entry e) { }
+
+record Compact(List l) { static Class s; Compact { } }
+
+record Canonical(List<Class> l) { Canonical(List<Class> l) { this.l = l; } }
+
+record Accessor(List<Class> l) { public List<Class> l() { return l; } }
+
+record Variable(List<Class>... l) { }
+
+record Quiet(@SuppressWarnings(\"rawtypes\") Class c, Class d) { }
+
+record QuietConstructor(List<Class> l) { @SuppressWarnings(\"rawtypes\") QuietConstructor { } }
+
+@SuppressWarnings(\"rawtypes\")
+record QuietRecord(Class c) { }
+
+class Main { record Member(Class c) { } }
+";
+    compare(source, &["-Xlint:rawtypes,unchecked"]);
 }

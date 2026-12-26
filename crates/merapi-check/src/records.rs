@@ -70,6 +70,28 @@ impl Attr<'_, '_> {
             .collect()
     }
 
+    pub(crate) fn warn_raw_components(&mut self) {
+        let Some(ast::TypeDecl::RecordDecl(record)) = self.cx.sources.decl(self.cx.index) else {
+            return;
+        };
+        if self.syms().ecj {
+            return;
+        }
+        for component in record.header().iter().flat_map(|h| h.components()) {
+            let Some(ty) = component.ty() else {
+                continue;
+            };
+            let saved = self.suppress;
+            self.suppress |= crate::lint::variable_suppressions(component.modifiers().as_ref());
+            let mark = self.diags.len();
+            self.validate_node(&ty, true);
+            let found = self.diags.split_off(mark);
+            let raw = |d: &Diagnostic| d.key == messages::RAW_CLASS_USE;
+            self.diags.extend(found.into_iter().filter(raw));
+            self.suppress = saved;
+        }
+    }
+
     pub fn component_assignments(&self, params: &[LocalId], pos: TextSize) -> Vec<Stmt> {
         params
             .iter()
@@ -133,6 +155,7 @@ pub fn implicit_canonical(
             pos,
         });
     }
+    attr.warn_raw_components();
     if let Some(header) = ast::RecordDecl::cast(decl.clone()).and_then(|r| r.header()) {
         attr.check_record_varargs(minfo, &header, None);
     }

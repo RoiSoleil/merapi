@@ -4109,18 +4109,11 @@ pub fn attribute_with<'a>(
             let found = attr.diags.split_off(mark);
             let raw = |d: &&Diagnostic| d.key == messages::RAW_CLASS_USE;
             let bound = |d: &&Diagnostic| d.key == messages::NOT_WITHIN_BOUNDS;
-            let explicit = || {
-                let record = cx.header.record.as_ref();
-                let canonical = record.and_then(|r| r.canonical);
-                canonical.is_some_and(|(_, kind)| kind == crate::enter::CanonicalKind::Explicit)
+            let kept = |d: &Diagnostic| match ecj {
+                true => raw(&d) || bound(&d),
+                false => !raw(&d),
             };
-            let again: Vec<_> = match !ecj && found.iter().any(|d| raw(&d)) && !explicit() {
-                true => found.iter().filter(raw).cloned().collect(),
-                false => Vec::new(),
-            };
-            let kept = |d: &Diagnostic| !ecj || raw(&d) || bound(&d);
             attr.diags.extend(found.into_iter().filter(kept));
-            attr.diags.extend(again);
             attr.signature_types = false;
         }
         if defers {
@@ -4264,6 +4257,11 @@ pub fn attribute_with<'a>(
         let (unit, d) = crate::records::implicit_canonical(&cx, i, decl_pos, &class_node);
         diagnostics.extend(d);
         methods.push(unit);
+    }
+    if header.record.is_some() {
+        let mut attr = Attr::new(&cx, false);
+        attr.warn_raw_components();
+        diagnostics.append(&mut attr.diags);
     }
     let safe_varargs = if info.flags.contains(Flags::RECORD) {
         crate::records::safe_varargs_components(&cx, &class_node)

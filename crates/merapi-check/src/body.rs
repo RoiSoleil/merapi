@@ -450,6 +450,15 @@ pub fn method_with<'a>(
     }
     if compact {
         params.extend(attr.declare_components(None));
+        let saved = attr.suppress;
+        attr.suppress = cx.class_suppress;
+        if cx.sources.options.javac < 27
+            && let ast::Member::CompactConstructorDecl(d) = member
+        {
+            attr.suppress |= crate::lint::suppressions(d.modifiers().as_ref());
+        }
+        attr.warn_raw_components();
+        attr.suppress = saved;
         attr.in_compact = true;
         if matches!(member, ast::Member::CompactConstructorDecl(_))
             && let Some(tok) = name_token.as_ref()
