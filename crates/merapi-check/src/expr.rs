@@ -2686,7 +2686,9 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     #[inline]
     pub(crate) fn ecj_missing_field(&self, class: ClassId, name: &str, node: &SyntaxNode) {
-        if self.cx.sources.options.ecj.active {
+        if self.cx.sources.options.ecj.active
+            && !crate::enter::hierarchy_complete(self.model(), class)
+        {
             self.ecj_missing_field_slow(class, name, node);
         }
     }
@@ -3314,7 +3316,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             _ => self.method_candidates_shared(&site_ty, site_class, &name, targs.as_deref()),
         };
-        if self.missing_lookup.is_none()
+        if !(self.syms().ecj || self.speculative || self.constant_only)
+            && self.missing_lookup.is_none()
             && cargs
                 .exprs
                 .iter()
@@ -11156,7 +11159,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                     | ExprKind::StaticField { .. }
             )
         };
-        let distinct = std::mem::discriminant(&target.kind) != std::mem::discriminant(&value.kind);
+        let distinct = match (&target.kind, &value.kind) {
+            (ExprKind::Local(a), ExprKind::Local(b)) => a != b,
+            (ExprKind::Field { field: a, .. }, ExprKind::Field { field: b, .. })
+            | (ExprKind::StaticField { field: a, .. }, ExprKind::StaticField { field: b, .. }) => {
+                a.name != b.name
+            }
+            (a, b) => std::mem::discriminant(a) != std::mem::discriminant(b),
+        };
         if !variable(target)
             || variable(value) && distinct
             || matches!(

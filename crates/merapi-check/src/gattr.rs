@@ -1954,14 +1954,21 @@ impl Attr<'_, '_> {
         }
     }
 
-    pub fn validate_type(&mut self, node: &ast::Type, ty: &Type, check_raw: bool) {
+    #[inline(never)]
+    fn validate_ecj_type(&mut self, node: &ast::Type, ty: &Type) {
         self.record_ecj_type_ref(node, ty);
-        if self.syms().ecj
-            && !self.speculative
-            && node.syntax().green().children().len() > 1
-            && crate::annotate::green_has_annotation(&node.syntax().green())
-        {
-            self.check_package_annotations(node);
+        if !self.speculative {
+            let green = node.syntax().green();
+            if green.children().len() > 1 && crate::annotate::green_has_annotation(&green) {
+                self.check_package_annotations(node);
+            }
+        }
+    }
+
+    #[inline]
+    pub fn validate_type(&mut self, node: &ast::Type, ty: &Type, check_raw: bool) {
+        if self.syms().ecj {
+            self.validate_ecj_type(node, ty);
         }
         self.validate_type_in(node, ty, check_raw, true, false);
     }
