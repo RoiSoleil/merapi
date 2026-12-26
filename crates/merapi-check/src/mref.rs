@@ -3065,6 +3065,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             if ok
                 && w.has_non_silent_unchecked()
                 && !(self.cx.sources.options.ecj.active && lookup.kind == Kind::Ctor)
+                && !self.checked_in_argument(node)
             {
                 self.warn_unchecked_assign(at, &res_ty, &desc.ret);
             }
@@ -4745,7 +4746,11 @@ impl MethodRefArg<'_, '_> {
         let captured = self
             .env
             .mref_result_capture(TextSize::from(self.pos()), &ret, free_var);
-        if !cx.assignable_with(&captured, &desc.ret, &mut Warner::new()) {
+        let compatible = match types.ecj {
+            true => cx.assignable_with(&captured, &desc.ret, &mut Warner::new()),
+            false => cx.assignable(&captured, &desc.ret, None),
+        };
+        if !compatible {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
         self.ecj_record_inference_missing(cx, formal, m, desc, &mtype, unbound, ctor);

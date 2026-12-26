@@ -1508,6 +1508,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         !contexts.is_empty() && outermost.parent().is_some_and(|p| p.kind() == ARG_LIST)
     }
 
+    pub(crate) fn checked_in_argument(&self, source: &merapi_syntax::SyntaxNode) -> bool {
+        let argument = |p: merapi_syntax::SyntaxNode| p.kind() == ARG_LIST;
+        !self.syms().ecj
+            && Self::checked_source(source)
+                .1
+                .parent()
+                .is_some_and(argument)
+    }
+
     fn check_contexts(source: &merapi_syntax::SyntaxNode) -> Vec<&'static str> {
         Self::checked_source(source).0
     }
