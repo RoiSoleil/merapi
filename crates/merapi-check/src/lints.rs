@@ -28,6 +28,91 @@ fn integral_value(c: &Const) -> Option<i64> {
     }
 }
 
+fn is_reported_class(cx: &crate::attr::ClassCx<'_>, class: ClassId) -> bool {
+    use merapi_model::Flags;
+    let auxiliary = crate::lint::category_bit("auxiliaryclass");
+    let model = cx.model;
+    let deprecated = Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0);
+    let preview = Flags(Flags::PREVIEW_API.0 | Flags::PREVIEW_REFLECTIVE.0);
+    let Ok(info) = model.complete(class) else {
+        return true;
+    };
+    cx.sources.options.lints & auxiliary != 0
+        || cx.preview
+        || info.flags.intersects(preview)
+        || cx
+            .sources
+            .class_deprecation(model, class)
+            .intersects(deprecated)
+        || crate::lint::is_proprietary(model, class)
+        || matches!(info.nesting, merapi_model::Nesting::Member { outer }
+            if is_reported_class(cx, outer))
+}
+
+pub(crate) fn is_reported_type(cx: &crate::attr::ClassCx<'_>, ty: &Type) -> bool {
+    match ty {
+        Type::Class(c) => {
+            is_reported_class(cx, c.class) || c.args.iter().any(|a| is_reported_type(cx, a))
+        }
+        Type::Array(element) => is_reported_type(cx, element),
+        Type::Wildcard(w) => match &**w {
+            merapi_model::Wildcard::Extends(t) | merapi_model::Wildcard::Super(t) => {
+                is_reported_type(cx, t)
+            }
+            _ => false,
+        },
+        Type::TypeVar(_) | Type::Primitive(_) => false,
+        _ => true,
+    }
+}
+
+pub(crate) fn supertype_deprecations(
+    cx: &crate::attr::ClassCx<'_>,
+    decl: &ast::TypeDecl,
+) -> Vec<merapi_diag::Diagnostic> {
+    let object = cx.types.syms.object;
+    let superclass = cx.info.superclass.iter();
+    let mut supertypes = superclass
+        .filter(|t| t.class_id() != Some(object))
+        .chain(cx.info.interfaces.iter());
+    if !supertypes.any(|t| is_reported_type(cx, t)) {
+        return Vec::new();
+    }
+    let (extends, implements) = match decl {
+        ast::TypeDecl::ClassDecl(d) => (d.extends_clause(), d.implements_clause()),
+        ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None),
+        ast::TypeDecl::EnumDecl(d) => (None, d.implements_clause()),
+        ast::TypeDecl::RecordDecl(d) => (None, d.implements_clause()),
+        _ => (None, None),
+    };
+    if extends.is_none() && implements.is_none() {
+        return Vec::new();
+    }
+    let mut attr = Attr::new(cx, false);
+    let clauses = extends.iter().flat_map(|e| e.types());
+    let types: Vec<(ast::Type, Type)> = clauses
+        .chain(implements.iter().flat_map(|e| e.types()))
+        .map(|t| {
+            let ty = attr.signature_type(&t, None);
+            (t, ty)
+        })
+        .collect();
+    attr.diags.clear();
+    for (t, ty) in &types {
+        if let (ast::Type::ClassType(ct), Type::Class(c)) = (t, ty) {
+            attr.lint_deprecated_type(c.class, ct.syntax());
+        }
+    }
+    let parameterized = |t: &ast::Type| {
+        let mut below = t.syntax().descendants();
+        below.any(|n| n.kind() == SyntaxKind::TYPE_ARGUMENTS)
+    };
+    for (t, ty) in types.iter().filter(|(t, _)| parameterized(t)) {
+        attr.deprecated_in(t, ty);
+    }
+    attr.diags
+}
+
 pub(crate) fn signature_deprecations(
     cx: &crate::attr::ClassCx<'_>,
     members: &[ast::Member],
@@ -1633,22 +1718,7 @@ impl Attr<'_, '_> {
     }
 
     fn declared_deprecation(&self, class: ClassId) -> merapi_model::Flags {
-        let sources = self.cx.sources;
-        if let Some(i) = sources.class_index(class)
-            && let Some(node) = sources.class_node(i)
-        {
-            let mods = sources
-                .decl(i)
-                .as_ref()
-                .and_then(crate::enter::decl_modifiers);
-            let ecj = sources.options.ecj.active;
-            let flags = crate::enter::decl_deprecation(&node, mods.as_ref(), ecj);
-            return merapi_model::Flags(flags);
-        }
-        self.model()
-            .complete(class)
-            .map(|i| i.flags)
-            .unwrap_or(merapi_model::Flags(0))
+        self.cx.sources.class_deprecation(self.model(), class)
     }
 
     pub(crate) fn deprecated_in_type(&mut self, node: &ast::Type) {
@@ -1762,6 +1832,7 @@ impl Attr<'_, '_> {
         if self.syms().ecj {
             self.ecj_deprecated_class(class, pos, node);
         } else {
+            self.check_auxiliary(class, pos, node);
             self.warn_deprecated_class(class, pos, node);
         }
         let preview = self
@@ -1819,7 +1890,9 @@ impl Attr<'_, '_> {
                 &[kind.to_string(), simple],
             );
         }
-        self.check_auxiliary(class, pos, node);
+        if self.syms().ecj {
+            self.check_auxiliary(class, pos, node);
+        }
         if !self.constant_only && crate::lint::is_proprietary(self.model(), class) {
             let simple = self.types().class_symbol(class);
             let simple = if self.types().syms.raw {

@@ -3666,9 +3666,8 @@ pub fn attribute_with<'a>(
         diagnostics.extend(enclosing_name_clash(&cx, &class_node));
     }
     let mut unit_flags = info.flags;
-    if crate::enter::decl_deprecation(&class_node, decl_mods.as_ref(), sources.options.ecj.active)
-        != 0
-    {
+    let deprecation = sources.class_deprecation(model, cx.class);
+    if deprecation != Flags(0) {
         unit_flags = Flags(unit_flags.0 | Flags::DEPRECATED.0);
     }
     let own_abstract = if is_enum && !sources.specialized_enum(index) {
@@ -3876,12 +3875,14 @@ pub fn attribute_with<'a>(
             ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None),
             _ => (None, None),
         };
+        attr.signature_types = !ecj;
         for t in extends.iter().flat_map(|e| e.types()) {
             attr.validate_node(&t, true);
         }
         for t in implements.iter().flat_map(|e| e.types()) {
             attr.validate_node(&t, true);
         }
+        attr.signature_types = false;
         if ecj && let ast::TypeDecl::RecordDecl(d) = decl {
             for component in d.header().iter().flat_map(|h| h.components()) {
                 let Some(ty) = component.ty() else {
@@ -3915,6 +3916,16 @@ pub fn attribute_with<'a>(
     }
     let (mut signature, mut component_lints, mut member_signatures) =
         crate::lints::signature_deprecations(&cx, cx.members());
+    if !ecj && let Some(decl) = &decl {
+        let mut supertypes = crate::lints::supertype_deprecations(&cx, decl);
+        if defers {
+            supertypes.append(&mut header_lints);
+            header_lints = supertypes;
+        } else if !supertypes.is_empty() {
+            supertypes.append(&mut signature);
+            signature = supertypes;
+        }
+    }
     if sources.options.ecj.deprecation {
         let mut attr = Attr::new(&cx, false);
         attr.ecj_deprecated_type_members();
@@ -4392,7 +4403,8 @@ pub fn attribute_with<'a>(
         let mut attr = Attr::new(&cx, false);
         let at = attr.span_at(decl_pos, &class_node);
         attr.lint_dep_ann(
-            crate::enter::javadoc_deprecated(&class_node)
+            (ecj || deprecation != Flags(0))
+                && crate::enter::javadoc_deprecated(&class_node)
                 && crate::enter::deprecation_flags(decl_mods.as_ref()) == 0,
             decl_mods.as_ref(),
             at,
