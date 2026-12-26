@@ -1,0 +1,13 @@
+true
+----------
+1. WARNING in A.java (at line 3)
+	Object clone() throws IOException;
+	       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+Exception IOException is not compatible with throws clause in Object.clone(), thus this interface cannot be implemented
+----------
+2. WARNING in A.java (at line 5)
+	interface B { int clone() throws CloneNotSupportedException; }
+	              ^^^
+The return type is incompatible with Object.clone(), thus this interface cannot be implemented
+----------
+2 problems (2 warnings)

@@ -859,6 +859,10 @@ pub const UNNECESSARY_INSTANCEOF: MessageKey = ecj(
 );
 pub const CHAR_ARRAY_IN_CONCATENATION: MessageKey =
     ecj("W4727", "Must explicitly convert the char[] to a String");
+pub const INCOMPATIBLE_EXCEPTION_NON_INHERITED: MessageKey = ecj(
+    "W4728",
+    "Exception {0} is not compatible with throws clause in {1}, thus this interface cannot be implemented",
+);
 pub const UNDOCUMENTED_EMPTY_BLOCK: MessageKey = ecj("W4720", "Empty block should be documented");
 
 #[cfg(test)]

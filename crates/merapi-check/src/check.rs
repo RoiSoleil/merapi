@@ -386,9 +386,18 @@ impl<'a> ClassCx<'a> {
                 other.info.name,
                 self.ecj_inherited_params(other, site)
             );
+            let inherited =
+                !self.is_interface_class(m.owner) || other.info.flags.contains(Flags::PUBLIC);
+            let d = match inherited {
+                true => {
+                    Diagnostic::error(crate::ecj_messages::INCOMPATIBLE_EXCEPTION_IN_THROWS_CLAUSE)
+                }
+                false => {
+                    Diagnostic::warning(crate::ecj_messages::INCOMPATIBLE_EXCEPTION_NON_INHERITED)
+                }
+            };
             out.push(
-                Diagnostic::error(crate::ecj_messages::INCOMPATIBLE_EXCEPTION_IN_THROWS_CLAUSE)
-                    .arg(crate::unused::Short(self.model).simple(c))
+                d.arg(crate::unused::Short(self.model).simple(c))
                     .arg(shown)
                     .at(at),
             );
