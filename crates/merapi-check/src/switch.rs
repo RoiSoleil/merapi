@@ -1077,11 +1077,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 };
                             if unconditional {
                                 if has_unconditional {
-                                    self.error(
-                                        messages::DUPLICATE_UNCONDITIONAL_PATTERN,
-                                        pat_at,
-                                        &[],
-                                    );
+                                    if !self.syms().ecj {
+                                        self.error(
+                                            messages::DUPLICATE_UNCONDITIONAL_PATTERN,
+                                            pat_at,
+                                            &[],
+                                        );
+                                    }
                                 } else if has_default {
                                     self.error(
                                         messages::UNCONDITIONAL_PATTERN_AND_DEFAULT,
@@ -1100,7 +1102,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     );
                                 }
                                 has_unconditional = true;
-                                unconditional_label = Some((cases.len(), pats.len()));
+                                if unconditional_label.is_none() || !self.syms().ecj {
+                                    unconditional_label = Some((cases.len(), pats.len()));
+                                }
                             }
                             last_pattern_erroneous = matches!(erased_pt, Type::Error);
                             pats.push((CaseLabel::Pattern(pattern), lpos));
@@ -1198,7 +1202,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if pattern_switch || error_primitive_patterns {
             self.check_case_structure(&cases, &label_positions, &case_nodes, has_default);
-            self.check_dominance(&cases, &label_positions, &case_nodes, unconditional_label);
+            self.check_dominance(
+                &cases,
+                &label_positions,
+                &case_nodes,
+                &cases_ast,
+                unconditional_label,
+            );
         }
         if self.syms().ecj
             && self.cx.preview
@@ -1209,6 +1219,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             let at = Span::new(self.cx.file, crate::unused::trimmed_range(node));
             self.error(messages::DEFAULT_AND_BOTH_BOOLEAN_VALUES, at, &[]);
         }
+        let ecj_reference = self.syms().ecj
+            && kind == SelKind::Pattern
+            && enum_class.is_none()
+            && !seltype.is_primitive()
+            && self.syms().unboxed(&seltype).is_none();
+        let last_pattern_erroneous = last_pattern_erroneous && !ecj_reference;
         let unconditional = has_default || has_unconditional || last_pattern_erroneous;
         if last_pattern_erroneous
             && !has_default
@@ -1254,8 +1270,23 @@ impl<'a, 'c> Attr<'a, 'c> {
             && (expression || needs_exhaustive || error_primitive_patterns)
             && (kind != SelKind::Error || error_primitive)
         {
-            let boolean = boolean_switch && !error_primitive;
-            let (ok, m) = self.exhausts(&seltype, uncaptured, &cases, boolean);
+            let (ok, m) = match ecj_reference {
+                true => {
+                    let inferred = cases_ast
+                        .iter()
+                        .filter_map(case_label_of)
+                        .flat_map(|l| l.syntax().descendants().collect::<Vec<_>>())
+                        .filter_map(ast::TypePattern::cast)
+                        .filter(|p| matches!(p.ty(), Some(ast::Type::ClassType(c)) if crate::attr::is_var(&c)))
+                        .map(|p| start(p.syntax()))
+                        .collect();
+                    self.ecj_exhausts(&seltype, &cases, inferred)
+                }
+                false => {
+                    let boolean = boolean_switch && !error_primitive;
+                    self.exhausts(&seltype, uncaptured, &cases, boolean)
+                }
+            };
             exhaustive = ok;
             if !ok
                 && self.cx.sources.options.ecj.active
@@ -1408,6 +1439,31 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.diags.push(d.at(at));
     }
 
+    fn ecj_rejected_patterns(&self, nodes: &[ast::SwitchCase]) -> Vec<TextSize> {
+        let patterns: Vec<merapi_span::TextRange> = nodes
+            .iter()
+            .filter_map(case_label_of)
+            .flat_map(|l| l.labels())
+            .filter_map(|l| match l {
+                ast::CaseLabel::CasePattern(p) => {
+                    Some(crate::unused::trimmed_range(p.pattern()?.syntax()))
+                }
+                _ => None,
+            })
+            .collect();
+        self.diags
+            .iter()
+            .filter(|d| {
+                d.severity == merapi_diag::Severity::Error
+                    && d.key.code != messages::PATTERN_TYPE_CANNOT_INFER.code
+                    && d.key.code != messages::PATTERN_DOMINATED.code
+            })
+            .filter_map(|d| d.primary.as_ref())
+            .filter(|l| l.span.file == self.cx.file && patterns.contains(&l.span.range))
+            .map(|l| l.span.range.start())
+            .collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn ecj_not_exhaustive(
         &mut self,
@@ -1419,24 +1475,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         missing: &[String],
         selector: &SyntaxNode,
     ) {
-        let patterns: Vec<merapi_span::TextRange> = nodes
-            .iter()
-            .filter_map(case_label_of)
-            .flat_map(|l| l.labels())
-            .filter_map(|l| match l {
-                ast::CaseLabel::CasePattern(p) => Some(p.syntax().text_range()),
-                _ => None,
-            })
-            .collect();
-        let failed = self.diags.iter().any(|d| {
-            d.severity == merapi_diag::Severity::Error
-                && !d.key.ecj.ends_with("cannot be resolved to a type")
-                && d.key.code != crate::ecj_messages::RECORD_COMPONENT_MISMATCH.code
-                && d.primary.as_ref().is_some_and(|l| {
-                    l.span.file == self.cx.file
-                        && patterns.iter().any(|p| p.contains_range(l.span.range))
-                })
-        });
+        let failed = !self.ecj_rejected_patterns(nodes).is_empty();
         if failed {
             return;
         }
@@ -1464,10 +1503,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 matches!(l, CaseLabel::Pattern(p) if matches!(p.kind, PatternKind::Record { .. }))
             })
         });
-        let sealed = seltype
-            .class_id()
-            .and_then(|c| self.model().complete(c).ok())
-            .is_some_and(|i| i.flags.contains(merapi_model::Flags::SEALED));
+        let sealed = self.ecj_sealed(seltype);
         let listed =
             self.cx.sources.options.source >= 27 && (records || sealed) && !missing.is_empty();
         let key = match (expression, listed) {
@@ -2223,13 +2259,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         cases: &[Case],
         positions: &[Vec<TextSize>],
         nodes: &[SyntaxNode],
+        cases_ast: &[ast::SwitchCase],
         unconditional: Option<(usize, usize)>,
     ) {
         let options = &self.cx.sources.options;
-        let exact_constants = !options.ecj.active && !self.primitive_patterns_removed();
+        let ecj = options.ecj.active;
+        let exact_constants = !ecj && !self.primitive_patterns_removed();
         let exact_values = exact_constants && options.javac >= EXACT_CONSTANTS_SINCE;
         let ecj_values = options.ecj.active && self.cx.preview;
         let closed = unconditional.filter(|_| exact_values && self.cx.preview || ecj_values);
+        let rejected = match options.ecj.active {
+            true => self.ecj_rejected_patterns(cases_ast),
+            false => Vec::new(),
+        };
         let mut prior: Vec<(usize, usize)> = Vec::new();
         let mut seen_default = false;
         let mut seen_default_label = false;
@@ -2256,6 +2298,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     continue;
                 }
+                if matches!(label, CaseLabel::Pattern(p) if rejected.contains(&p.pos)) {
+                    continue;
+                }
                 let is_pattern = matches!(label, CaseLabel::Pattern(_));
                 let default_dominates = if self.cx.sources.options.ecj.active {
                     is_pattern
@@ -2270,6 +2315,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 for &(tc, tl) in prior.iter().rev() {
                     let test_case = &cases[tc];
                     let test_label = &test_case.pats[tl].0;
+                    if is_pattern && ecj && unconditional == Some((tc, tl)) {
+                        self.error(messages::PATTERN_DOMINATED, at, &[]);
+                        break;
+                    }
                     if closed == Some((tc, tl)) {
                         self.error(messages::PATTERN_DOMINATED, at, &[]);
                         continue;
@@ -2318,6 +2367,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     };
                     if dominated {
                         self.error(messages::PATTERN_DOMINATED, at, &[]);
+                        if self.syms().ecj {
+                            break;
+                        }
                     }
                 }
                 prior.push((ci, cur));
@@ -2369,6 +2421,11 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn pattern_dominated(&self, existing: &Pattern, current: &Pattern) -> bool {
+        if self.syms().ecj
+            && (matches!(existing.ty, Type::Error) || matches!(current.ty, Type::Error))
+        {
+            return false;
+        }
         let et = self.types().erasure(&existing.ty);
         let ct = self.types().erasure(&current.ty);
         if !self.syms().ecj

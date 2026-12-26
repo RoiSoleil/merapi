@@ -15,6 +15,7 @@ pub mod constfold;
 mod cycles;
 mod dangling;
 mod deferred;
+mod ecj_exhaust;
 mod enter;
 mod enums;
 mod exc;
