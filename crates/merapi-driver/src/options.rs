@@ -568,7 +568,7 @@ impl Options {
                 || flag == "--processor-module-path"
                 || flag == "-proc:only"
                 || flag == "-proc:full"
-                || flag.starts_with("-A")
+                || self.mode == Mode::Ecj && flag.starts_with("-A")
                 || flag == "-Xprint"
         })
     }
@@ -1235,6 +1235,8 @@ mod tests {
         assert!(plain.processing_enabled());
         let off = parse(Mode::Javac, args(&["-cp", "x", "A.java"])).unwrap();
         assert!(!off.processing_enabled());
+        let keys = parse(Mode::Javac, args(&["-Akey=v", "A.java"])).unwrap();
+        assert!(!keys.processing_enabled());
         let ecj = parse(
             Mode::Ecj,
             args(&[
