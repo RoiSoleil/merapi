@@ -376,9 +376,26 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
         if range.is_empty() {
             return None;
         }
-        return whole_expression(root, range);
+        let whole = whole_expression(root, range);
+        return match key == messages::UNCHECKED_CAST_TO_TYPE {
+            true => whole.map(|whole| parenthesized(root, whole)),
+            false => whole,
+        };
     }
     None
+}
+
+fn parenthesized(root: &SyntaxNode, range: TextRange) -> TextRange {
+    let token = root.token_at_offset(range.start()).right_biased();
+    let mut nodes = token
+        .into_iter()
+        .flat_map(|t| t.parent_ancestors())
+        .skip_while(|n| trimmed_range(n) != range);
+    let outer = nodes.by_ref().skip(1).take_while(|n| {
+        let statement = |p: SyntaxNode| ast::Stmt::can_cast(p.kind());
+        n.kind() == PAREN_EXPR && !n.parent().is_some_and(statement)
+    });
+    outer.last().map_or(range, |n| trimmed_range(&n))
 }
 
 fn restricted_whole_type(

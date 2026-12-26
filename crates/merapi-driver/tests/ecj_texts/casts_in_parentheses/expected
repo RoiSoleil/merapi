@@ -1,0 +1,63 @@
+true
+----------
+1. WARNING in A.java (at line 4)
+	((List<String>) o).size();
+	^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to List<String>
+----------
+2. WARNING in A.java (at line 5)
+	List<String> l = ((List<String>) o);
+	                 ^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to List<String>
+----------
+3. WARNING in A.java (at line 6)
+	l = (((List<String>) o));
+	    ^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to List<String>
+----------
+4. WARNING in A.java (at line 7)
+	for (String s : (List<String>) o) { }
+	            ^
+The value of the local variable s is not used
+----------
+5. WARNING in A.java (at line 7)
+	for (String s : (List<String>) o) { }
+	                ^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to List<String>
+----------
+6. WARNING in A.java (at line 8)
+	if (((Map<String, Boolean>) o).get("")) { }
+	    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to Map<String,Boolean>
+----------
+7. WARNING in A.java (at line 9)
+	l.addAll(((List<String>) o));
+	         ^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to List<String>
+----------
+8. WARNING in A.java (at line 10)
+	Object p = (o == null) ? ((List<String>) o) : (List<String>) l;
+	       ^
+The value of the local variable p is not used
+----------
+9. WARNING in A.java (at line 10)
+	Object p = (o == null) ? ((List<String>) o) : (List<String>) l;
+	                         ^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to List<String>
+----------
+10. WARNING in A.java (at line 11)
+	((List<String>) o).forEach(x -> { });
+	^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to List<String>
+----------
+11. WARNING in A.java (at line 12)
+	synchronized ((List<String>) o) { }
+	              ^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to List<String>
+----------
+12. WARNING in A.java (at line 13)
+	switch (((Map<String, Integer>) o).get("")) { }
+	        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to Map<String,Integer>
+----------
+12 problems (12 warnings)
