@@ -158,6 +158,8 @@ struct PackageEntry {
     classes: OnceLock<Box<[Symbol]>>,
 }
 
+const HIERARCHY_WORDS: usize = 4096;
+
 struct ClassEntry {
     name: Symbol,
     module: ModuleId,
@@ -172,7 +174,6 @@ struct ClassEntry {
     first_read: std::sync::atomic::AtomicU64,
     newer: std::sync::atomic::AtomicU8,
     replay_outer: std::sync::atomic::AtomicU8,
-    hierarchy_complete: std::sync::atomic::AtomicBool,
 }
 
 impl ClassEntry {
@@ -191,7 +192,6 @@ impl ClassEntry {
             first_read: std::sync::atomic::AtomicU64::new(u64::MAX),
             newer: std::sync::atomic::AtomicU8::new(0),
             replay_outer: std::sync::atomic::AtomicU8::new(0),
-            hierarchy_complete: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -253,6 +253,7 @@ pub struct Model {
     hidden_packages: RwLock<FxHashMap<Symbol, bool>>,
     platform_packages: OnceLock<Box<[Symbol]>>,
     classes: AppendVec<ClassEntry>,
+    complete_hierarchies: Box<[std::sync::atomic::AtomicU64]>,
     synthetic_type_vars: AppendVec<OnceLock<TypeVarInfo>>,
     class_ids: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     class_refs: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
@@ -556,6 +557,7 @@ impl Model {
             hidden_packages: RwLock::new(FxHashMap::default()),
             platform_packages: OnceLock::new(),
             classes: AppendVec::new(),
+            complete_hierarchies: (0..HIERARCHY_WORDS).map(|_| Default::default()).collect(),
             synthetic_type_vars: AppendVec::new(),
             class_ids: RwLock::new(FxHashMap::default()),
             class_refs: RwLock::new(FxHashMap::default()),
@@ -3452,15 +3454,22 @@ impl Model {
 
     #[inline]
     pub fn hierarchy_known_complete(&self, class: ClassId) -> bool {
-        self.class_entry(class)
-            .hierarchy_complete
-            .load(std::sync::atomic::Ordering::Relaxed)
+        self.complete_hierarchies
+            .get((class.0 / u64::BITS) as usize)
+            .is_some_and(|word| {
+                let bits = word.load(std::sync::atomic::Ordering::Relaxed);
+                bits & (1 << (class.0 % u64::BITS)) != 0
+            })
     }
 
     pub fn mark_hierarchy_complete(&self, class: ClassId) {
-        self.class_entry(class)
-            .hierarchy_complete
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(word) = self
+            .complete_hierarchies
+            .get((class.0 / u64::BITS) as usize)
+        {
+            let bit = 1 << (class.0 % u64::BITS);
+            word.fetch_or(bit, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     pub fn mark_abstract_enum(&self, class: ClassId) {
