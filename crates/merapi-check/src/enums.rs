@@ -333,6 +333,11 @@ impl Attr<'_, '_> {
         out
     }
 
+    fn enum_left_abstract(&self) -> bool {
+        self.cx.sources.specialized_enum(self.cx.index)
+            && crate::resolve::first_unimplemented(self.cx).is_some()
+    }
+
     fn enum_constant_inner(&mut self, c: &ast::EnumConstant, ordinal: usize) -> Expr {
         let node = c.syntax();
         let pos = c
@@ -357,6 +362,11 @@ impl Attr<'_, '_> {
         let class = self.cx.class;
         let this_ty = self.cx.this_type.clone();
         let cargs = self.call_args(c.args());
+        if c.body().is_none() && !self.syms().ecj && self.enum_left_abstract() {
+            let shown = self.types().class_symbol(class);
+            self.error(messages::ABSTRACT_INSTANTIATION, at, &[shown]);
+            return Expr::error(pos);
+        }
         let ctx = crate::infer::CallContext {
             expected: None,
             poly: false,
