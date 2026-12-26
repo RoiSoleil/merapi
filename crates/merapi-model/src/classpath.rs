@@ -250,6 +250,7 @@ pub(crate) struct Jar {
     cache_id: Option<u64>,
 }
 
+const JMOD_CLASSES: &[u8] = b"classes/";
 const VERSIONS: &str = "META-INF/versions/";
 
 fn manifest(zip: &Zip, offset: Option<u32>) -> Option<Vec<u8>> {
@@ -304,7 +305,7 @@ fn table_bytes<K, V>(map: &FxHashMap<K, V>) -> usize {
 }
 
 impl JarIndex {
-    fn build(zip: &Zip, release: Option<u32>) -> Result<JarIndex> {
+    fn build(zip: &Zip, release: Option<u32>, root: &[u8]) -> Result<JarIndex> {
         let mut offsets: FxHashMap<Arc<str>, u32> =
             FxHashMap::with_capacity_and_hasher(zip.entry_count_hint(), Default::default());
         let mut packages: FxHashMap<Box<str>, Vec<Arc<str>>> = FxHashMap::default();
@@ -314,6 +315,9 @@ impl JarIndex {
         let release_for_versions = release.filter(|&r| r >= 9);
         let mut raw_versioned: FxHashMap<Box<str>, (u32, u32, Box<str>)> = FxHashMap::default();
         zip.scan_names(|offset, name| {
+            let Some(name) = name.strip_prefix(root) else {
+                return;
+            };
             if name.starts_with(VERSIONS.as_bytes()) {
                 has_versioned = true;
                 let Some(max) = release_for_versions else {
@@ -780,7 +784,7 @@ impl Entry {
                 cache_id: Some(cache_id),
             }))));
         }
-        let index = match JarIndex::build(&zip, release) {
+        let index = match JarIndex::build(&zip, release, b"") {
             Ok(index) => Arc::new(index),
             Err(error) => {
                 invalidate_cached(path);
@@ -799,6 +803,16 @@ impl Entry {
             index,
             cache_id: None,
         }))))
+    }
+
+    pub(crate) fn open_jmod(path: &Path) -> Result<Entry> {
+        let zip = Zip::open(path).map_err(|e| Error::io(e.to_string()))?;
+        let index = Arc::new(JarIndex::build(&zip, None, JMOD_CLASSES)?);
+        Ok(Entry::Jar(Box::new(Jar {
+            zip,
+            index,
+            cache_id: None,
+        })))
     }
 
     pub(crate) fn packages(&self) -> Vec<String> {

@@ -877,11 +877,21 @@ pub fn graph_diagnostics(
             );
         }
     }
-    for jar in model.unnamed_module_jars() {
-        out.push(
-            Diagnostic::error(messages::CANT_GET_MODULE_NAME_FOR_JAR)
-                .arg(merapi_diag::display_path(jar)),
-        );
+    for error in model.module_path_errors() {
+        let (key, path) = match error {
+            merapi_model::ModulePathError::Unnamed(jar) => {
+                (messages::CANT_GET_MODULE_NAME_FOR_JAR, jar)
+            }
+            merapi_model::ModulePathError::Unreadable(_)
+                if options.mode == merapi_diag::Mode::Ecj =>
+            {
+                continue;
+            }
+            merapi_model::ModulePathError::Unreadable(path) => {
+                (messages::CANT_READ_MODULE_FILE, path)
+            }
+        };
+        out.push(Diagnostic::error(key).arg(merapi_diag::display_path(path)));
     }
     let untagged = javac < 25 && options.mode != merapi_diag::Mode::Ecj;
     let options_disabled = options

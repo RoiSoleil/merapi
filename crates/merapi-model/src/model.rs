@@ -272,7 +272,7 @@ pub struct Model {
     bad_class_path: Vec<(PathBuf, Error)>,
     module_options: ModuleOptions,
     target: Option<u32>,
-    unnamed_jars: Vec<PathBuf>,
+    module_path_errors: Vec<modules::ModulePathError>,
     binary_modules: Vec<BinaryModule>,
     source_outputs: Vec<(Symbol, u32)>,
     patches: Vec<Patch>,
@@ -506,7 +506,12 @@ impl Model {
         let opened: Vec<_> = options
             .class_path
             .par_iter()
-            .map(|path| Entry::open(path, options.multi_release))
+            .map(
+                |path| match options.ecj_class_reader && modules::is_jmod(path, true) {
+                    true if path.is_file() => Entry::open_jmod(path).map(Some),
+                    _ => Entry::open(path, options.multi_release),
+                },
+            )
             .collect();
         for (path, opened) in options.class_path.iter().zip(opened) {
             match opened {
@@ -529,7 +534,7 @@ impl Model {
         let unnamed_entries = class_path.len();
         let mut binary_modules = Vec::new();
         let mut patches = Vec::new();
-        let mut unnamed_jars = Vec::new();
+        let mut module_path_errors = Vec::new();
         let mut source_outputs = Vec::new();
         if modular {
             let paths = [
@@ -537,9 +542,12 @@ impl Model {
                 (&options.modules.module_path, false),
             ];
             for (path, system) in paths {
-                for found in
-                    modules::scan_module_path(path, options.multi_release, &mut unnamed_jars)
-                {
+                for found in modules::scan_module_path(
+                    path,
+                    options.multi_release,
+                    options.ecj_class_reader,
+                    &mut module_path_errors,
+                ) {
                     let (name, info, entry) = match found {
                         Found::Explicit { info, entry } => (info.name, Some(info), entry),
                         Found::Automatic { name, entry } => (Symbol::intern(&name), None, entry),
@@ -597,7 +605,7 @@ impl Model {
             bad_class_path,
             module_options: options.modules,
             target: options.target,
-            unnamed_jars,
+            module_path_errors,
             binary_modules,
             source_outputs,
             patches,
@@ -869,8 +877,8 @@ impl Model {
         }
     }
 
-    pub fn unnamed_module_jars(&self) -> &[PathBuf] {
-        &self.unnamed_jars
+    pub fn module_path_errors(&self) -> &[modules::ModulePathError] {
+        &self.module_path_errors
     }
 
     pub fn take_preview_classfiles(&self) -> Vec<(PathBuf, u16)> {

@@ -63,6 +63,17 @@ impl Found {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModulePathError {
+    Unnamed(PathBuf),
+    Unreadable(PathBuf),
+}
+
+pub(crate) fn is_jmod(path: &Path, ecj: bool) -> bool {
+    path.extension()
+        .is_some_and(|e| e == "jmod" || ecj && e.eq_ignore_ascii_case("jmod"))
+}
+
 fn module_info_of(entry: &Entry) -> Option<ModuleInfo> {
     let bytes = entry.read("module-info").ok()??;
     crate::reader::read_module_info(&bytes).ok()
@@ -136,7 +147,37 @@ pub fn is_module_name(name: &str) -> bool {
     })
 }
 
-fn open_module(path: &Path, release: Option<u32>, errors: &mut Vec<PathBuf>) -> Option<Found> {
+fn has_jmod_magic(path: &Path) -> bool {
+    let mut magic = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut magic))
+        .is_ok_and(|()| magic.starts_with(b"JM") && (magic[2] as i8, magic[3] as i8) <= (1, 0))
+}
+
+fn open_jmod(path: &Path, ecj: bool, errors: &mut Vec<ModulePathError>) -> Option<Found> {
+    let entry = match ecj || has_jmod_magic(path) {
+        true => Entry::open_jmod(path).ok(),
+        false => None,
+    };
+    let found = entry.and_then(|entry| {
+        let info = module_info_of(&entry)?;
+        Some(Found::Explicit { info, entry })
+    });
+    if found.is_none() && path.exists() {
+        errors.push(ModulePathError::Unreadable(path.to_path_buf()));
+    }
+    found
+}
+
+fn open_module(
+    path: &Path,
+    release: Option<u32>,
+    ecj: bool,
+    errors: &mut Vec<ModulePathError>,
+) -> Option<Found> {
+    if is_jmod(path, ecj) && !path.is_dir() {
+        return open_jmod(path, ecj, errors);
+    }
     let entry = Entry::open(path, release).ok()??;
     if let Some(info) = module_info_of(&entry) {
         return Some(Found::Explicit { info, entry });
@@ -149,7 +190,7 @@ fn open_module(path: &Path, release: Option<u32>, errors: &mut Vec<PathBuf>) -> 
                 None => automatic_name(path),
             };
             let Some(name) = name else {
-                errors.push(path.to_path_buf());
+                errors.push(ModulePathError::Unnamed(path.to_path_buf()));
                 return None;
             };
             Some(Found::Automatic { name, entry })
@@ -161,7 +202,8 @@ fn open_module(path: &Path, release: Option<u32>, errors: &mut Vec<PathBuf>) -> 
 pub(crate) fn scan_module_path(
     paths: &[PathBuf],
     release: Option<u32>,
-    errors: &mut Vec<PathBuf>,
+    ecj: bool,
+    errors: &mut Vec<ModulePathError>,
 ) -> Vec<Found> {
     use rayon::prelude::*;
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -174,18 +216,18 @@ pub(crate) fn scan_module_path(
             children.sort();
             candidates.extend(children.into_iter().filter(|child| {
                 let is_jar = child.extension().is_some_and(|e| e == "jar");
-                (is_jar && child.is_file())
+                ((is_jar || is_jmod(child, ecj)) && child.is_file())
                     || crate::classpath::exact_file(child, "module-info.class").is_some()
             }));
             continue;
         }
         candidates.push(path.clone());
     }
-    let opened: Vec<(Option<Found>, Vec<PathBuf>)> = candidates
+    let opened: Vec<(Option<Found>, Vec<ModulePathError>)> = candidates
         .par_iter()
         .map(|path| {
             let mut failed = Vec::new();
-            (open_module(path, release, &mut failed), failed)
+            (open_module(path, release, ecj, &mut failed), failed)
         })
         .collect();
     let mut out: Vec<Found> = Vec::new();

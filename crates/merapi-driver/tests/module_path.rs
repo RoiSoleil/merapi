@@ -1323,3 +1323,55 @@ fn ecj_reads_the_versions_of_a_jar_only_with_a_release() {
         }
     }
 }
+
+#[test]
+fn reads_the_modules_of_jmod_files() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    if !jdk.tool("jmod").is_file() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let info = write(root, "lib/module-info.java", "module lib { exports l; }\n");
+    let library = write(root, "lib/l/L.java", "package l;\npublic class L { }\n");
+    run(Command::new(jdk.javac())
+        .arg("-d")
+        .arg(root.join("classes"))
+        .args([&info, &library]));
+    std::fs::create_dir(root.join("mods")).unwrap();
+    run(Command::new(jdk.tool("jmod")).current_dir(root).args([
+        "create",
+        "--class-path",
+        "classes",
+        "mods/lib.jmod",
+    ]));
+    std::fs::write(root.join("bad.jmod"), b"JM\x01\x01").unwrap();
+    write(root, "module-info.java", "module m { requires lib; }\n");
+    write(root, "p/P.java", "package p;\nclass P { l.L l; }\n");
+    write(root, "U.java", "class U { l.L l; }\n");
+    let compile = |mode: &str, args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .args([mode, "-source", "21", "-target", "21", "-d", "out"])
+            .args(args)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), text)
+    };
+    for mode in ["--mode=javac", "--mode=ecj"] {
+        for path in ["mods/lib.jmod", "mods"] {
+            let (success, text) = compile(mode, &["-p", path, "module-info.java", "p/P.java"]);
+            assert!(success, "{mode} {path}\n{text}");
+        }
+        let (success, text) = compile(mode, &["-cp", "mods/lib.jmod", "U.java"]);
+        assert_eq!(success, mode == "--mode=ecj", "{mode}\n{text}");
+    }
+    let (success, text) = compile("--mode=javac", &["-p", "bad.jmod", "U.java"]);
+    assert!(!success);
+    assert!(text.contains("error: cannot read file bad.jmod"), "{text}");
+}

@@ -496,6 +496,14 @@ pub const CANT_GET_MODULE_NAME_FOR_JAR: MessageKey = MessageKey {
     raw: "compiler.err.locn.cant.get.module.name.for.jar: {0}",
 };
 
+pub const CANT_READ_MODULE_FILE: MessageKey = MessageKey {
+    code: "M4750",
+    merapi: "cannot read file {0}",
+    javac: "cannot read file {0}",
+    ecj: "cannot read file {0}",
+    raw: "compiler.err.locn.cant.read.file: {0}",
+};
+
 pub const HOST_MESSAGE: MessageKey = MessageKey {
     code: "M0133",
     merapi: "{0}",
