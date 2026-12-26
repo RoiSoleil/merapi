@@ -2196,6 +2196,19 @@ impl<'a> ClassCx<'a> {
             let Some(info) = self.model.type_var_info(var) else {
                 continue;
             };
+            let missing = info
+                .class_bound
+                .iter()
+                .chain(info.interface_bounds.iter())
+                .filter_map(Type::class_id)
+                .map(|b| crate::enter::javac_noncyclic_missing(self.model, b))
+                .find(|m| !m.is_empty());
+            if let Some(missing) = missing {
+                let at = Span::new(self.file, TextRange::empty(crate::attr::start(&param)));
+                out.extend(crate::enter::missing_lookup_access(
+                    self.model, &missing, at,
+                ));
+            }
             let count = info.class_bound.iter().count() + info.interface_bounds.len();
             if count < 2 || info.bound_diagnosed {
                 continue;

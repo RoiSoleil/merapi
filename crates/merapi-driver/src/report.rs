@@ -310,6 +310,7 @@ pub struct Reporter<'e, 'o, 'w> {
     bad_classes: FxHashSet<String>,
     reread_duplicates: FxHashMap<String, Vec<Diagnostic>>,
     missing_outers: std::collections::HashSet<String>,
+    imports_seeded: bool,
     speculative_missing: Vec<String>,
     reifiable_reported: bool,
     source_level: FxHashSet<(FileId, &'static str, String)>,
@@ -360,6 +361,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             bad_classes: FxHashSet::default(),
             reread_duplicates: FxHashMap::default(),
             missing_outers: std::collections::HashSet::new(),
+            imports_seeded: false,
             speculative_missing: Vec::new(),
             reifiable_reported: false,
             source_level: FxHashSet::default(),
@@ -393,6 +395,36 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
 
     pub fn set_decls(&mut self, decls: Vec<(FileId, TextRange)>) {
         self.decls.set(decls);
+    }
+
+    fn seed_failed_imports(&mut self) {
+        use merapi_syntax::ast::AstNode;
+        if std::mem::replace(&mut self.imports_seeded, true) || self.ecj.is_some() {
+            return;
+        }
+        for green in self.trees.values() {
+            let Some(root) = merapi_syntax::ast::CompilationUnit::cast(
+                merapi_syntax::SyntaxNode::new_root(green.clone()),
+            ) else {
+                continue;
+            };
+            for import in root.imports() {
+                if import.is_static() || import.is_on_demand() || import.is_module() {
+                    continue;
+                }
+                let Some(name) = import.name() else {
+                    continue;
+                };
+                let parts: Vec<String> = name
+                    .syntax()
+                    .descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .filter(|t| t.kind() == merapi_syntax::SyntaxKind::IDENT)
+                    .map(|t| t.text().to_string())
+                    .collect();
+                self.missing_outers.insert(parts.join("/"));
+            }
+        }
     }
 
     pub fn add_tree(&mut self, file: FileId, green: &merapi_check::Green) {
@@ -573,6 +605,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             if d.key == cm::CANT_ACCESS_MISSING_OUTER
                 || (d.key == cm::CANT_ACCESS_BAD_SOURCE_FILE && d.args.len() > 6)
             {
+                self.seed_failed_imports();
                 let alternative = |c: &Diagnostic| {
                     c.key == cm::CANT_ACCESS_MISSING_OUTER && !c.args.is_empty()
                         || c.key == cm::CANT_ACCESS_BAD_SOURCE_FILE && c.args.len() > 6

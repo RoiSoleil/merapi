@@ -1447,9 +1447,36 @@ impl<'a, 'c> Attr<'a, 'c> {
                         .is_some_and(|p| matches!(p.kind(), VARIABLE_DECLARATOR | RETURN_STMT)))
     }
 
+    pub(crate) fn missing_functional(&self, pt: &Type) -> Option<ClassId> {
+        let Type::Class(c) = pt else {
+            return None;
+        };
+        let model = self.model();
+        if model.hierarchy_known_complete(c.class)
+            || self.cx.sources.options.ecj.active
+            || self.speculative
+            || self.constant_only
+            || crate::find::active()
+            || !model.complete(c.class).is_ok_and(|i| i.is_interface())
+        {
+            return None;
+        }
+        let missing = self.cx.sources.hierarchy_missing(model, c.class);
+        missing.first().copied()
+    }
+
     pub fn lambda_expr(&mut self, l: &ast::LambdaExpr, pt: Option<Type>) -> Expr {
         let argument = std::mem::replace(&mut self.lambda_is_argument, false);
+        let missing = pt
+            .as_ref()
+            .filter(|_| !argument)
+            .and_then(|pt| self.missing_functional(pt));
+        let mark = self.diags.len();
         let e = self.lambda_expr_in(l, pt, argument);
+        if let Some(class) = missing {
+            let at = self.span_of(l.syntax());
+            self.push_missing(class, at, mark);
+        }
         self.lambda_is_argument = argument;
         e
     }

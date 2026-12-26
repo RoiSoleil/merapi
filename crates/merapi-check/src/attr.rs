@@ -2811,7 +2811,159 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     #[inline]
+    pub(crate) fn walks_missing(&self, from: &Type, to: &Type) -> Option<ClassId> {
+        let Type::Class(from) = from else {
+            return None;
+        };
+        if crate::enter::hierarchy_complete(self.model(), from.class) {
+            return None;
+        }
+        self.walks_missing_slow(from.class, to)
+    }
+
+    #[cold]
+    fn walks_missing_slow(&self, from: ClassId, to: &Type) -> Option<ClassId> {
+        let sources = self.cx.sources;
+        let model = self.model();
+        if sources.options.ecj.active
+            || self.speculative
+            || self.constant_only
+            || crate::find::active()
+            || sources.hierarchy_missing(model, from).is_empty()
+        {
+            return None;
+        }
+        let to = match to {
+            Type::Class(c) if c.class == self.syms().object => return None,
+            Type::Class(c) => Some(c.class),
+            Type::Array(_) | Type::Primitive(_) | Type::Null => None,
+            _ => return None,
+        };
+        crate::enter::javac_subtype_missing(model, from, to)
+    }
+
+    #[cold]
+    pub(crate) fn push_missing(&mut self, class: ClassId, at: Span, mark: usize) {
+        let mut d = crate::enter::missing_class_file(self.model(), class, at);
+        d.fallback = self.diags.split_off(mark.min(self.diags.len()));
+        for f in &mut d.fallback {
+            f.region = true;
+        }
+        self.diags.push(d);
+    }
+
+    pub(crate) fn missing_argument(
+        &self,
+        cands: &[crate::resolve::Cand],
+        args: &[Expr],
+    ) -> Option<ClassId> {
+        let walked = |t: &Type| match t {
+            Type::Class(c) => !crate::enter::hierarchy_complete(self.model(), c.class),
+            Type::Null => cands.len() > 1,
+            _ => false,
+        };
+        if !args.iter().any(|a| walked(&a.ty)) {
+            return None;
+        }
+        self.missing_argument_slow(cands, args)
+    }
+
+    #[cold]
+    fn missing_argument_slow(
+        &self,
+        cands: &[crate::resolve::Cand],
+        args: &[Expr],
+    ) -> Option<ClassId> {
+        for phase in 1..=3u8 {
+            let mut applicable = Vec::new();
+            for c in cands {
+                if phase < 3 && c.params.len() != args.len()
+                    || phase == 3 && (!c.varargs || args.len() + 1 < c.params.len())
+                {
+                    continue;
+                }
+                let mut fits = true;
+                for (i, a) in args.iter().enumerate() {
+                    let param = match phase {
+                        3 => c.vararg_param_ref(i),
+                        _ => c.params.get(i),
+                    };
+                    let Some(param) = param else {
+                        continue;
+                    };
+                    if let Some(class) = self.walks_missing(&a.ty, param) {
+                        return Some(class);
+                    }
+                    if !self.compatible(a, param, phase > 1) {
+                        fits = false;
+                        break;
+                    }
+                }
+                if fits {
+                    applicable.push(c);
+                }
+            }
+            if !applicable.is_empty() {
+                return self.missing_most_specific(&applicable, args.len(), phase);
+            }
+        }
+        None
+    }
+
+    fn missing_most_specific(
+        &self,
+        cands: &[&crate::resolve::Cand],
+        count: usize,
+        phase: u8,
+    ) -> Option<ClassId> {
+        let param = |c: &crate::resolve::Cand, i: usize| match phase {
+            3 => c.vararg_param_ref(i).cloned(),
+            _ => c.params.get(i).cloned(),
+        };
+        for (at, a) in cands.iter().enumerate() {
+            for (_, b) in cands.iter().enumerate().filter(|(i, _)| *i != at) {
+                for i in 0..count {
+                    let (Some(a), Some(b)) = (param(a, i), param(b, i)) else {
+                        break;
+                    };
+                    if let Some(c) = a.class_id()
+                        && let Some(class) = self.members_missing(c)
+                    {
+                        return Some(class);
+                    }
+                    if !self.types().is_subtype(&a, &b) {
+                        break;
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn members_missing(&self, class: ClassId) -> Option<ClassId> {
+        let sources = self.cx.sources;
+        if sources.options.ecj.active
+            || self.speculative
+            || self.constant_only
+            || crate::find::active()
+        {
+            return None;
+        }
+        let missing = sources.hierarchy_missing(self.model(), class);
+        missing.first().copied()
+    }
+
+    #[inline]
     pub fn assign_convert(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
+        if let Some(class) = self.walks_missing(&e.ty, target) {
+            let mark = self.diags.len();
+            let inner = self.unparenthesized(node);
+            let at = self.span_of(inner.as_ref().unwrap_or(node));
+            let pos = e.pos;
+            self.assign_convert_inner(e, target, node);
+            self.push_missing(class, at, mark);
+            return Expr::error(pos);
+        }
         if self.last_missing.is_none() {
             return self.assign_convert_inner(e, target, node);
         }

@@ -3172,6 +3172,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             _ => self.method_candidates_shared(&site_ty, site_class, &name, targs.as_deref()),
         };
+        if self.missing_lookup.is_none()
+            && let Some(class) = self.missing_argument(&cands, &cargs.exprs)
+        {
+            let at = match site {
+                Site::Value(_) | Site::Type => at,
+                _ => self.span_at(start(node), node),
+            };
+            let d = crate::enter::missing_class_file(self.model(), class, at);
+            self.missing_lookup = Some((
+                self.diags.len(),
+                crate::attr::MissingLookup::New(Box::new(d)),
+            ));
+        }
         self.select_super = prev_super;
         let mut site_class = site_class;
         let mut site = site;
@@ -8959,6 +8972,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             (&v.ty, &target)
         };
+        let walked = self.walks_missing(&v.ty, &target).or_else(|| {
+            self.walks_missing(&target, &v.ty)
+                .filter(|_| !self.types().is_subtype(&v.ty, &target))
+        });
+        if let Some(class) = walked {
+            let at = self.span_at(pos, node);
+            self.push_missing(class, at, self.diags.len());
+            return Expr::error(pos);
+        }
         let ok = match (cast_s, cast_t) {
             (Type::Primitive(a), Type::Primitive(b)) => {
                 (*a == PrimitiveType::Boolean) == (*b == PrimitiveType::Boolean)
@@ -10075,6 +10097,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.coerce(rhs, &ty),
                     )
                 } else if lhs.ty.is_reference() && rhs.ty.is_reference() {
+                    let walked = self
+                        .walks_missing(&lhs.ty, &rhs.ty)
+                        .or_else(|| self.walks_missing(&rhs.ty, &lhs.ty))
+                        .filter(|_| !matches!(lhs.ty, Type::Null) && !matches!(rhs.ty, Type::Null));
+                    if let Some(class) = walked {
+                        let at = self.span_at(pos, node);
+                        self.push_missing(class, at, self.diags.len());
+                        return Expr::error(pos);
+                    }
                     if !self.types().is_castable(&lhs.ty, &rhs.ty)
                         && !(self.cx.sources.options.ecj.active
                             && self.ecj_comparable(&lhs.ty, &rhs.ty))
@@ -10345,6 +10376,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Some(Expr::error(pos));
         }
+        if let Some(class) = self.walks_missing(&then.ty, &Type::Null) {
+            let at = Span::new(self.cx.file, TextRange::empty(pos));
+            self.push_missing(class, at, self.diags.len());
+            return Some(Expr::error(pos));
+        }
         let constant = match (
             cond.constant.as_ref().and_then(Const::as_bool),
             &then.constant,
@@ -10585,6 +10621,14 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn conditional_rest(&mut self, cond: Expr, then: Expr, otherwise: Expr, pos: TextSize) -> Expr {
         if then.is_error() || otherwise.is_error() || cond.is_error() && self.syms().ecj {
+            return Expr::error(pos);
+        }
+        let walked = self
+            .walks_missing(&then.ty, &Type::Null)
+            .or_else(|| self.walks_missing(&otherwise.ty, &Type::Null));
+        if let Some(class) = walked {
+            let at = Span::new(self.cx.file, TextRange::empty(pos));
+            self.push_missing(class, at, self.diags.len());
             return Expr::error(pos);
         }
         let ty = self.conditional_type(&then, &otherwise);

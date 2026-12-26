@@ -2389,7 +2389,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             return self.method_ref_expr_inner(m, pt);
         }
         let saved = self.missing_lookup.take();
+        let missing = pt
+            .as_ref()
+            .filter(|_| !Self::invocation_arg(m.syntax()))
+            .and_then(|pt| self.missing_functional(pt));
+        let mark = self.diags.len();
         let out = self.method_ref_expr_inner(m, pt);
+        if let Some(class) = missing {
+            let at = self.span_of(m.syntax());
+            self.push_missing(class, at, mark);
+            self.missing_lookup = saved;
+            return out;
+        }
         if self.missing_lookup.is_some() {
             self.finish_missing_lookup(saved, Some(out.pos), false, None);
         } else {

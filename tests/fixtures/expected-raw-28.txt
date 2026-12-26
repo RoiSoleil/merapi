@@ -254,6 +254,7 @@ basic/methodref-converted-params
 basic/methodref-forms
 basic/methodref-protected-intersection
 basic/min-context-op-witnesses
+basic/missing-supertype-allowed
 basic/module-import
 basic/most-specific-array-ctor-ref
 basic/most-specific-capture-bounds
@@ -1051,6 +1052,8 @@ errors/min-context-op-lambda
 errors/min-context-op-swapped
 errors/min-context-op-wrapped
 errors/missing-return
+errors/missing-supertype-first-use
+errors/missing-supertype-headers
 errors/missing-symbol
 errors/modifiers
 errors/module-in-another-file

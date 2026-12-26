@@ -2478,7 +2478,7 @@ impl Sources {
     }
 
     pub fn hierarchy_missing(&self, model: &Model, class: ClassId) -> Vec<ClassId> {
-        if model.hierarchy_known_complete(class) || !is_binary_class(model, class) {
+        if hierarchy_complete(model, class) {
             return Vec::new();
         }
         let found = javac_method_lookup_missing(model, class);
@@ -3872,6 +3872,14 @@ impl Sources {
             }
             if import.is_static() {
                 if import.is_on_demand() {
+                    if !self.options.ecj.active && is_binary_class(model, class) {
+                        let start = import.syntax().text_range().start();
+                        scope.diagnostics.extend(missing_lookup_access(
+                            model,
+                            &imported_supertypes_missing(model, class),
+                            span(fid, start, import_end),
+                        ));
+                    }
                     scope.star_order.push((true, scope.static_on_demand.len()));
                     scope.static_on_demand.push(class);
                 } else {
@@ -4905,6 +4913,7 @@ impl Sources {
                     }
                     dup
                 };
+            let header_missing = std::cell::RefCell::new(Vec::new());
             let check_super = |ty: &Type,
                                tref: &ast::Type,
                                want_interface: bool,
@@ -5024,6 +5033,16 @@ impl Sources {
                                 d.extend(bad_class_file(model, bad, at));
                             }
                         }
+                    }
+                    let missing = javac_noncyclic_missing(model, id);
+                    if !missing.is_empty() {
+                        d.extend(missing_lookup_access(model, &missing, at));
+                        let again = crate::annotate::type_tree_pos(node);
+                        header_missing.borrow_mut().push((
+                            id,
+                            missing,
+                            node_span(file.file, again, node),
+                        ));
                     }
                 }
                 true
@@ -5168,6 +5187,21 @@ impl Sources {
                             interfaces.push(ty);
                         }
                     }
+                }
+            }
+            let header_missing = header_missing.into_inner();
+            if !header_missing.is_empty()
+                && let Some(decl) = self.decl(index)
+            {
+                let mut all = Vec::new();
+                let mut seen = FxHashSet::default();
+                for (id, _, _) in header_missing.iter().rev() {
+                    superclass_first_missing(model, *id, &mut all, &mut seen, true);
+                }
+                let at = node_span(file.file, decl_keyword_pos(&decl), decl.syntax());
+                diagnostics.extend(missing_lookup_access(model, &all, at));
+                for (_, missing, at) in &header_missing {
+                    diagnostics.extend(missing_lookup_access(model, missing, *at));
                 }
             }
         }
@@ -14872,6 +14906,17 @@ fn without_arguments(node: &SyntaxNode) -> merapi_span::TextRange {
     merapi_span::TextRange::new(whole.start(), end)
 }
 
+pub(crate) fn hierarchy_complete(model: &Model, class: ClassId) -> bool {
+    if model.hierarchy_known_complete(class) {
+        return true;
+    }
+    let complete = !is_binary_class(model, class);
+    if complete {
+        model.mark_hierarchy_complete(class);
+    }
+    complete
+}
+
 pub(crate) fn is_binary_class(model: &Model, class: ClassId) -> bool {
     matches!(
         model.source(class),
@@ -14921,6 +14966,117 @@ pub fn javac_method_lookup_missing(model: &Model, site: ClassId) -> Vec<ClassId>
         current = info.superclass_id();
     }
     out
+}
+
+pub(crate) fn javac_subtype_missing(
+    model: &Model,
+    from: ClassId,
+    to: Option<ClassId>,
+) -> Option<ClassId> {
+    fn walk(
+        model: &Model,
+        class: ClassId,
+        to: Option<ClassId>,
+        interface: bool,
+        seen: &mut FxHashSet<ClassId>,
+    ) -> Option<Option<ClassId>> {
+        if Some(class) == to {
+            return Some(None);
+        }
+        if !seen.insert(class) {
+            return None;
+        }
+        if is_unresolved_class(model, class) {
+            return Some(Some(class));
+        }
+        let info = model.complete(class).ok()?;
+        if let Some(superclass) = info.superclass_id()
+            && let Some(found) = walk(model, superclass, to, interface, seen)
+        {
+            return Some(found);
+        }
+        if !interface {
+            return None;
+        }
+        info.interfaces
+            .iter()
+            .filter_map(Type::class_id)
+            .find_map(|i| walk(model, i, to, interface, seen))
+    }
+    let interface = to.is_some_and(|t| model.complete(t).is_ok_and(|i| i.is_interface()));
+    walk(model, from, to, interface, &mut FxHashSet::default()).flatten()
+}
+
+pub(crate) fn javac_noncyclic_missing(model: &Model, class: ClassId) -> Vec<ClassId> {
+    let mut out = Vec::new();
+    if is_binary_class(model, class) {
+        noncyclic_missing(model, class, &mut out, &mut FxHashSet::default());
+    }
+    out
+}
+
+fn noncyclic_missing(
+    model: &Model,
+    class: ClassId,
+    out: &mut Vec<ClassId>,
+    seen: &mut FxHashSet<ClassId>,
+) {
+    if !seen.insert(class) {
+        return;
+    }
+    if is_unresolved_class(model, class) {
+        out.push(class);
+        return;
+    }
+    if !is_binary_class(model, class) {
+        return;
+    }
+    let Ok(info) = model.complete(class) else {
+        return;
+    };
+    for interface in info.interfaces.iter().filter_map(Type::class_id) {
+        noncyclic_missing(model, interface, out, seen);
+    }
+    if let Some(superclass) = info.superclass_id() {
+        noncyclic_missing(model, superclass, out, seen);
+    }
+    if let merapi_model::Nesting::Member { outer } = info.nesting {
+        noncyclic_missing(model, outer, out, seen);
+    }
+}
+
+fn imported_supertypes_missing(model: &Model, class: ClassId) -> Vec<ClassId> {
+    let mut out = Vec::new();
+    superclass_first_missing(model, class, &mut out, &mut FxHashSet::default(), false);
+    out
+}
+
+fn superclass_first_missing(
+    model: &Model,
+    class: ClassId,
+    out: &mut Vec<ClassId>,
+    seen: &mut FxHashSet<ClassId>,
+    owners: bool,
+) {
+    if !seen.insert(class) {
+        return;
+    }
+    if is_unresolved_class(model, class) {
+        out.push(class);
+        return;
+    }
+    if !is_binary_class(model, class) {
+        return;
+    }
+    let Ok(info) = model.complete(class) else {
+        return;
+    };
+    for supertype in info.supertype_ids() {
+        superclass_first_missing(model, supertype, out, seen, owners);
+    }
+    if owners && let merapi_model::Nesting::Member { outer } = info.nesting {
+        superclass_first_missing(model, outer, out, seen, owners);
+    }
 }
 
 fn interface_closure_missing(
