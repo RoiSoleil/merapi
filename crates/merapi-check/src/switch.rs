@@ -2112,7 +2112,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         let options = &self.cx.sources.options;
         let exact_constants = !options.ecj.active && !self.primitive_patterns_removed();
         let exact_values = exact_constants && options.javac >= EXACT_CONSTANTS_SINCE;
-        let closed = unconditional.filter(|_| exact_values && self.cx.preview);
+        let ecj_values = options.ecj.active && self.cx.preview;
+        let closed = unconditional.filter(|_| exact_values && self.cx.preview || ecj_values);
         let mut prior: Vec<(usize, usize)> = Vec::new();
         let mut seen_default = false;
         let mut seen_default_label = false;
@@ -2186,7 +2187,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 Type::Primitive(p) => self.syms().boxed(*p),
                                 t => t.clone(),
                             };
-                            unguarded && self.types().is_subtype(&boxed, &test_ty)
+                            let covered = |value: &Const| {
+                                test_ty.is_primitive() && exact_value(value, &current_ty, &test_ty)
+                            };
+                            let constant = match label {
+                                CaseLabel::Const(value, _) if ecj_values => Some(value),
+                                _ => None,
+                            };
+                            unguarded
+                                && (self.types().is_subtype(&boxed, &test_ty)
+                                    || constant.is_some_and(covered))
                         }
                         _ => false,
                     };

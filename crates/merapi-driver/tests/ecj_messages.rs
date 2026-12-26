@@ -28157,3 +28157,36 @@ fn ecj_enum_values_and_container_targets() {
         ],
     );
 }
+
+#[test]
+fn ecj_constants_after_primitive_patterns() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let level = jdk.feature.min(27).to_string();
+    if jdk.feature < 26 {
+        return;
+    }
+    let dominated = "This case label is dominated by one of the preceding case labels";
+    for (selector, cases, refused) in [
+        ("double", "case double k -> { } case 1.0 -> { }", true),
+        ("int", "case long k -> { } case 1 -> { }", true),
+        (
+            "int",
+            "case byte k -> { } case 1 -> { } default -> { }",
+            true,
+        ),
+        (
+            "int",
+            "case byte k -> { } case 1000 -> { } default -> { }",
+            false,
+        ),
+        ("int", "case 1 -> { } case int k -> { }", false),
+    ] {
+        let unit = format!("class Main {{ void m({selector} d) {{ switch (d) {{ {cases} }} }} }}");
+        let args = ["--release", level.as_str(), "--enable-preview"];
+        let found = ecj_errors(&unit, &args).unwrap_or_default();
+        assert_eq!(found.contains(&dominated.to_string()), refused, "{unit}");
+        assert_eq!(found.is_empty(), !refused, "{unit}");
+    }
+}
