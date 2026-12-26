@@ -271,6 +271,7 @@ type LoadedModuleInfo = (PathBuf, FileId, ParsedFile, Vec<Diagnostic>);
 fn load_source(
     sources: &SourceMap,
     charset: crate::encoding::Charset,
+    replace_malformed: bool,
     path: &Path,
 ) -> Result<(FileId, Option<Diagnostic>), Box<Diagnostic>> {
     let shown = merapi_diag::display_path(path);
@@ -283,6 +284,10 @@ fn load_source(
     })?;
     Ok(match charset.decode_source(&bytes) {
         Ok(text) => (sources.add(path.to_path_buf(), text), None),
+        Err(_) if replace_malformed => {
+            let text = charset.decode_lossy(&bytes);
+            (sources.add(path.to_path_buf(), text), None)
+        }
         Err(unmappable) => {
             let valid = charset
                 .decode(&bytes[..unmappable.offset])
@@ -1652,7 +1657,7 @@ fn attempt(
             {
                 Some((id, (unit, diagnostics))) => (id, unit.clone(), diagnostics.clone()),
                 None => {
-                    let (id, _) = load_source(sources, charset, path)?;
+                    let (id, _) = load_source(sources, charset, lang.ecj, path)?;
                     let (_, unit, diagnostics) = parse_file(sources, id, lang);
                     (id, unit, diagnostics)
                 }
@@ -2172,7 +2177,7 @@ fn attempt(
             let file = if let Some(&file) = implicit_rewritten.get(&key) {
                 file
             } else {
-                match load_source(sources, charset, &path) {
+                match load_source(sources, charset, lang.ecj, &path) {
                     Ok((file, unmappable)) => {
                         implicit_diagnostics.extend(unmappable);
                         file

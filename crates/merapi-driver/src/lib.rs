@@ -654,20 +654,33 @@ fn compile(
         return ExitCode::CommandLine;
     }
     pipeline::build_pool(options);
-    let decode = |read: std::io::Result<Vec<u8>>| {
-        read.map(|bytes| charset.decode_source(&bytes).map_err(|e| (bytes, e)))
+    let ecj = options.mode == Mode::Ecj;
+    let file_charset = |index: usize| {
+        options
+            .ecj
+            .as_ref()
+            .and_then(|config| config.encodings.get(index)?.as_deref())
+            .and_then(encoding::Charset::for_java_name)
+            .unwrap_or(charset)
+    };
+    let decode = |read: std::io::Result<Vec<u8>>, charset: encoding::Charset| {
+        read.map(|bytes| match charset.decode_source(&bytes) {
+            Err(_) if ecj => Ok(charset.decode_lossy(&bytes).into()),
+            decoded => decoded.map_err(|e| (bytes, e)),
+        })
     };
     let loaded: Vec<_> = {
         use rayon::prelude::*;
         let mut loaded: Vec<_> = paths
             .into_par_iter()
-            .map(|path| {
+            .enumerate()
+            .map(|(index, path)| {
                 let (read, id) = if unique {
                     read_identified(&path)
                 } else {
                     (Some(std::fs::read(&path)), None)
                 };
-                (path, read.map(decode), id)
+                (path, read.map(|read| decode(read, file_charset(index))), id)
             })
             .collect();
         let mut ids = std::collections::HashSet::new();
@@ -682,7 +695,7 @@ fn compile(
         loaded
             .into_par_iter()
             .map(|(path, read, _)| {
-                let read = read.unwrap_or_else(|| decode(std::fs::read(&path)));
+                let read = read.unwrap_or_else(|| decode(std::fs::read(&path), charset));
                 (path, read)
             })
             .collect()
