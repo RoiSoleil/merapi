@@ -490,6 +490,60 @@ fn dump(jdk: &jdk::Jdk, classes: &Path) -> BTreeMap<String, Vec<String>> {
     result
 }
 
+const INNER_ARRAY_MEMBERS: &str = r#"import java.lang.annotation.*;
+import java.util.List;
+@Retention(RetentionPolicy.RUNTIME)
+@Target({ElementType.TYPE_USE, ElementType.FIELD, ElementType.METHOD, ElementType.PARAMETER})
+@interface Both {}
+class Members {
+    class In {
+        class Deep {}
+        class Gen<Q> {}
+    }
+    static class Nested {}
+    @TA In plain;
+    @TA In[] one;
+    @TA In.Deep[][] two;
+    In.@TA Deep[] inside;
+    @TA In[] @TB [] dims;
+    @TA In after[], none;
+    @Both In[] both;
+    @TA Nested[] nested;
+    @TA In.Gen<@TB In>[] generic;
+    List<@TA In[]> argument;
+    Members(@TA In[] a) {}
+    @TA In[] result(@TA In[] a, In.@TA Deep[] b, @TB In... c) { return a; }
+    @Both In[][] declared(@Both In[] a) { return null; }
+    record Point(@TA In[] x, @Both In[] y, @TA In... z) {}
+    interface Shape { @TA In[] sides(); }
+}
+"#;
+
+#[test]
+fn inner_array_members_match_every_javac() {
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 17) {
+        let work = tempfile::tempdir().unwrap();
+        let root = work.path();
+        std::fs::write(root.join("Ann.java"), ANNOTATIONS).unwrap();
+        std::fs::write(root.join("Members.java"), INNER_ARRAY_MEMBERS).unwrap();
+        let compile = |out: &str, command: &mut Command| {
+            command.current_dir(root).env("JAVA_HOME", &jdk.home);
+            command.args(["-d", out, "Ann.java", "Members.java"]);
+            let output = command.output().unwrap();
+            let text = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{text}");
+        };
+        compile("javac-out", &mut Command::new(jdk.javac()));
+        compile(
+            "merapi-out",
+            Command::new(env!("CARGO_BIN_EXE_merapi")).arg("--mode=javac"),
+        );
+        let expected = dump(jdk, &root.join("javac-out"));
+        let actual = dump(jdk, &root.join("merapi-out"));
+        assert_eq!(actual, expected, "JDK {}", jdk.version);
+    }
+}
+
 #[test]
 fn complex_type_annotation_paths_match_javac() {
     let Some(jdk) = jdk::latest() else {

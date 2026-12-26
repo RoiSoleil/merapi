@@ -2912,7 +2912,16 @@ impl ClassCx<'_> {
         if types.is_empty() {
             return Vec::new();
         }
-        match type_path(self, syntax, ty, 0) {
+        let mut found = type_path(self, syntax, ty, 0);
+        let options = &self.sources.options;
+        if options.javac < 21
+            && !options.ecj.active
+            && let Type::Array(_) = ty
+            && let TypePath::Path(path) | TypePath::Qualified(_, path) = &mut found
+        {
+            path.truncate(crate::check::array_dims(ty));
+        }
+        match found {
             TypePath::Path(path) => types
                 .into_iter()
                 .map(|(anno, _)| TypeCompound {
