@@ -4339,6 +4339,38 @@ pub const ECJ_CANONICAL_CONSTRUCTOR_ERASURE: MessageKey = MessageKey {
     raw: "compiler.err.invalid.canonical.constructor.in.record",
 };
 
+pub const ECJ_CANNOT_EXTEND_RECORD: MessageKey = MessageKey {
+    code: "M4204",
+    merapi: "The record {0} cannot be the superclass of {1}; a record is final and cannot be extended",
+    javac: "The record {0} cannot be the superclass of {1}; a record is final and cannot be extended",
+    ecj: "The record {0} cannot be the superclass of {1}; a record is final and cannot be extended",
+    raw: "",
+};
+
+pub const ECJ_CANONICAL_CONSTRUCTOR_GENERIC: MessageKey = MessageKey {
+    code: "M4200",
+    merapi: "Canonical constructor {0} of a record declaration should not be generic",
+    javac: "Canonical constructor {0} of a record declaration should not be generic",
+    ecj: "Canonical constructor {0} of a record declaration should not be generic",
+    raw: "",
+};
+
+pub const ECJ_NATIVE_METHOD_IN_RECORD: MessageKey = MessageKey {
+    code: "M4201",
+    merapi: "Illegal modifier native for method {0}; native methods are not allowed in record",
+    javac: "Illegal modifier native for method {0}; native methods are not allowed in record",
+    ecj: "Illegal modifier native for method {0}; native methods are not allowed in record",
+    raw: "",
+};
+
+pub const DUPLICATE_RECORD_COMPONENT: MessageKey = MessageKey {
+    code: "M4202",
+    merapi: "record component {0} is already defined in record {1}",
+    javac: "record component {0} is already defined in record {1}",
+    ecj: "Duplicate component {0} in record",
+    raw: "compiler.err.already.defined: kindname.record.component, {0}, kindname.record, {1}",
+};
+
 pub const ECJ_CANONICAL_CONSTRUCTOR_THROWS: MessageKey = MessageKey {
     code: "M3105",
     merapi: "the canonical constructor of `{0}` cannot declare a throws clause",

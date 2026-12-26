@@ -12687,3 +12687,29 @@ fn permits_cycles_end_like_ecj() {
         &[(4, "Permitted type")],
     );
 }
+
+#[test]
+fn record_members_reject_the_modifiers_of_ecj() {
+    check(
+        r#"class A {
+ record B(int a) { native void m(); }
+ record C(int a) { static C { } }
+ record D(int a) { public private D { } }
+ record E(int a) { <T> E(int a) { this.a = a; } }
+ record F(int a, String a) { }
+ record G(int a) { public G { } }
+ class H extends G { H() { super(1); } }
+}
+"#,
+        &[
+            (2, "Illegal modifier native for method m"),
+            (3, "Illegal modifier for the constructor in type C"),
+            (4, "can only set one of public / protected / private"),
+            (5, "Canonical constructor E"),
+            (6, "Duplicate component a in record"),
+            (6, "Duplicate component a in record"),
+            (8, "The record A.G cannot be the superclass of H"),
+            (8, "The constructor Object(int) is undefined"),
+        ],
+    );
+}

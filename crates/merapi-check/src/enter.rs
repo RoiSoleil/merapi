@@ -5068,6 +5068,17 @@ impl Sources {
                     }
                     return false;
                 }
+                if self.options.ecj.active
+                    && !want_interface
+                    && !cycle_ref
+                {
+                    d.push(
+                        Diagnostic::error(messages::ECJ_CANNOT_EXTEND_RECORD)
+                            .arg(types.display(ty))
+                            .arg(class.simple_name.as_str())
+                            .at(crate::sealed::type_ref_span(file.file, tref)),
+                    );
+                }
                 let sup_sealed = self.options.ecj.active
                     && match self.class_index(id) {
                         Some(i) => self.is_sealed(i),
@@ -5089,6 +5100,8 @@ impl Sources {
                 } else if self.options.ecj.active
                     && !cycle_ref
                     && crate::sealed::has_direct_wildcard(ty)
+                    && let Some(i) = self.class_index(id)
+                    && self.classes()[i].node.kind == RECORD_DECL
                 {
                     let short = crate::unused::Short(model).short_type(ty);
                     let short = if short == class.simple_name.as_str() {
@@ -5691,6 +5704,7 @@ impl Sources {
             if let Some(ast::TypeDecl::RecordDecl(d)) = &decl
                 && let Some(h) = d.header()
             {
+                let mut clashing: Vec<(Symbol, TextSize)> = Vec::new();
                 for c in h.components() {
                     let Some(tok) = c.name() else {
                         continue;
@@ -5725,16 +5739,51 @@ impl Sources {
                     if c.is_varargs() {
                         ty = Type::array(ty);
                     }
-                    components.push((
-                        Symbol::intern(&ast::token_name(&tok)),
-                        ty,
-                        tok.text_range().start(),
-                    ));
+                    let name = Symbol::intern(&ast::token_name(&tok));
+                    let first = components
+                        .iter()
+                        .find(|(n, _, _): &&(Symbol, Type, TextSize)| *n == name);
+                    if let Some((_, _, first)) = first {
+                        let owner = self.class_symbol(model, class.id);
+                        let duplicate = |start: TextSize| {
+                            let range = TextRange::at(start, tok.text_range().len());
+                            Diagnostic::error(messages::DUPLICATE_RECORD_COMPONENT)
+                                .arg(name.as_str())
+                                .arg(owner.clone())
+                                .at(Span::new(file.file, range))
+                        };
+                        if self.options.ecj.active {
+                            diagnostics.push(duplicate(*first));
+                        }
+                        diagnostics.push(duplicate(tok.text_range().start()));
+                        if !self.options.ecj.active && !clashing.iter().any(|(n, _)| *n == name) {
+                            clashing.push((name, record_type_start(&h, *first)));
+                        }
+                    }
+                    components.push((name, ty, tok.text_range().start()));
                     component_deprecation.push(if self.options.ecj.active {
                         0
                     } else {
                         deprecation_flags(c.modifiers().as_ref())
                     });
+                }
+                for (name, start) in clashing {
+                    let declared = d.body().iter().flat_map(|b| b.members()).any(|m| {
+                        matches!(&m, ast::Member::MethodDecl(m)
+                            if m.name().is_some_and(|t| ast::token_name(&t) == name.as_str())
+                                && m.parameters().is_none_or(|l| l.params().next().is_none()))
+                    });
+                    if !declared {
+                        let range = TextRange::empty(start);
+                        diagnostics.push(
+                            Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
+                                .arg("method")
+                                .arg(format!("{name}()"))
+                                .arg("record")
+                                .arg(self.class_symbol(model, class.id))
+                                .at(Span::new(file.file, range)),
+                        );
+                    }
                 }
             }
             let lcx = LocalCx {
@@ -8710,6 +8759,14 @@ fn ecj_parameter_checks(file: FileId, p: &ast::Parameter, diagnostics: &mut Vec<
         }
         diagnostics.push(d);
     }
+}
+
+fn record_type_start(header: &ast::RecordHeader, name: TextSize) -> TextSize {
+    header
+        .components()
+        .find(|c| c.name().is_some_and(|t| t.text_range().start() == name))
+        .and_then(|c| c.ty())
+        .map_or(name, |t| crate::attr::start(t.syntax()))
 }
 
 pub(crate) fn green_name_tok(node: &SyntaxNode) -> Option<NameTok> {

@@ -845,6 +845,13 @@ impl Attr<'_, '_> {
     ) {
         use merapi_syntax::SyntaxKind;
         if !minfo.is_varargs() {
+            if let Some(c) = compact
+                && let Some(name) = c.name()
+                && self.has_safe_varargs(c.modifiers())
+            {
+                let at = crate::enter::token_span(self.cx.file, &name);
+                self.check_safe_varargs(minfo, at);
+            }
             return;
         }
         let Some(Type::Array(elem)) = minfo.params.last() else {

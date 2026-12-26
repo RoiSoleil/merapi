@@ -4016,8 +4016,8 @@ pub fn attribute_with<'a>(
         diagnostics.extend(d);
         methods.push(unit);
     }
-    let ecj_safe_varargs = if sources.options.ecj.active {
-        crate::records::ecj_safe_varargs_components(&cx, &class_node)
+    let safe_varargs = if info.flags.contains(Flags::RECORD) {
+        crate::records::safe_varargs_components(&cx, &class_node)
     } else {
         Vec::new()
     };
@@ -4576,7 +4576,7 @@ pub fn attribute_with<'a>(
         diagnostics.append(&mut receivers);
         diagnostics.extend(tail);
     }
-    diagnostics.extend(ecj_safe_varargs);
+    diagnostics.extend(safe_varargs);
     if local {
         annotate_diagnostics.append(&mut validate_diagnostics);
         annotate_diagnostics.append(&mut diagnostics);

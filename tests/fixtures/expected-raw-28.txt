@@ -1210,6 +1210,8 @@ errors/receiver-parameters
 errors/receiver-qualifier-access
 errors/receiver-qualifier-resolution
 errors/record-accessor-override
+errors/record-canonical-constructors
+errors/record-component-names
 errors/record-ctor-invocation
 errors/record-cyclic-type-var-order
 errors/record-equals-erasure-clash

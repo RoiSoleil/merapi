@@ -1186,6 +1186,13 @@ impl<'a> ClassCx<'a> {
         if self.info.flags.contains(Flags::ANNOTATION) {
             return;
         }
+        if self.info.flags.contains(Flags::RECORD) && declared.contains(Flags::NATIVE) {
+            out.push(
+                Diagnostic::error(messages::ECJ_NATIVE_METHOD_IN_RECORD)
+                    .arg(&selector)
+                    .at(at),
+            );
+        }
         let abstract_ = f.contains(Flags::ABSTRACT);
         let native_strict = f.contains(Flags::NATIVE)
             && matches!(member, ast::Member::MethodDecl(d) if crate::enter::modifier_flags(d.modifiers().as_ref()).contains(Flags::STRICT));
@@ -1270,24 +1277,24 @@ impl<'a> ClassCx<'a> {
         }
     }
 
-    fn ecj_ctor_checks(
-        &self,
-        out: &mut Vec<Diagnostic>,
-        index: usize,
-        member: &ast::Member,
-        decl: &ast::ConstructorDecl,
-        minfo: &MethodInfo,
-    ) {
-        let closed = decl
-            .syntax()
-            .descendants_with_tokens()
-            .filter_map(|e| e.into_token())
-            .any(|t| t.kind() == merapi_syntax::SyntaxKind::R_PAREN);
-        if !closed {
+    fn ecj_name_span(&self, member: &ast::Member) -> Option<Span> {
+        let name = crate::enter::green_name_tok(member.syntax())?;
+        Some(Span::new(self.file, name.range))
+    }
+
+    fn ecj_ctor_modifiers(&self, out: &mut Vec<Diagnostic>, member: &ast::Member, raw: Flags) {
+        let expected = match self.info.flags.contains(Flags::ENUM) {
+            true => Flags::PRIVATE.0,
+            false => Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0,
+        };
+        if raw.0 & !expected == 0 && raw.0.count_ones() < 2 {
             return;
         }
-        let raw = crate::enter::modifier_flags(decl.modifiers().as_ref());
-        let at = self.ecj_header_span(member);
+        let at = match member {
+            ast::Member::CompactConstructorDecl(_) => self.ecj_name_span(member),
+            _ => None,
+        }
+        .unwrap_or_else(|| self.ecj_header_span(member));
         let selector = self.types.simple_name(self.class);
         let access = raw.0 & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
         if self.info.flags.contains(Flags::ENUM) {
@@ -1315,7 +1322,28 @@ impl<'a> ClassCx<'a> {
                     .at(at),
             );
         }
+    }
+
+    fn ecj_ctor_checks(
+        &self,
+        out: &mut Vec<Diagnostic>,
+        index: usize,
+        member: &ast::Member,
+        decl: &ast::ConstructorDecl,
+        minfo: &MethodInfo,
+    ) {
+        let closed = decl
+            .syntax()
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .any(|t| t.kind() == merapi_syntax::SyntaxKind::R_PAREN);
+        if !closed {
+            return;
+        }
+        let raw = crate::enter::modifier_flags(decl.modifiers().as_ref());
+        self.ecj_ctor_modifiers(out, member, raw);
         if decl.body().is_none() && self.ends_with_semicolon(member) {
+            let at = self.ecj_header_span(member);
             let m = Meth {
                 owner: self.class,
                 index,
@@ -3525,10 +3553,17 @@ impl<'a> ClassCx<'a> {
             return out;
         };
         if minfo.is_constructor() {
-            if self.sources.options.ecj.active
-                && let ast::Member::ConstructorDecl(decl) = member
-            {
-                self.ecj_ctor_checks(&mut out, index, member, decl, minfo);
+            if self.sources.options.ecj.active {
+                match member {
+                    ast::Member::ConstructorDecl(decl) => {
+                        self.ecj_ctor_checks(&mut out, index, member, decl, minfo);
+                    }
+                    ast::Member::CompactConstructorDecl(decl) => {
+                        let raw = crate::enter::modifier_flags(decl.modifiers().as_ref());
+                        self.ecj_ctor_modifiers(&mut out, member, raw);
+                    }
+                    _ => {}
+                }
             }
             out.extend(self.sources.throws_diagnostics_in(
                 self.model,

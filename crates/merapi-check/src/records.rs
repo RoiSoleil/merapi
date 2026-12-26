@@ -556,7 +556,8 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
                     .at(at),
             );
         }
-        if !minfo.type_params.is_empty() && !cx.sources.options.ecj.active {
+        let ecj = cx.sources.options.ecj.active;
+        if !minfo.type_params.is_empty() && !ecj {
             out.push(
                 Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
                     .arg("canonical")
@@ -564,6 +565,42 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
                     .arg("canonical constructor must not declare type variables")
                     .at(at),
             );
+        }
+        if ecj
+            && let ast::Member::ConstructorDecl(c) = member
+            && c.type_parameters().is_some()
+        {
+            let range = crate::check::ecj_member_header_range(member).unwrap_or(tok.text_range());
+            out.push(
+                Diagnostic::error(messages::ECJ_CANONICAL_CONSTRUCTOR_GENERIC)
+                    .arg(record_name.clone())
+                    .at(Span::new(cx.file, range)),
+            );
+        }
+        if !ecj && let ast::Member::ConstructorDecl(c) = member {
+            let params = c.parameters();
+            let params = params.iter().flat_map(|l| l.params());
+            let varargs = matches!(cx.sources.decl(cx.index), Some(ast::TypeDecl::RecordDecl(d))
+                if d.header().and_then(|h| h.components().last()).is_some_and(|c| c.is_varargs()));
+            let count = record.components.len();
+            for (i, (p, (_, component, _))) in params.zip(&record.components).enumerate() {
+                let same = minfo.params.get(i).is_none_or(|t| {
+                    crate::enter::is_erroneous_type(cx.model, t)
+                        || crate::enter::is_erroneous_type(cx.model, component)
+                        || crate::generics::TypeOps::is_same_type(&cx.types, t, component)
+                });
+                if same && p.is_varargs() == (varargs && i + 1 == count) {
+                    continue;
+                }
+                let pos = p.name().map_or(tok.text_range(), |t| t.text_range());
+                out.push(
+                    Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
+                        .arg("canonical")
+                        .arg(record_name.clone())
+                        .arg("type and arity must match that of the corresponding record component")
+                        .at(Span::new(cx.file, pos)),
+                );
+            }
         }
         if kind == CanonicalKind::Explicit
             && let ast::Member::ConstructorDecl(c) = member
@@ -585,11 +622,25 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
                 out.push(
                     Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
                         .arg(word)
-                        .arg(record_name)
+                        .arg(record_name.clone())
                         .arg("invalid parameter names in canonical constructor")
                         .at(at),
                 );
             }
+        }
+        let throws = match member {
+            ast::Member::ConstructorDecl(c) => c.throws_clause(),
+            ast::Member::CompactConstructorDecl(c) => c.throws_clause(),
+            _ => None,
+        };
+        if !ecj && throws.is_some() {
+            out.push(
+                Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
+                    .arg(word)
+                    .arg(record_name)
+                    .arg(format!("throws clause not allowed for {word} constructor"))
+                    .at(at),
+            );
         }
         return out;
     }
@@ -718,7 +769,7 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
     out
 }
 
-pub fn ecj_safe_varargs_components(
+pub fn safe_varargs_components(
     cx: &ClassCx<'_>,
     decl: &merapi_syntax::SyntaxNode,
 ) -> Vec<Diagnostic> {
@@ -731,17 +782,30 @@ pub fn ecj_safe_varargs_components(
             .header
             .methods
             .contains(&MethodSource::RecordAccessor { component: i });
-        let safe = comp.modifiers().is_some_and(|m| {
-            m.annotations().any(|a| {
+        if !generated {
+            continue;
+        }
+        let safe = comp.modifiers().and_then(|m| {
+            m.annotations().find(|a| {
                 let mut attr = Attr::new(cx, false);
-                attr.resolve_annotation_type(&a)
+                attr.resolve_annotation_type(a)
                     .is_some_and(|c| cx.model.class_name(c).as_str() == "java/lang/SafeVarargs")
             })
         });
-        if generated
-            && safe
+        if let Some(annotation) = safe
             && let Some(name) = comp.name()
         {
+            if !cx.sources.options.ecj.active {
+                let pos = crate::attr::start(ast::AstNode::syntax(&annotation));
+                let reason = format!("Accessor {}() is not a varargs method.", name.text());
+                out.push(
+                    Diagnostic::error(messages::VARARGS_INVALID_TRUSTME_ANNO)
+                        .arg("SafeVarargs")
+                        .arg(reason)
+                        .at(Span::new(cx.file, merapi_span::TextRange::empty(pos))),
+                );
+                continue;
+            }
             out.push(
                 Diagnostic::error(messages::ECJ_SAFE_VARARGS_RECORD_COMPONENT)
                     .arg(name.text().to_string())
