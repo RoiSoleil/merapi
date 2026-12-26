@@ -4355,7 +4355,11 @@ impl<'a> Walker<'a> {
         match resource {
             Some((pre, loc, l)) => self.rl_resource_assignment(&pre, &mut flow, loc, &rhs, &l),
             None if self.rl_on() => {
-                let field = local.is_none() && matches!(lhs.kind(), NAME_EXPR | FIELD_ACCESS);
+                let of_local = local.is_none()
+                    && self.rl_any_closeable(&rhs)
+                    && self.facts.locals.contains_key(&trimmed_range(&lhs).start());
+                let field =
+                    local.is_none() && !of_local && matches!(lhs.kind(), NAME_EXPR | FIELD_ACCESS);
                 if field
                     && self.opts.leak_owning
                     && flow.reach_mode() == REACHABLE

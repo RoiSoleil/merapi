@@ -1,0 +1,28 @@
+true
+----------
+1. WARNING in A.java (at line 5)
+	void m1(A b) throws IOException { InputStream q = new FileInputStream("a"); b.c = q; }
+	                                              ^
+Resource leak: 'q' is never closed
+----------
+2. WARNING in A.java (at line 12)
+	void m8(InputStream[] b) throws IOException { InputStream q = new FileInputStream("a"); b[0] = q; }
+	                                                          ^
+Resource leak: 'q' is never closed
+----------
+3. WARNING in A.java (at line 13)
+	void m9(A b) throws IOException { InputStream q = new FileInputStream("a"); b.n.c = q; }
+	                                              ^
+Resource leak: 'q' is never closed
+----------
+4. WARNING in A.java (at line 15)
+	void m11(A b) throws IOException { InputStream q = new FileInputStream("a"); b.s = q; }
+	                                               ^
+Resource leak: 'q' is never closed
+----------
+5. WARNING in A.java (at line 15)
+	void m11(A b) throws IOException { InputStream q = new FileInputStream("a"); b.s = q; }
+	                                                                               ^
+The static field A.s should be accessed in a static way
+----------
+5 problems (5 warnings)
