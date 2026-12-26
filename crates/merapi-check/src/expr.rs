@@ -4233,7 +4233,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.syms().ecj && flagged(cand.flags) {
             let view = match site {
                 Site::Type => None,
-                Site::Implicit => Some(self.cx.this_type.clone()),
+                Site::Implicit => Some(self.ecj_implicit_owner(cand.owner)),
                 Site::Value(_) | Site::Super => Some(site_ty.clone()),
             };
             let tokens = node.children_with_tokens().filter_map(|e| e.into_token());
@@ -5595,14 +5595,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .unwrap_or("")
                     .to_string();
                 let mut base = match &c.outer {
-                    Some(outer) => {
+                    Some(outer) if self.ecj_member_class(c.class) => {
                         format!(
                             "{}.{}",
                             self.ecj_captured_type_into(outer, captures, seen),
                             leaf
                         )
                     }
-                    None => {
+                    _ => {
                         let plain = self.ecj_short_type(&Type::class(c.class));
                         if plain.is_empty() { leaf } else { plain }
                     }
@@ -5641,6 +5641,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         names.join(" & ")
     }
 
+    fn ecj_member_class(&self, class: ClassId) -> bool {
+        let info = self.model().complete(class);
+        info.is_ok_and(|i| matches!(i.nesting, merapi_model::Nesting::Member { .. }))
+    }
+
     pub(crate) fn ecj_short_type(&self, t: &Type) -> String {
         let short = crate::unused::Short(self.model());
         match t {
@@ -5672,8 +5677,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .unwrap_or("")
                     .to_string();
                 let mut base = match &c.outer {
-                    Some(outer) => format!("{}.{}", self.ecj_short_type(outer), leaf),
-                    None => {
+                    Some(outer) if self.ecj_member_class(c.class) => {
+                        format!("{}.{}", self.ecj_short_type(outer), leaf)
+                    }
+                    _ => {
                         let plain = short.short_type(&Type::class(c.class));
                         if plain.is_empty() { leaf } else { plain }
                     }
@@ -8190,7 +8197,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             crate::ecj_deprecation::created_ranges(&made)
                         });
                         if diamond && let Some(range) = ranges[0] {
-                            self.ecj_deprecated_diamond(cand.owner, range);
+                            self.ecj_deprecated_diamond(cand.owner, &created, range);
                         }
                         for range in ranges.into_iter().flatten() {
                             self.ecj_deprecated_cand(&cand, Some(&created), range);

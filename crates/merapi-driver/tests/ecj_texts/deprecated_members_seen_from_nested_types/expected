@@ -1,0 +1,478 @@
+false
+----------
+1. WARNING in A.java (at line 6)
+	w();
+	^
+The method w() from the type G12<X> is deprecated
+----------
+2. WARNING in A.java (at line 7)
+	G12.this.w();
+	         ^
+The method w() from the type G12<X> is deprecated
+----------
+3. WARNING in A.java (at line 11)
+	w();
+	^
+The method w() from the type G12<X> is deprecated
+----------
+4. WARNING in A.java (at line 15)
+	Runnable r = () -> w();
+	                   ^
+The method w() from the type G12<X> is deprecated
+----------
+5. WARNING in A.java (at line 16)
+	Runnable s = this::w;
+	             ^^^^^^^
+The method w() from the type G12<X> is deprecated
+----------
+6. INFO in A.java (at line 27)
+	A }
+	^
+The enclosing type G13.E is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+7. WARNING in A.java (at line 35)
+	G13.I f;
+	^^^^^
+G13.I is a raw type. References to generic type G13<X>.I should be parameterized
+----------
+8. WARNING in A.java (at line 36)
+	G13<String>.I g;
+	            ^
+The type G13<String>.I is deprecated
+----------
+9. ERROR in A.java (at line 43)
+	boolean b = o instanceof I;
+	            ^
+Type Object cannot be safely cast to G13<X>.I
+----------
+10. WARNING in A.java (at line 52)
+	G13.I z;
+	^^^^^
+G13.I is a raw type. References to generic type G13<X>.I should be parameterized
+----------
+11. WARNING in A.java (at line 53)
+	G13<String>.I y;
+	            ^
+The type G13<String>.I is deprecated
+----------
+12. WARNING in A.java (at line 70)
+	S.I f;
+	^^^
+G14.S.I is a raw type. References to generic type G14.S<Y>.I should be parameterized
+----------
+13. WARNING in A.java (at line 76)
+	I b;
+	^
+G15.I is a raw type. References to generic type G15.I<Y> should be parameterized
+----------
+14. WARNING in A.java (at line 83)
+	J.K f;
+	^^^
+G15.J.K is a raw type. References to generic type G15.J<Z>.K should be parameterized
+----------
+15. WARNING in A.java (at line 105)
+	@Deprecated static int q;
+	                       ^
+The value of the field R.q is not used
+----------
+16. WARNING in A.java (at line 106)
+	void i() {
+	     ^^^
+The method i() from the type R is never used locally
+----------
+17. WARNING in A.java (at line 116)
+	void i() {
+	     ^^^
+The method i() from the type E is never used locally
+----------
+18. WARNING in A.java (at line 121)
+	interface F {
+	          ^
+The type F is never used locally
+----------
+19. WARNING in A.java (at line 123)
+	default void i() {
+	             ^^^
+The method i() from the type F is never used locally
+----------
+20. WARNING in A.java (at line 130)
+	void i() {
+	     ^^^
+The method i() from the type S17<Y> is never used locally
+----------
+21. WARNING in A.java (at line 145)
+	int a = f + q + G18.this.f;
+	        ^
+The field G18<X>.f is deprecated
+----------
+22. WARNING in A.java (at line 145)
+	int a = f + q + G18.this.f;
+	            ^
+The field G18<X>.q is deprecated
+----------
+23. WARNING in A.java (at line 145)
+	int a = f + q + G18.this.f;
+	                         ^
+The field G18<X>.f is deprecated
+----------
+24. WARNING in A.java (at line 147)
+	w();
+	^
+The method w() from the type G18<X> is deprecated
+----------
+25. WARNING in A.java (at line 148)
+	sm();
+	^^
+The method sm() from the type G18<X> is deprecated
+----------
+26. WARNING in A.java (at line 149)
+	G18.this.w();
+	         ^
+The method w() from the type G18<X> is deprecated
+----------
+27. WARNING in A.java (at line 150)
+	f = 1;
+	^
+The field G18<X>.f is deprecated
+----------
+28. WARNING in A.java (at line 154)
+	w();
+	^
+The method w() from the type G18<X> is deprecated
+----------
+29. WARNING in A.java (at line 155)
+	sm();
+	^^
+The method sm() from the type G18<X> is deprecated
+----------
+30. WARNING in A.java (at line 156)
+	int z = f + q;
+	    ^
+The value of the local variable z is not used
+----------
+31. WARNING in A.java (at line 156)
+	int z = f + q;
+	        ^
+The field G18<X>.f is deprecated
+----------
+32. WARNING in A.java (at line 156)
+	int z = f + q;
+	            ^
+The field G18<X>.q is deprecated
+----------
+33. WARNING in A.java (at line 162)
+	sm();
+	^^
+The method sm() from the type G18<X> is deprecated
+----------
+34. WARNING in A.java (at line 163)
+	q = 1;
+	^
+The field G18<X>.q is deprecated
+----------
+35. WARNING in A.java (at line 167)
+	sm();
+	^^
+The method sm() from the type G18<X> is deprecated
+----------
+36. WARNING in A.java (at line 168)
+	q = 1;
+	^
+The field G18<X>.q is deprecated
+----------
+37. WARNING in A.java (at line 169)
+	class L {
+	      ^
+The type L is never used locally
+----------
+38. WARNING in A.java (at line 170)
+	void i() {
+	     ^^^
+The method i() from the type L is never used locally
+----------
+39. WARNING in A.java (at line 171)
+	sm();
+	^^
+The method sm() from the type G18<X> is deprecated
+----------
+40. WARNING in A.java (at line 172)
+	q = 1;
+	^
+The field G18<X>.q is deprecated
+----------
+41. WARNING in A.java (at line 175)
+	Runnable r = () -> {
+	         ^
+The value of the local variable r is not used
+----------
+42. WARNING in A.java (at line 176)
+	sm();
+	^^
+The method sm() from the type G18<X> is deprecated
+----------
+43. WARNING in A.java (at line 177)
+	q = 1;
+	^
+The field G18<X>.q is deprecated
+----------
+44. WARNING in A.java (at line 181)
+	Runnable r = () -> {
+	         ^
+The value of the local variable r is not used
+----------
+45. WARNING in A.java (at line 182)
+	sm();
+	^^
+The method sm() from the type G18<X> is deprecated
+----------
+46. WARNING in A.java (at line 183)
+	q = 1;
+	^
+The field G18<X>.q is deprecated
+----------
+47. WARNING in A.java (at line 184)
+	w();
+	^
+The method w() from the type G18<X> is deprecated
+----------
+48. WARNING in A.java (at line 185)
+	f = 1;
+	^
+The field G18<X>.f is deprecated
+----------
+49. WARNING in A.java (at line 187)
+	class L {
+	      ^
+The type L is never used locally
+----------
+50. WARNING in A.java (at line 188)
+	void i() {
+	     ^^^
+The method i() from the type L is never used locally
+----------
+51. WARNING in A.java (at line 189)
+	sm();
+	^^
+The method sm() from the type G18<X> is deprecated
+----------
+52. WARNING in A.java (at line 190)
+	q = 1;
+	^
+The field G18<X>.q is deprecated
+----------
+53. WARNING in A.java (at line 191)
+	w();
+	^
+The method w() from the type G18<X> is deprecated
+----------
+54. WARNING in A.java (at line 192)
+	f = 1;
+	^
+The field G18<X>.f is deprecated
+----------
+55. WARNING in A.java (at line 196)
+	void z() {
+	     ^^^
+The method z() from the type new Object(){} is never used locally
+----------
+56. WARNING in A.java (at line 197)
+	w();
+	^
+The method w() from the type G18<X> is deprecated
+----------
+57. WARNING in A.java (at line 198)
+	sm();
+	^^
+The method sm() from the type G18<X> is deprecated
+----------
+58. WARNING in A.java (at line 199)
+	q = f;
+	^
+The field G18<X>.q is deprecated
+----------
+59. WARNING in A.java (at line 199)
+	q = f;
+	    ^
+The field G18<X>.f is deprecated
+----------
+60. WARNING in A.java (at line 211)
+	w();
+	^
+The method w() from the type G19<X>.M is deprecated
+----------
+61. WARNING in A.java (at line 212)
+	f = 1;
+	^
+The field G19<X>.M.f is deprecated
+----------
+62. WARNING in A.java (at line 213)
+	M.this.w();
+	       ^
+The method w() from the type G19<X>.M is deprecated
+----------
+63. WARNING in A.java (at line 223)
+	w();
+	^
+The method w() from the type G19<X>.N19<Y> is deprecated
+----------
+64. WARNING in A.java (at line 224)
+	f = 1;
+	^
+The field G19<X>.N19<Y>.f is deprecated
+----------
+65. WARNING in A.java (at line 225)
+	N19.this.w();
+	         ^
+The method w() from the type G19<X>.N19<Y> is deprecated
+----------
+66. WARNING in A.java (at line 252)
+	w();
+	^
+The method w() from the type A20<String> is deprecated
+----------
+67. WARNING in A.java (at line 253)
+	f = 1;
+	^
+The field A20<String>.f is deprecated
+----------
+68. WARNING in A.java (at line 254)
+	sm();
+	^^
+The method sm() from the type A20<String> is deprecated
+----------
+69. WARNING in A.java (at line 255)
+	q = 1;
+	^
+The field A20<String>.q is deprecated
+----------
+70. WARNING in A.java (at line 259)
+	w();
+	^
+The method w() from the type A20<String> is deprecated
+----------
+71. WARNING in A.java (at line 260)
+	f = 1;
+	^
+The field A20<String>.f is deprecated
+----------
+72. WARNING in A.java (at line 261)
+	sm();
+	^^
+The method sm() from the type A20<String> is deprecated
+----------
+73. WARNING in A.java (at line 262)
+	q = 1;
+	^
+The field A20<String>.q is deprecated
+----------
+74. WARNING in A.java (at line 263)
+	Runnable r = () -> {
+	         ^
+The value of the local variable r is not used
+----------
+75. WARNING in A.java (at line 264)
+	w();
+	^
+The method w() from the type A20<String> is deprecated
+----------
+76. WARNING in A.java (at line 265)
+	sm();
+	^^
+The method sm() from the type A20<String> is deprecated
+----------
+77. WARNING in A.java (at line 266)
+	f = q;
+	^
+The field A20<String>.f is deprecated
+----------
+78. WARNING in A.java (at line 266)
+	f = q;
+	    ^
+The field A20<String>.q is deprecated
+----------
+79. WARNING in A.java (at line 271)
+	sm();
+	^^
+The method sm() from the type A20<String> is deprecated
+----------
+80. WARNING in A.java (at line 272)
+	q = 1;
+	^
+The field A20<String>.q is deprecated
+----------
+81. WARNING in A.java (at line 279)
+	w();
+	^
+The method w() from the type A20<Y> is deprecated
+----------
+82. WARNING in A.java (at line 280)
+	f = 1;
+	^
+The field A20<Y>.f is deprecated
+----------
+83. WARNING in A.java (at line 281)
+	sm();
+	^^
+The method sm() from the type A20<Y> is deprecated
+----------
+84. WARNING in A.java (at line 282)
+	q = 1;
+	^
+The field A20<Y>.q is deprecated
+----------
+85. WARNING in A.java (at line 294)
+	class B21 extends A21 {
+	                  ^^^
+A21 is a raw type. References to generic type A21<X> should be parameterized
+----------
+86. WARNING in A.java (at line 297)
+	w();
+	^
+The method w() from the type A21 is deprecated
+----------
+87. WARNING in A.java (at line 298)
+	f = 1;
+	^
+The field A21.f is deprecated
+----------
+88. WARNING in A.java (at line 298)
+	f = 1;
+	^
+Type safety: The field f from the raw type A21 is assigned a value of type int. References to generic type A21<X> should be parameterized
+----------
+89. WARNING in A.java (at line 299)
+	sm();
+	^^
+The method sm() from the type A21 is deprecated
+----------
+90. WARNING in A.java (at line 300)
+	q = 1;
+	^
+The field A21.q is deprecated
+----------
+91. WARNING in A.java (at line 304)
+	w();
+	^
+The method w() from the type A21 is deprecated
+----------
+92. WARNING in A.java (at line 305)
+	f = 1;
+	^
+The field A21.f is deprecated
+----------
+93. WARNING in A.java (at line 305)
+	f = 1;
+	^
+Type safety: The field f from the raw type A21 is assigned a value of type int. References to generic type A21<X> should be parameterized
+----------
+94. WARNING in A.java (at line 306)
+	sm();
+	^^
+The method sm() from the type A21 is deprecated
+----------
+95. WARNING in A.java (at line 307)
+	q = 1;
+	^
+The field A21.q is deprecated
+----------
+95 problems (1 error, 93 warnings, 1 info)

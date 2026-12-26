@@ -3599,7 +3599,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         };
         if self.syms().ecj {
-            self.ecj_deprecated_reference(m, at);
+            self.ecj_deprecated_reference(m, &lookup.site, at);
             return;
         }
         if info.flags.contains(Flags::RESTRICTED) {

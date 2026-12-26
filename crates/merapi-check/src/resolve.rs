@@ -1236,8 +1236,10 @@ impl Attr<'_, '_> {
                         let captured = self.types().mt.map(|mt| mt.capture(&viewed));
                         self.ecj_captured_type(&captured.unwrap_or(viewed))
                     }
-                    None if explicit_type => self.ecj_short_type(&Type::class(field.class)),
-                    None => self.ecj_owner_display(&self.cx.this_type.clone(), field.class),
+                    None if explicit_type && whole_at.range != name_at.range => {
+                        self.ecj_short_type(&Type::class(field.class))
+                    }
+                    None => self.ecj_short_type(&self.ecj_implicit_owner(field.class)),
                 };
                 let what = crate::ecj_deprecation::DeprecatedUse::Field(name.to_string());
                 let signature = (Some(descriptor.as_str()), 0);

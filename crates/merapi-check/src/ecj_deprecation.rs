@@ -16,6 +16,7 @@ use crate::resolve::Cand;
 
 pub(crate) enum DeprecatedUse {
     Type,
+    Parameterized,
     Field(String),
     Method(String, String),
     Constructor(String),
@@ -127,7 +128,7 @@ pub(crate) fn created_ranges(node: &SyntaxNode) -> [Option<TextRange>; 2] {
 }
 
 impl Attr<'_, '_> {
-    pub(crate) fn ecj_deprecated_reference(&mut self, method: MethodId, at: Span) {
+    pub(crate) fn ecj_deprecated_reference(&mut self, method: MethodId, site: &Type, at: Span) {
         let Some(info) = self.model().method(method) else {
             return;
         };
@@ -139,7 +140,8 @@ impl Attr<'_, '_> {
             true => DeprecatedUse::Constructor(shown.join(", ")),
             false => DeprecatedUse::Method(name, shown.join(", ")),
         };
-        let owner = self.ecj_short_type(&Type::class(method.class));
+        let viewed = self.types().as_super(site, method.class);
+        let owner = self.ecj_short_type(&viewed.unwrap_or_else(|| Type::class(method.class)));
         let signature = (Some(descriptor.as_str()), count);
         let node = self.cx.sources.class_node(self.cx.index);
         let root = node.and_then(|n| n.ancestors().last());
@@ -184,7 +186,7 @@ impl Attr<'_, '_> {
     ) -> Option<String> {
         let sources = self.cx.sources;
         let name = match what {
-            DeprecatedUse::Type => None,
+            DeprecatedUse::Type | DeprecatedUse::Parameterized => None,
             DeprecatedUse::Field(name) | DeprecatedUse::Method(name, _) => Some(name.as_str()),
             DeprecatedUse::Constructor(_) => Some("<init>"),
         };
@@ -216,6 +218,43 @@ impl Attr<'_, '_> {
         members.find_map(|m| since_in(&m))
     }
 
+    pub(crate) fn parameterized_by_outermost(&self, class: ClassId) -> bool {
+        let fixed = Flags(Flags::STATIC.0 | Flags::INTERFACE.0 | Flags::ENUM.0 | Flags::RECORD.0);
+        let mut c = class;
+        loop {
+            let Ok(info) = self.model().complete(c) else {
+                return false;
+            };
+            let outer = match info.nesting {
+                merapi_model::Nesting::Member { outer } => outer,
+                merapi_model::Nesting::Local { enclosing }
+                | merapi_model::Nesting::Anonymous { enclosing } => enclosing,
+                _ => return !self.types().type_params(c).is_empty(),
+            };
+            if info.flags.intersects(fixed) {
+                return false;
+            }
+            c = outer;
+        }
+    }
+
+    pub(crate) fn ecj_implicit_owner(&self, owner: ClassId) -> Type {
+        let mut c = self.cx.class;
+        loop {
+            if let Some(view) = self.types().as_super(&self.types().this_type(c), owner) {
+                return view;
+            }
+            c = match self.model().complete(c).map(|i| i.nesting) {
+                Ok(
+                    merapi_model::Nesting::Member { outer: next }
+                    | merapi_model::Nesting::Local { enclosing: next }
+                    | merapi_model::Nesting::Anonymous { enclosing: next },
+                ) => next,
+                _ => return Type::class(owner),
+            };
+        }
+    }
+
     pub(crate) fn ecj_deprecated(
         &mut self,
         what: DeprecatedUse,
@@ -230,9 +269,7 @@ impl Attr<'_, '_> {
             || self.constant_only
             || !removal && !flags.contains(Flags::DEPRECATED)
             || self.outermost(owner) == self.outermost(self.cx.class)
-                && (matches!(what, DeprecatedUse::Type)
-                    || !self.types().is_generic(owner)
-                    || !self.types().is_generic(self.outermost(owner)))
+                && (matches!(what, DeprecatedUse::Type) || !self.parameterized_by_outermost(owner))
         {
             return;
         }
@@ -244,8 +281,13 @@ impl Attr<'_, '_> {
         if since.is_none() && matches!(what, DeprecatedUse::Constructor(_)) {
             since = self.ecj_since(owner, &DeprecatedUse::Type, None, 0);
         }
+        let anonymous = matches!(
+            self.model().complete(owner).map(|i| i.nesting),
+            Ok(merapi_model::Nesting::Anonymous { .. })
+        );
+        let shown = if anonymous { String::new() } else { shown };
         let (keys, mut args) = match what {
-            DeprecatedUse::Type => (TYPE, vec![shown]),
+            DeprecatedUse::Type | DeprecatedUse::Parameterized => (TYPE, vec![shown]),
             DeprecatedUse::Field(name) => (FIELD, vec![shown, name]),
             DeprecatedUse::Method(name, params) => (METHOD, vec![shown, name, params]),
             DeprecatedUse::Constructor(params) => (CONSTRUCTOR, vec![shown, params]),
@@ -262,10 +304,32 @@ impl Attr<'_, '_> {
         }
     }
 
-    pub(crate) fn ecj_deprecated_diamond(&mut self, class: ClassId, range: TextRange) {
-        let shown = self.ecj_short_type(&Type::class(class));
+    pub(crate) fn ecj_deprecated_diamond(
+        &mut self,
+        class: ClassId,
+        created: &Type,
+        range: TextRange,
+    ) {
+        let raw = match created {
+            Type::Class(c) => match &c.outer {
+                Some(outer) => {
+                    let outer = self.ecj_short_type(outer);
+                    Some(format!("{outer}.{}", self.types().simple_name(class)))
+                }
+                None => None,
+            },
+            _ => None,
+        };
+        let shown = raw.unwrap_or_else(|| self.ecj_short_type(&Type::class(class)));
         let flags = parameterized(self.class_deprecation(class));
-        self.ecj_deprecated(DeprecatedUse::Type, flags, class, shown, (None, 0), range);
+        self.ecj_deprecated(
+            DeprecatedUse::Parameterized,
+            flags,
+            class,
+            shown,
+            (None, 0),
+            range,
+        );
     }
 
     pub(crate) fn ecj_deprecated_constant(&mut self, class: ClassId, name: &str, range: TextRange) {
@@ -316,12 +380,18 @@ impl Attr<'_, '_> {
             return;
         }
         let named = &mut self.ecj_named_type;
+        let mut what = DeprecatedUse::Type;
         let ty = match named.take_if(|t| t.class_id() == Some(class)) {
             Some(ty) if crate::enter::needs_signature(&ty) => {
                 if self.deprecated_too_late(class, &ty) {
                     return;
                 }
                 flags = parameterized(flags);
+                if ty != self.types().this_type(class)
+                    || !self.types().type_params(class).is_empty()
+                {
+                    what = DeprecatedUse::Parameterized;
+                }
                 ty
             }
             None if self.qualifies_parameterized(class, node) => {
@@ -335,7 +405,7 @@ impl Attr<'_, '_> {
             NAME_EXPR | FIELD_ACCESS => name_range(node, crate::attr::start(node)),
             _ => name_range(node, pos),
         };
-        self.ecj_deprecated(DeprecatedUse::Type, flags, class, shown, (None, 0), range);
+        self.ecj_deprecated(what, flags, class, shown, (None, 0), range);
     }
 
     pub(crate) fn ecj_shown_params(&self, cand: &Cand) -> String {
