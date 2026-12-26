@@ -1774,6 +1774,7 @@ impl Attr<'_, '_> {
             }
         }
         preceding.reverse();
+        let declared = !mods_annos.is_empty();
         mods_annos.extend(preceding);
         let preceding = mods_annos;
         let preceding_nodes: Vec<SyntaxNode> =
@@ -1793,7 +1794,16 @@ impl Attr<'_, '_> {
         }
         if !preceding.is_empty() {
             let mut path = base.clone();
-            path.extend(self.preceding_path(ty, &strip_arrays(resolved, base.len())));
+            let options = &self.cx.sources.options;
+            if declared
+                && options.javac < 21
+                && !options.ecj.active
+                && matches!(resolved, Type::Array(_))
+            {
+                path.extend(vec![(0u8, 0u8); type_array_depth(Some(ty))]);
+            } else {
+                path.extend(self.preceding_path(ty, &strip_arrays(resolved, base.len())));
+            }
             out.extend(
                 self.type_use_list(preceding, false, "")
                     .into_iter()

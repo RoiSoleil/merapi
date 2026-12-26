@@ -533,3 +533,60 @@ fn complex_type_annotation_paths_match_javac() {
     let actual = dump(&jdk, &root.join("merapi-out"));
     assert_eq!(actual, expected);
 }
+
+const INNER_ARRAY_LOCALS: &str = r#"import java.util.function.Consumer;
+class Locals {
+    class In {
+        class Deep {}
+        class Gen<Q> {}
+    }
+    static class Nested {}
+    Consumer<In[]> field = (@TA In[] p) -> { @TB In[] q = p; use(q); };
+    void plain() {
+        @TA In a = null;
+        @TA In[] b = null;
+        @TA In c[] = null, d = null;
+        @TA In[] @TB [] e = null;
+        @TA In.Deep[][] f = null;
+        In.@TA Deep[] g = null;
+        @TA In.Gen<String>[] h = null;
+        @TA Nested[] i = null;
+        use(a, b, c, d, e, f, g, h, i);
+    }
+    void scoped(Object o) {
+        class Own {}
+        @TA Own[] a = null;
+        for (@TA In[] b : new In[0][]) use(b);
+        if (o instanceof @TB In[] c) use(c);
+        boolean d = o instanceof @TB In[];
+        Object e = (@TA In[]) o;
+        use(a, d, e);
+    }
+    static void use(Object... all) {}
+}
+"#;
+
+#[test]
+fn inner_array_locals_match_every_javac() {
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 17) {
+        let work = tempfile::tempdir().unwrap();
+        let root = work.path();
+        std::fs::write(root.join("Ann.java"), ANNOTATIONS).unwrap();
+        std::fs::write(root.join("Locals.java"), INNER_ARRAY_LOCALS).unwrap();
+        let compile = |out: &str, command: &mut Command| {
+            command.current_dir(root).env("JAVA_HOME", &jdk.home);
+            command.args(["-d", out, "Ann.java", "Locals.java"]);
+            let output = command.output().unwrap();
+            let text = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{text}");
+        };
+        compile("javac-out", &mut Command::new(jdk.javac()));
+        compile(
+            "merapi-out",
+            Command::new(env!("CARGO_BIN_EXE_merapi")).arg("--mode=javac"),
+        );
+        let expected = dump(jdk, &root.join("javac-out"));
+        let actual = dump(jdk, &root.join("merapi-out"));
+        assert_eq!(actual, expected, "JDK {}", jdk.version);
+    }
+}
