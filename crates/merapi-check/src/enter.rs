@@ -2792,6 +2792,28 @@ impl Sources {
         Flags(*flags)
     }
 
+    pub(crate) fn declaration_annotations(&self, model: &Model, index: usize) -> Vec<ClassId> {
+        let modifiers = self.decl(index).and_then(|d| decl_modifiers(&d));
+        let mut annotations = modifiers.iter().flat_map(|m| m.annotations()).peekable();
+        if annotations.peek().is_none() {
+            return Vec::new();
+        }
+        let scope = self.type_scope(model, index);
+        annotations
+            .filter_map(|a| {
+                let segments = green_name_texts(a.name()?.syntax());
+                scope.resolve_dotted(&segments, a.syntax())
+            })
+            .collect()
+    }
+
+    pub(crate) fn explicit_permits(&self, model: &Model, index: usize) -> Vec<ClassId> {
+        if self.permits_clause(index).is_none() {
+            return Vec::new();
+        }
+        self.compute_permitted(model, index).0
+    }
+
     pub fn functional_interface_annotation(
         &self,
         model: &Model,

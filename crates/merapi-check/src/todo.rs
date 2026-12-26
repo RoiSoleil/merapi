@@ -39,6 +39,7 @@ struct Sim<'a> {
     members_todo: [VecDeque<usize>; 2],
     completing: [bool; 2],
     top_level: Option<Phase>,
+    annotations: bool,
     clock: usize,
     times: CompletionTimes,
 }
@@ -80,6 +81,10 @@ fn simulate<'a>(model: &'a Model, sources: &'a Sources) -> Sim<'a> {
         members_todo: Default::default(),
         completing: [false; 2],
         top_level: None,
+        annotations: sources
+            .classes()
+            .iter()
+            .any(|c| c.node.kind == merapi_syntax::SyntaxKind::ANNOTATION_TYPE_DECL),
         clock: 0,
         times: CompletionTimes {
             imports: vec![usize::MAX; sources.files.len()],
@@ -193,6 +198,11 @@ impl Sim<'_> {
                 for t in self.supertypes(i) {
                     self.complete_type(&t, false);
                 }
+                if self.annotations {
+                    for c in self.sources.declaration_annotations(self.model, i) {
+                        self.complete_class(c);
+                    }
+                }
             }
             Phase::Header => {
                 for t in self.supertypes(i) {
@@ -205,6 +215,11 @@ impl Sim<'_> {
                 let Ok(info) = self.model.complete(class.id) else {
                     return;
                 };
+                if info.flags.contains(merapi_model::Flags::SEALED) {
+                    for c in self.sources.explicit_permits(self.model, i) {
+                        self.complete_class(c);
+                    }
+                }
                 for &var in info.type_params.iter() {
                     self.complete_bounds(var);
                 }
