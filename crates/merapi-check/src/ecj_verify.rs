@@ -2116,17 +2116,24 @@ impl Verifier<'_, '_> {
     }
 
     fn current_methods(&self, name: Symbol) -> Vec<Mb> {
-        let this = self.this.clone();
         self.methods_of(self.cx.class)
             .iter()
             .rev()
             .copied()
             .filter_map(|id| {
-                let mut m = self.make(&this, id)?;
-                m.sig = self.plain_sig(self.mt.declared_method_type(id)?);
-                Some(m)
+                let info = self.cx.model.method(id)?;
+                if info.name != name {
+                    return None;
+                }
+                Some(Mb {
+                    id,
+                    name,
+                    decl: self.this.clone(),
+                    sig: self.plain_sig(self.mt.declared_method_type(id)?),
+                    flags: info.flags,
+                    generic: None,
+                })
             })
-            .filter(|m| m.name == name)
             .collect()
     }
 
