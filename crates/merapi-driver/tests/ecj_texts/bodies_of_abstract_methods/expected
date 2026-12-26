@@ -1,38 +1,54 @@
 false
 ----------
-1. ERROR in S4.java (at line 1)
+1. ERROR in A.java (at line 3)
+	int x() {
+	    ^^^
+Abstract methods do not specify a body
+----------
+2. ERROR in A.java (at line 8)
+	abstract int y() {
+	             ^^^
+Abstract methods do not specify a body
+----------
+3. ERROR in A.java (at line 12)
+	native int z() {
+	           ^^^
+Native methods do not specify a body
+----------
+----------
+4. ERROR in S4.java (at line 1)
 	interface S4 { void f() { int = 1; } static void g() { int = 1; } default void h() { int = 2; } }
 	                    ^^^
 Abstract methods do not specify a body
 ----------
-2. ERROR in S4.java (at line 1)
+5. ERROR in S4.java (at line 1)
 	interface S4 { void f() { int = 1; } static void g() { int = 1; } default void h() { int = 2; } }
 	                                                       ^^^
 Syntax error, insert ". class" to complete Expression
 ----------
-3. ERROR in S4.java (at line 1)
+6. ERROR in S4.java (at line 1)
 	interface S4 { void f() { int = 1; } static void g() { int = 1; } default void h() { int = 2; } }
 	                                                                                     ^^^
 Syntax error, insert ". class" to complete Expression
 ----------
-4. ERROR in S4.java (at line 2)
+7. ERROR in S4.java (at line 2)
 	class S5 { abstract void i() { int = 2; } native void j() { int = 3; } }
 	      ^^
 The type S5 must be an abstract class to define abstract methods
 ----------
-5. ERROR in S4.java (at line 2)
+8. ERROR in S4.java (at line 2)
 	class S5 { abstract void i() { int = 2; } native void j() { int = 3; } }
 	                         ^^^
 The abstract method i in type S5 can only be defined by an abstract class
 ----------
-6. ERROR in S4.java (at line 2)
+9. ERROR in S4.java (at line 2)
 	class S5 { abstract void i() { int = 2; } native void j() { int = 3; } }
 	                         ^^^
 Abstract methods do not specify a body
 ----------
-7. ERROR in S4.java (at line 2)
+10. ERROR in S4.java (at line 2)
 	class S5 { abstract void i() { int = 2; } native void j() { int = 3; } }
 	                                                      ^^^
 Native methods do not specify a body
 ----------
-7 problems (7 errors)
+10 problems (10 errors)

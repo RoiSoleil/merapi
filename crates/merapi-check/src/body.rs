@@ -259,6 +259,9 @@ pub fn method_with<'a>(
         ast::Member::CompactConstructorDecl(c) => c.body(),
         _ => None,
     };
+    let bodiless = Flags(Flags::ABSTRACT.0 | Flags::NATIVE.0);
+    let body_node =
+        body_node.filter(|_| !cx.sources.options.ecj.active || !minfo.flags.intersects(bodiless));
     attr.suppress |= crate::lint::suppressions(mods.as_ref());
     if minfo.flags.contains(Flags::DEPRECATED) {
         attr.suppress |= crate::lint::DEPRECATION;
