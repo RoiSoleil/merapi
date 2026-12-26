@@ -1608,6 +1608,7 @@ lints/suppressed-implementation-checks
 lints/text-block-unicode-whitespace
 lints/text-blocks
 lints/this-escape
+lints/this-escape-resolution
 lints/try
 lints/try-close-of-type-variables
 lints/try-initializers

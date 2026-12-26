@@ -1246,9 +1246,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 _ => Expr::error(pos),
             },
             ast::Expr::ThisExpr(t) => {
+                let mut pos = pos;
                 if let Some(q) = t.qualifier() {
                     match self.type_qualifier(&q) {
-                        Resolved::Type(c) if c == self.cx.class => {}
+                        Resolved::Type(c) if c == self.cx.class => {
+                            pos = self.this_at(node).range.start();
+                        }
                         Resolved::Type(c) if self.outer_level_this(c).is_some() => {
                             let (ty, available) =
                                 self.outer_level_this(c).unwrap_or((Type::Error, false));
@@ -1261,6 +1264,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 }
                                 return Expr::error(pos);
                             }
+                            let pos = self.this_at(node).range.start();
                             return Expr::new(ExprKind::OuterThis { class: c }, ty, pos);
                         }
                         Resolved::Type(c) => {

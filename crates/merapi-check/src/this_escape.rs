@@ -4,8 +4,10 @@ use merapi_span::{Span, Symbol, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::enter::{NestKind, Sources};
+use crate::generics::TypeOps;
 use crate::ir::*;
 use crate::lint_messages as lm;
+use crate::types::Types;
 
 const DIRECT: u8 = 1;
 const OUTER: u8 = 2;
@@ -159,6 +161,7 @@ impl Warning {
 
 struct Analyzer<'a> {
     model: &'a Model,
+    types: &'a Types<'a>,
     sources: &'a Sources,
     units: &'a [ClassUnit],
     methods: Vec<MInfo>,
@@ -212,9 +215,11 @@ fn exported_packages(model: &Model, sources: &Sources, class: ClassId) -> Option
 }
 
 impl<'a> Analyzer<'a> {
-    fn new(model: &'a Model, sources: &'a Sources, units: &'a [ClassUnit]) -> Analyzer<'a> {
+    fn new(types: &'a Types<'a>, sources: &'a Sources, units: &'a [ClassUnit]) -> Analyzer<'a> {
+        let model = types.model;
         Analyzer {
             model,
+            types,
             sources,
             units,
             methods: Vec::new(),
@@ -418,7 +423,60 @@ impl<'a> Analyzer<'a> {
             && Some(unit.class) == receiver
             && !info.ctor
             && !decl.flags.contains(Flags::STATIC)
-            && param_count(decl.descriptor.as_str()) == param_count(member.descriptor.as_str())
+            && (decl.descriptor == member.descriptor || self.overrides(unit, decl, member))
+    }
+
+    fn overrides(&self, unit: &ClassUnit, decl: &MethodUnit, member: &MemberRef) -> bool {
+        let Some((owner, params)) = self.declaration(member) else {
+            return false;
+        };
+        let site = self.types.this_type(unit.class);
+        let erased = |t: &Type| t.erasure(self.model);
+        decl.params.len() == params.len()
+            && decl.params.iter().zip(&params).all(|(local, param)| {
+                let own = &decl.locals[local.index()].ty;
+                erased(own) == erased(&self.types.member_type(&site, owner, param))
+            })
+    }
+
+    fn declaration(&self, member: &MemberRef) -> Option<(ClassId, Vec<Type>)> {
+        let mut queue = vec![member.owner];
+        let mut seen = FxHashSet::default();
+        while let Some(class) = queue.pop() {
+            if !seen.insert(class) || seen.len() > 256 {
+                continue;
+            }
+            let Ok(info) = self.model.complete(class) else {
+                continue;
+            };
+            let declared = info
+                .methods
+                .iter()
+                .find(|m| m.name == member.name && m.descriptor == member.descriptor);
+            if let Some(m) = declared {
+                return Some((class, m.params.to_vec()));
+            }
+            queue.extend(info.interfaces.iter().rev().filter_map(Type::class_id));
+            queue.extend(info.superclass_id());
+        }
+        None
+    }
+
+    fn inherited_by_outer(&self, receiver: &Expr, method: &MemberRef, class: ClassId) -> bool {
+        if !matches!(receiver.kind, ExprKind::OuterThis { .. }) || method.name.as_str() == "<init>"
+        {
+            return false;
+        }
+        let Some(index) = self.source_index(class) else {
+            return false;
+        };
+        let file = &self.sources.files[self.sources.classes()[index].file];
+        let root = merapi_syntax::SyntaxNode::new_root(file.green.clone());
+        let token = root.token_at_offset(receiver.pos).right_biased();
+        token.is_some_and(|t| t.kind() != merapi_syntax::SyntaxKind::DOT)
+            && self
+                .declaration(method)
+                .is_some_and(|(owner, _)| !self.enclosed_by(class, owner))
     }
 
     fn triggers(&self, r: &Ref) -> bool {
@@ -997,6 +1055,10 @@ impl<'a> Analyzer<'a> {
         };
         let current_unit = self.methods[self.current].unit;
         let current_class = self.units[current_unit].class;
+        let inherited = !self.legacy
+            && !receivers.is_empty()
+            && receiver.is_some_and(|r| self.inherited_by_outer(r, method, current_class));
+        let receivers = if inherited { Vec::new() } else { receivers };
         if ctor_call && method.owner != current_class {
             if self.legacy {
                 return;
@@ -1121,12 +1183,22 @@ impl<'a> Analyzer<'a> {
         self.refs = prev_refs;
     }
 
-    fn invoke_unknown(&mut self, site: TextSize, args: &[Expr], receivers: Vec<Ref>, is_new: bool) {
+    fn invoke_unknown<'e>(
+        &mut self,
+        site: TextSize,
+        args: &'e [Expr],
+        receivers: Vec<Ref>,
+        is_new: bool,
+    ) {
         let legacy = self.legacy;
         if receivers.iter().any(|r| legacy || self.triggers(r)) {
             self.leak_at(site);
         }
-        for arg in args {
+        let spread = |arg: &'e Expr| match &arg.kind {
+            ExprKind::ArrayLiteral { elements } if arg.pos == site => elements.as_slice(),
+            _ => std::slice::from_ref(arg),
+        };
+        for arg in args.iter().flat_map(spread) {
             self.expr(arg);
             let refs = self.take();
             if refs.iter().any(|r| legacy || self.triggers(r)) {
@@ -1395,11 +1467,11 @@ impl<'a> Analyzer<'a> {
     }
 }
 
-pub fn this_escape(model: &Model, sources: &Sources, units: &[ClassUnit]) -> Vec<Diagnostic> {
+pub fn this_escape(types: &Types<'_>, sources: &Sources, units: &[ClassUnit]) -> Vec<Diagnostic> {
     if units.is_empty() {
         return Vec::new();
     }
-    let mut a = Analyzer::new(model, sources, units);
+    let mut a = Analyzer::new(types, sources, units);
     a.collect();
     let mut warnings = if a.legacy {
         a.analyze_legacy();

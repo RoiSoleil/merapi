@@ -2657,7 +2657,7 @@ fn attempt(
                         });
                     }
                     let warn = if this_escape {
-                        merapi_check::this_escape(&model, &sources_db, &a.units)
+                        merapi_check::this_escape(&types, &sources_db, &a.units)
                     } else {
                         Vec::new()
                     };
