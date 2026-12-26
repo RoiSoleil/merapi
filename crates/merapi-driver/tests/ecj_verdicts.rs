@@ -12960,3 +12960,54 @@ class A {
         ],
     );
 }
+
+#[test]
+fn overriding_methods_throw_the_substituted_exceptions_like_ecj() {
+    check(
+        r#"import java.io.*;
+class A {
+ interface R<E extends Exception> { void r() throws E; }
+ interface G { <E extends Exception> void g() throws E; }
+ static class S<E extends Exception> { void s() throws E { } }
+ class A1 implements R<RuntimeException> { public void r() throws IOException { } }
+ class A2 implements R<IOException> { public void r() throws FileNotFoundException { } }
+ class A3 implements R { public void r() throws IOException { } }
+ class A4<E extends Exception> implements R<E> { public void r() throws IOException { } }
+ class A5<E extends Exception, F extends E> implements R<E> { public void r() throws F { } }
+ class A6 implements G { public <X extends Exception> void g() throws X { } }
+ class A7 implements G { public <X extends Exception> void g() throws IOException { } }
+ class A8 implements G { public void g() throws Exception { } }
+ class A9 extends S<FileNotFoundException> { void s() throws IOException { } }
+ class B1<E extends Exception> implements R<IOException> { public void r() throws E { } }
+ Object a = new R<RuntimeException>() { public void r() throws IOException { } };
+ R<? extends IOException> b = new R<>() { public void r() throws IOException { } };
+}
+"#,
+        &[
+            (
+                6,
+                "Exception IOException is not compatible with throws clause in A.R<RuntimeException>.r()",
+            ),
+            (
+                9,
+                "Exception IOException is not compatible with throws clause in A.R<E>.r()",
+            ),
+            (
+                12,
+                "Exception IOException is not compatible with throws clause in A.G.g()",
+            ),
+            (
+                14,
+                "Exception IOException is not compatible with throws clause in A.S<FileNotFoundException>.s()",
+            ),
+            (
+                15,
+                "Exception E is not compatible with throws clause in A.R<IOException>.r()",
+            ),
+            (
+                16,
+                "Exception IOException is not compatible with throws clause in A.R<RuntimeException>.r()",
+            ),
+        ],
+    );
+}

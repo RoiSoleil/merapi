@@ -357,6 +357,46 @@ impl<'a> ClassCx<'a> {
         )
     }
 
+    fn is_thrown_as(&self, t: &Type, inherited: &Type) -> bool {
+        match self.types.mt {
+            Some(mt) => mt.is_subtype(t, inherited),
+            None => self.types.is_subtype(t, inherited),
+        }
+    }
+
+    fn ecj_thrown_types(
+        &self,
+        m: &Meth<'_>,
+        other: &Meth<'_>,
+        site: Option<&Type>,
+    ) -> (Vec<Type>, Vec<Type>) {
+        let Some(mt) = self.types.mt.filter(|_| !m.info.throws.is_empty()) else {
+            return (self.erased(&m.info.throws), self.erased(&other.info.throws));
+        };
+        let origin = match site {
+            Some(site) => site.clone(),
+            None => mt.declared_type(self.class),
+        };
+        let id = MethodId {
+            class: other.owner,
+            index: other.index as u32,
+        };
+        let inherited = mt.method_type(&origin, id);
+        let (from, to) = (inherited.tvar_types(), &m.info.type_params);
+        let othrown = match from.len() == to.len() {
+            true => {
+                let to: Vec<Type> = to.iter().map(|v| Type::TypeVar(*v)).collect();
+                inherited
+                    .throws
+                    .iter()
+                    .map(|t| mt.subst(t, &from, &to))
+                    .collect()
+            }
+            false => mt.erasure_all(&inherited.throws),
+        };
+        (m.info.throws.to_vec(), othrown)
+    }
+
     fn ecj_check_against_inherited(
         &self,
         out: &mut Vec<Diagnostic>,
@@ -370,17 +410,20 @@ impl<'a> ClassCx<'a> {
         }
         let at = self.ecj_header_span_for(m.index, pos);
         let owner = self.ecj_inherited_owner_name(other, site);
-        let othrown = self.erased(&other.info.throws);
-        for t in self.erased(&m.info.throws).iter().rev() {
-            if matches!(t, Type::TypeVar(_))
-                || self.is_unchecked(t)
-                || othrown.iter().any(|o| self.types.is_subtype(t, o))
+        let (thrown, othrown) = self.ecj_thrown_types(m, other, site);
+        for t in thrown.iter().rev() {
+            let shown_type = match t {
+                Type::Class(c) => crate::unused::Short(self.model).simple(c.class),
+                Type::TypeVar(_) => self.types.display(t),
+                _ => continue,
+            };
+            if self.is_unchecked(t)
+                || othrown
+                    .iter()
+                    .any(|o| matches!(o, Type::Error) || self.is_thrown_as(t, o))
             {
                 continue;
             }
-            let Some(c) = t.class_id() else {
-                continue;
-            };
             let shown = format!(
                 "{owner}.{}({})",
                 other.info.name,
@@ -396,11 +439,7 @@ impl<'a> ClassCx<'a> {
                     Diagnostic::warning(crate::ecj_messages::INCOMPATIBLE_EXCEPTION_NON_INHERITED)
                 }
             };
-            out.push(
-                d.arg(crate::unused::Short(self.model).simple(c))
-                    .arg(shown)
-                    .at(at),
-            );
+            out.push(d.arg(shown_type).arg(shown).at(at));
         }
         if other.info.flags.contains(Flags::FINAL) {
             out.push(
