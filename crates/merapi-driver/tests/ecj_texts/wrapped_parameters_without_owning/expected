@@ -1,0 +1,8 @@
+true
+----------
+1. WARNING in A.java (at line 9)
+	new DataInputStream(new FileInputStream(s)).read();
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Resource leak: '<unassigned Closeable value>' is never closed
+----------
+1 problem (1 warning)

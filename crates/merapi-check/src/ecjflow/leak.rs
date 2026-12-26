@@ -1294,6 +1294,7 @@ impl Walker<'_> {
             if let Some(first) = first {
                 let mut inner = self.rl_find_close_tracker(&first);
                 if inner.is_none()
+                    && self.opts.leak_owning
                     && strip(&first).kind() == NAME_EXPR
                     && self.local_of(&first).is_some()
                 {
