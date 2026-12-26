@@ -839,6 +839,10 @@ pub struct Block {
     pub end: TextSize,
 }
 
+impl Block {
+    pub const NO_END: TextSize = TextSize::new(u32::MAX);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MethodKind {
     Method,

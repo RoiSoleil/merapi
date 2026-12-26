@@ -1956,7 +1956,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         for s in &block.stmts {
             self.gen_stmt(s);
         }
-        self.stat_begin(block.end);
+        if block.end != Block::NO_END {
+            self.stat_begin(block.end);
+        }
         self.close_scope(saved);
         self.pending_line = None;
     }

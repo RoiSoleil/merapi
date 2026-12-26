@@ -739,7 +739,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         {
             self.stat_begin(if sw.info.endpos_lost { sw.pos } else { sw.end });
         }
+        let block = sw.kind == SwitchKind::String
+            && hashed.is_none()
+            && !sw.cases.is_empty()
+            && !self.opts.ecj;
+        if block {
+            self.stat_begin(sw.end);
+        }
         self.close_scope(limit);
+        if block {
+            self.pending_line = None;
+        }
     }
 
     fn yield_vt(&self, sw: &SwitchStmt, ty: &Type) -> VT {

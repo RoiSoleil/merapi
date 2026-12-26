@@ -363,7 +363,7 @@ impl<'a, 't> Tp<'a, 't> {
         Stmt {
             kind: StmtKind::Block(Block {
                 stmts: decls,
-                end: pos,
+                end: Block::NO_END,
             }),
             pos,
         }
@@ -1388,7 +1388,7 @@ impl<'a, 't> Tp<'a, 't> {
                                 pos: first_pos,
                             },
                         ],
-                        end: first_pos,
+                        end: Block::NO_END,
                     }),
                     pos: first_pos,
                 };
@@ -1718,7 +1718,10 @@ impl<'a, 't> Tp<'a, 't> {
             pos,
         });
         c.stmts = vec![Stmt {
-            kind: StmtKind::Block(Block { stmts, end: pos }),
+            kind: StmtKind::Block(Block {
+                stmts,
+                end: Block::NO_END,
+            }),
             pos,
         }];
     }
