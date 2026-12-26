@@ -752,6 +752,7 @@ errors/binary-name-protected-access
 errors/binding-scope-dead-break
 errors/body-type-annotation-order
 errors/boxed-case-constant
+errors/call-type-arguments
 errors/candidate-lists
 errors/candidate-scope-order
 errors/cant-apply-ctors-implicit-super
