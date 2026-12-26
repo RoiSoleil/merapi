@@ -27821,3 +27821,136 @@ fn misplaced_types_do_not_show_an_internal_message() {
         );
     }
 }
+
+const SERVICES: &[(&str, &str)] = &[
+    ("p/S.java", "package p; public interface S { }"),
+    ("p/E.java", "package p; public enum E { }"),
+    ("p/I.java", "package p; public class I implements S { }"),
+    (
+        "p/H.java",
+        "package p; class H implements S { public H() { } }",
+    ),
+    (
+        "p/N.java",
+        "package p; public class N { public class D implements S { } \
+         public abstract static class B implements S { } \
+         public static class C implements S { private C() { } } }",
+    ),
+];
+
+fn module_problems(module: &str, args: &[&str]) -> Option<Vec<String>> {
+    let mut files = vec![("module-info.java", module)];
+    files.extend(SERVICES);
+    let mut all = vec!["-21", "-warn:none"];
+    all.extend(args);
+    ecj_problems(&files, &all)
+}
+
+#[test]
+fn ecj_checks_the_header_of_a_module() {
+    let cases = [
+        (
+            "/** d */ public module m.n { }",
+            "Illegal modifier for module m.n; only open is permitted",
+        ),
+        (
+            "package p; module m { }",
+            "Syntax error on token \"module\", class expected",
+        ),
+        (
+            "module m { } class X { }",
+            "Syntax error on tokens, delete these tokens",
+        ),
+        (
+            "module m { } ;",
+            "Syntax error on token \";\", delete this token",
+        ),
+    ];
+    for (module, expected) in cases {
+        let Some(found) = module_problems(module, &[]) else {
+            return;
+        };
+        assert_eq!(found, [expected], "{module}");
+    }
+}
+
+#[test]
+fn ecj_checks_the_required_modules() {
+    let cases: [(&str, &[&str], &[&str]); 4] = [
+        (
+            "module m { requires static java.base; }",
+            &[],
+            &["Modifiers are not allowed for dependence on module 'java.base'"],
+        ),
+        (
+            "module m { requires transitive java.base; }",
+            &[],
+            &[
+                "Modifiers are not allowed for dependence on module 'java.base' for source level below 25",
+            ],
+        ),
+        (
+            "module m { requires java.sql; }",
+            &["--limit-modules", "java.base"],
+            &["java.sql cannot be resolved to a module"],
+        ),
+        ("module m { requires static static java.sql; }", &[], &[]),
+    ];
+    for (module, args, expected) in cases {
+        let Some(found) = module_problems(module, args) else {
+            return;
+        };
+        assert_eq!(found, expected, "{module}");
+    }
+    let base = [(
+        "module-info.java",
+        "module m { requires transitive java.base; }",
+    )];
+    let Some(found) = ecj_problems(&base, &["-25"]) else {
+        return;
+    };
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn ecj_reports_a_cycle_of_modules_once() {
+    let files = [
+        ("a/module-info.java", "module a { requires b; }"),
+        ("b/module-info.java", "module b { requires static a; }"),
+    ];
+    let Some(found) = ecj_problems(&files, &["-21", "--module-source-path", "."]) else {
+        return;
+    };
+    assert_eq!(
+        found,
+        ["Cycle exists in module dependencies, Module a requires itself via b"]
+    );
+}
+
+#[test]
+fn ecj_checks_the_services_of_a_module() {
+    let Some(found) = module_problems(
+        "module m { uses p.E; uses p.H; uses p.S; uses p.S; \
+         provides p.S with p.H, p.E, p.N.D, p.N.B, p.N.C, p.I, p.I; \
+         provides p.S with p.I; provides Runnable with p.I; }",
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        found,
+        [
+            "Invalid service interface p.E, must be a class, interface or annotation type",
+            "The type p.H is not visible",
+            "Duplicate uses entry: p.S",
+            "The type p.H is not visible",
+            "Invalid service implementation p.E, must be a public class or interface type",
+            "Invalid service implementation, the type p.N.D is an inner class",
+            "Invalid service implementation, the type p.N.B is abstract",
+            "The no-arg constructor of service implementation p.N.C is not public",
+            "Duplicate service entry: p.I",
+            "Duplicate service entry: p.S",
+            "Type mismatch: cannot convert from I to Runnable",
+        ]
+    );
+}

@@ -3275,6 +3275,54 @@ pub const DUPLICATE_PROVIDES: MessageKey = MessageKey {
     raw: "compiler.err.duplicate.provides: {0}, {1}",
 };
 
+pub const NOT_DEF_PUBLIC: MessageKey = MessageKey {
+    code: "M4600",
+    merapi: "class `{0}` is not public in `{1}`",
+    javac: "{0} is not public in {1}",
+    ecj: "The type {0} is not visible",
+    raw: "compiler.err.not.def.public: {0}, {1}",
+};
+
+pub const SERVICE_DEFINITION_IS_ENUM: MessageKey = MessageKey {
+    code: "M4601",
+    merapi: "the service definition `{0}` is an enum",
+    javac: "the service definition is an enum: {0}",
+    ecj: "Invalid service interface {0}, must be a class, interface or annotation type",
+    raw: "compiler.err.service.definition.is.enum: {0}",
+};
+
+pub const REPEATED_PROVIDES_FOR_SERVICE: MessageKey = MessageKey {
+    code: "M4602",
+    merapi: "multiple `provides` directives for service `{0}`",
+    javac: "multiple 'provides' for service {0}",
+    ecj: "Duplicate service entry: {0}",
+    raw: "compiler.err.repeated.provides.for.service: {0}",
+};
+
+pub const SERVICE_PROVIDER_RETURN_NOT_SUBTYPE: MessageKey = MessageKey {
+    code: "M4603",
+    merapi: "the return type of the `provider` method must be a subtype of the service",
+    javac: "the \"provider\" method return type must be a subtype of the service interface type",
+    ecj: "Type mismatch: cannot convert from {0} to {1}",
+    raw: "compiler.err.service.implementation.provider.return.must.be.subtype.of.service.interface",
+};
+
+pub const NO_PKG_IN_MODULE_INFO: MessageKey = MessageKey {
+    code: "M4604",
+    merapi: "package declarations are not allowed in `module-info.java`",
+    javac: "package declarations not allowed in file module-info.java",
+    ecj: "Syntax error on token \"module\", class expected",
+    raw: "compiler.err.no.pkg.in.module-info.java",
+};
+
+pub const PACKAGE_IN_OTHER_MODULE: MessageKey = MessageKey {
+    code: "M4605",
+    merapi: "this package already exists in module `{0}`",
+    javac: "package exists in another module: {0}",
+    ecj: "The package {1} conflicts with a package accessible from another module: {0}",
+    raw: "compiler.err.package.in.other.module: {0}",
+};
+
 pub const PACKAGE_CLASH_FROM_REQUIRES: MessageKey = MessageKey {
     code: "M3043",
     merapi: "module `{0}` reads package `{1}` from both `{2}` and `{3}`",

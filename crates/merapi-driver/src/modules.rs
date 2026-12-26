@@ -834,6 +834,7 @@ pub fn graph_diagnostics(
     options: &Options,
     model: &merapi_model::Model,
     units: &[ParsedFile],
+    javac: u32,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if !model.is_modular() {
@@ -882,6 +883,12 @@ pub fn graph_diagnostics(
                 .arg(merapi_diag::display_path(jar)),
         );
     }
+    let untagged = javac < 25 && options.mode != merapi_diag::Mode::Ecj;
+    let options_disabled = options
+        .flags
+        .iter()
+        .filter_map(|flag| flag.strip_prefix("-Xlint:"))
+        .any(|keys| keys.split(',').any(|key| key == "-options"));
     let graph = model.graph();
     let mut incubating: Vec<String> = graph
         .modules
@@ -897,11 +904,9 @@ pub fn graph_diagnostics(
         .collect();
     incubating.sort();
     if !incubating.is_empty() {
-        out.push(
-            Diagnostic::warning(merapi_check::messages::INCUBATING_MODULES)
-                .arg(incubating.join(","))
-                .lint("incubating"),
-        );
+        let d = Diagnostic::warning(merapi_check::messages::INCUBATING_MODULES)
+            .arg(incubating.join(","));
+        out.push(if untagged { d } else { d.lint("incubating") });
     }
     let required: Vec<Symbol> = units
         .iter()
@@ -951,7 +956,13 @@ pub fn graph_diagnostics(
             continue;
         };
         if !known(&r.module) {
-            out.push(not_found("--add-reads", &r.module));
+            let mut d = not_found("--add-reads", &r.module);
+            if untagged {
+                d.lint = None;
+            }
+            if !(untagged && options_disabled) {
+                out.push(d);
+            }
             continue;
         }
         if release && system(&r.module) && options.mode != merapi_diag::Mode::Ecj {

@@ -1678,6 +1678,8 @@ modules/implicit-source-path
 modules/limit-modules
 modules/module-deprecated-javadoc
 modules/module-modifier
+modules/module-name-digits
+modules/module-name-digits-suppressed
 modules/module-release8
 modules/msp-illegal
 modules/multi
@@ -1705,6 +1707,9 @@ modules/requires-java-base-release9
 modules/requires-java-base-transitive
 modules/requires-unobservable
 modules/resource-package
+modules/services-not-used
+modules/services-provides
+modules/services-uses
 modules/single
 modules/structure-errors
 modules/switch-map-name

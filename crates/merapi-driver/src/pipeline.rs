@@ -1772,7 +1772,9 @@ fn attempt(
         }
         let (clash_roots, clash_spanned) = crate::modules::clash_roots(&model, &units);
         let mut structure = setup.diagnostics.clone();
-        structure.extend(crate::modules::graph_diagnostics(options, &model, &units));
+        structure.extend(crate::modules::graph_diagnostics(
+            options, &model, &units, lint_javac,
+        ));
         if options.mode == merapi_diag::Mode::Ecj {
             structure.extend(crate::modules::structure_diagnostics(
                 &model, &units, lang, false,

@@ -424,6 +424,7 @@ fn resolve_name(
     module: ModuleId,
     name: &ast::Name,
     node: &SyntaxNode,
+    implementation: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<ClassId> {
     let segments = name_segments(name);
@@ -431,18 +432,31 @@ fn resolve_name(
         return None;
     }
     if let Some(c) = cx.scope.resolve_dotted(&segments, node) {
+        if let Some(d) = inaccessible_name(cx, name, c, implementation) {
+            diagnostics.push(d);
+            return None;
+        }
+        if !cx.sources.options.ecj.active {
+            let mut attr = crate::attr::Attr::new(cx, false);
+            let module = node.ancestors().find_map(ast::ModuleDecl::cast);
+            attr.suppress |= crate::lint::suppressions(module.and_then(|m| m.modifiers()).as_ref());
+            let at = name_span(cx.file, name);
+            attr.warn_deprecated_class(c, at.range.start(), name.syntax());
+            diagnostics.append(&mut attr.diags);
+        }
         return Some(c);
     }
     let model = cx.model;
     let at = name_span(cx.file, name);
     let last = segments.last().cloned().unwrap_or_default();
     if segments.len() == 1 {
-        diagnostics.push(
-            Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+        let d = match cx.sources.options.ecj.active {
+            true => Diagnostic::error(messages::CANT_RESOLVE_TYPE)
                 .arg(last)
-                .arg(format!("module {}", model.module_name(module)))
-                .at(at),
-        );
+                .arg(format!("module {}", model.module_name(module))),
+            false => Diagnostic::error(messages::CANT_RESOLVE_TYPE_NO_LOCATION).arg(last),
+        };
+        diagnostics.push(d.at(at));
         return None;
     }
     let prefix = segments[..segments.len() - 1].join("/");
@@ -520,51 +534,195 @@ fn package_in_module(cx: &ClassCx<'_>, module: ModuleId, package: &str) -> bool 
         || model.package_has_resources(module, package)
 }
 
+fn dotted_name(model: &Model, class: ClassId) -> String {
+    model.class_name(class).as_str().replace(['/', '$'], ".")
+}
+
+fn shown_class(cx: &ClassCx<'_>, class: ClassId) -> String {
+    if cx.sources.options.ecj.active {
+        dotted_name(cx.model, class)
+    } else if cx.sources.syms.raw {
+        cx.sources.canonical_name(cx.model, class)
+    } else {
+        cx.types.class_display(class)
+    }
+}
+
+fn shown_location(cx: &ClassCx<'_>, class: ClassId) -> String {
+    match cx.sources.outer_class(cx.model, class) {
+        Some(outer) => shown_class(cx, outer),
+        None => {
+            let name = cx.model.class_name(class);
+            match name.as_str().rsplit_once('/') {
+                Some((package, _)) => package.replace('/', "."),
+                None => "unnamed package".to_string(),
+            }
+        }
+    }
+}
+
+fn inaccessible_name(
+    cx: &ClassCx<'_>,
+    name: &ast::Name,
+    class: ClassId,
+    implementation: bool,
+) -> Option<Diagnostic> {
+    let model = cx.model;
+    let ecj = cx.sources.options.ecj.active;
+    let module = cx.sources.files[cx.sources.classes()[cx.index].file].module;
+    let segments: Vec<_> = name.segments().collect();
+    let mut named = vec![class];
+    let mut current = class;
+    while named.len() < segments.len()
+        && let Some(outer) = cx.sources.outer_class(model, current)
+    {
+        named.push(outer);
+        current = outer;
+    }
+    for (depth, &c) in named.iter().enumerate().rev() {
+        if implementation && !ecj && model.class_module(c) == module {
+            continue;
+        }
+        let flags = cx.sources.type_access_flags(model, c)?;
+        if flags.contains(Flags::PUBLIC) {
+            continue;
+        }
+        let end = segments.len() - 1 - depth;
+        if ecj {
+            let shown: Vec<String> = segments[..=end]
+                .iter()
+                .map(|t| ast::token_name(t).to_string())
+                .collect();
+            let range = TextRange::new(
+                segments[0].text_range().start(),
+                segments[end].text_range().end(),
+            );
+            return Some(
+                Diagnostic::error(messages::ECJ_TYPE_NOT_VISIBLE)
+                    .arg(shown.join("."))
+                    .at(Span::new(cx.file, range)),
+            );
+        }
+        let key = if flags.contains(Flags::PRIVATE) {
+            messages::PRIVATE_ACCESS
+        } else if flags.contains(Flags::PROTECTED) {
+            messages::PROTECTED_ACCESS
+        } else {
+            messages::CLASS_NOT_PUBLIC
+        };
+        let at = name
+            .syntax()
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| {
+                t.kind() == DOT && t.text_range().end() <= segments[end].text_range().start()
+            })
+            .last()
+            .map_or(segments[end].text_range(), |t| t.text_range());
+        return Some(
+            Diagnostic::error(key)
+                .arg(shown_class(cx, c))
+                .arg(shown_location(cx, c))
+                .at(Span::new(cx.file, at)),
+        );
+    }
+    None
+}
+
 fn check_service(
     cx: &ClassCx<'_>,
     module: ModuleId,
-    service: ClassId,
+    service: Option<ClassId>,
     implementation: ClassId,
     at: Span,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let model = cx.model;
-    let display = model
-        .class_name(implementation)
-        .as_str()
-        .rsplit(['/', '$'])
-        .next()
-        .unwrap_or_default()
-        .to_string();
-    if model.class_module(implementation) != module {
-        diagnostics.push(Diagnostic::error(messages::SERVICE_IMPLEMENTATION_NOT_IN_MODULE).at(at));
-        return;
-    }
-    let Ok(info) = model.complete(implementation) else {
-        return;
-    };
-    let has_provider = info.methods.iter().any(|m| {
-        m.name.as_str() == "provider"
-            && m.params.is_empty()
-            && m.flags.contains(Flags::PUBLIC)
-            && m.flags.contains(Flags::STATIC)
-    });
-    if has_provider {
-        return;
-    }
-    if info.flags.contains(Flags::ABSTRACT) {
+    let ecj = cx.sources.options.ecj.active;
+    let display = shown_class(cx, implementation);
+    if ecj && model.class_module(implementation) != module {
         diagnostics.push(
-            Diagnostic::error(messages::SERVICE_IMPLEMENTATION_IS_ABSTRACT)
+            Diagnostic::error(messages::SERVICE_IMPLEMENTATION_NOT_IN_MODULE)
                 .arg(display)
                 .at(at),
         );
         return;
     }
-    let inner = cx
-        .sources
-        .class_index(implementation)
-        .map(|i| cx.sources.classes()[i].has_outer_this)
-        .unwrap_or(false);
+    let Ok(info) = model.complete(implementation) else {
+        return;
+    };
+    if !ecj
+        && cx
+            .sources
+            .type_access_flags(model, implementation)
+            .is_some_and(|flags| !flags.contains(Flags::PUBLIC))
+    {
+        diagnostics.push(
+            Diagnostic::error(messages::NOT_DEF_PUBLIC)
+                .arg(display.clone())
+                .arg(shown_location(cx, implementation))
+                .at(at),
+        );
+    }
+    let inner = cx.sources.outer_class(model, implementation).is_some()
+        && !cx.sources.static_member_type(model, implementation);
+    if ecj && info.flags.contains(Flags::ENUM) {
+        diagnostics.push(
+            Diagnostic::error(crate::ecj_messages::INVALID_SERVICE_IMPL_TYPE)
+                .arg(display)
+                .at(at),
+        );
+        return;
+    }
+    if ecj && inner {
+        diagnostics.push(
+            Diagnostic::error(crate::ecj_messages::NESTED_SERVICE_IMPL)
+                .arg(display)
+                .at(at),
+        );
+        return;
+    }
+    let provider = info.methods.iter().find(|m| {
+        m.name.as_str() == "provider"
+            && m.params.is_empty()
+            && m.flags.contains(Flags::PUBLIC)
+            && m.flags.contains(Flags::STATIC)
+    });
+    let is_service =
+        |class: ClassId| service.is_none_or(|s| class == s || cx.types.is_subclass(class, s));
+    let shown_service = || service.map_or_else(String::new, |s| cx.types.class_display(s));
+    if let Some(provider) = provider {
+        let returned = cx.types.erasure(&provider.ret).class_id();
+        if returned.is_some_and(is_service) {
+            return;
+        }
+        diagnostics.push(
+            Diagnostic::error(messages::SERVICE_PROVIDER_RETURN_NOT_SUBTYPE)
+                .arg(cx.types.display(&provider.ret))
+                .arg(shown_service())
+                .at(at),
+        );
+        return;
+    }
+    if !is_service(implementation) {
+        diagnostics.push(
+            Diagnostic::error(messages::SERVICE_IMPLEMENTATION_NOT_SUBTYPE)
+                .arg(cx.types.class_display(implementation))
+                .arg(shown_service())
+                .at(at),
+        );
+        if !ecj {
+            return;
+        }
+    }
+    if info.flags.contains(Flags::ABSTRACT) {
+        let key = match ecj {
+            true => crate::ecj_messages::ABSTRACT_SERVICE_IMPLEMENTATION,
+            false => messages::SERVICE_IMPLEMENTATION_IS_ABSTRACT,
+        };
+        diagnostics.push(Diagnostic::error(key).arg(display).at(at));
+        return;
+    }
     if inner {
         diagnostics.push(
             Diagnostic::error(messages::SERVICE_IMPLEMENTATION_IS_INNER)
@@ -573,27 +731,17 @@ fn check_service(
         );
         return;
     }
-    if !cx.types.is_subclass(implementation, service) {
-        diagnostics.push(Diagnostic::error(messages::SERVICE_IMPLEMENTATION_NOT_SUBTYPE).at(at));
-        return;
-    }
-    match info
+    let constructor = info
         .methods
         .iter()
-        .find(|m| m.name.as_str() == "<init>" && m.params.is_empty())
-    {
-        None => diagnostics.push(
-            Diagnostic::error(messages::SERVICE_IMPLEMENTATION_NO_DEFAULT_CTOR)
-                .arg(display)
-                .at(at),
-        ),
-        Some(ctor) if !ctor.flags.contains(Flags::PUBLIC) => diagnostics.push(
-            Diagnostic::error(messages::SERVICE_IMPLEMENTATION_CTOR_NOT_PUBLIC)
-                .arg(display)
-                .at(at),
-        ),
-        Some(_) => {}
-    }
+        .find(|m| m.name.as_str() == "<init>" && m.params.is_empty());
+    let key = match constructor {
+        Some(ctor) if ctor.flags.contains(Flags::PUBLIC) => return,
+        Some(_) if ecj => crate::ecj_messages::SERVICE_IMPL_DEFAULT_CONSTRUCTOR_NOT_PUBLIC,
+        Some(_) => messages::SERVICE_IMPLEMENTATION_CTOR_NOT_PUBLIC,
+        None => messages::SERVICE_IMPLEMENTATION_NO_DEFAULT_CTOR,
+    };
+    diagnostics.push(Diagnostic::error(key).arg(display).at(at));
 }
 
 fn java_base_modifiers(
@@ -704,6 +852,20 @@ pub fn directives(
             .flatten()
     });
     let module_version = |m: ModuleId| model.module_info(m).ok().flatten().and_then(|i| i.version);
+    let ecj = cx.sources.options.ecj.active;
+    let is_enum = |class: ClassId| {
+        model
+            .complete(class)
+            .is_ok_and(|info| info.flags.contains(Flags::ENUM))
+    };
+    let type_span = |name: &ast::Name| match ecj {
+        true => Span::new(file, name.syntax().text_range()),
+        false => name_span(file, name),
+    };
+    let directive_start =
+        |node: &SyntaxNode| Span::new(file, TextRange::empty(node.text_range().start()));
+    let mut provided: Vec<(ClassId, ClassId, Span)> = Vec::new();
+    let first = diagnostics.len();
     let mut out = ModuleDirectives {
         name,
         flags: if md.is_open() { ACC_OPEN } else { 0 },
@@ -793,14 +955,28 @@ pub fn directives(
             }
             ast::ModuleDirective::UsesDirective(u) => {
                 let Some(n) = u.name() else { continue };
-                let Some(c) = resolve_name(cx, module, &n, u.syntax(), diagnostics) else {
+                let Some(c) = resolve_name(cx, module, &n, u.syntax(), false, diagnostics) else {
                     continue;
                 };
+                if is_enum(c) {
+                    diagnostics.push(
+                        Diagnostic::error(messages::SERVICE_DEFINITION_IS_ENUM)
+                            .arg(shown_class(cx, c))
+                            .at(type_span(&n)),
+                    );
+                    if !ecj {
+                        continue;
+                    }
+                }
                 if out.uses.contains(&c) {
+                    let at = match ecj {
+                        true => type_span(&n),
+                        false => directive_start(u.syntax()),
+                    };
                     diagnostics.push(
                         Diagnostic::error(messages::DUPLICATE_USES)
-                            .arg(model.class_name(c).as_str().replace(['/', '$'], "."))
-                            .at(name_span(file, &n)),
+                            .arg(shown_class(cx, c))
+                            .at(at),
                     );
                     continue;
                 }
@@ -811,38 +987,65 @@ pub fn directives(
                 let Some((service_name, impls)) = names.split_first() else {
                     continue;
                 };
-                let service = resolve_name(cx, module, service_name, p.syntax(), diagnostics);
-                if service.is_none() && cx.sources.options.ecj.active {
+                let service =
+                    resolve_name(cx, module, service_name, p.syntax(), false, diagnostics);
+                if service.is_none() && ecj {
                     continue;
                 }
+                let repeated = service.filter(|s| out.provides.iter().any(|(srv, _)| srv == s));
+                if let Some(s) = service
+                    && ecj
+                    && is_enum(s)
+                {
+                    diagnostics.push(
+                        Diagnostic::error(messages::SERVICE_DEFINITION_IS_ENUM)
+                            .arg(shown_class(cx, s))
+                            .at(type_span(service_name)),
+                    );
+                }
+                let repeated = repeated.map(|s| {
+                    Diagnostic::error(messages::REPEATED_PROVIDES_FOR_SERVICE)
+                        .arg(shown_class(cx, s))
+                        .at(type_span(service_name))
+                });
+                let (before, after) = match ecj {
+                    true => (None, repeated),
+                    false => (repeated, None),
+                };
+                diagnostics.extend(before);
                 let mut resolved = Vec::new();
                 for n in impls {
-                    let Some(c) = resolve_name(cx, module, n, p.syntax(), diagnostics) else {
+                    let Some(c) = resolve_name(cx, module, n, p.syntax(), true, diagnostics) else {
                         continue;
                     };
-                    let at = name_span(file, n);
-                    if let Some(s) = service {
-                        let duplicate = resolved.contains(&c)
-                            || out
+                    let at = type_span(n);
+                    let duplicate = resolved.contains(&c)
+                        || !ecj
+                            && out
                                 .provides
                                 .iter()
                                 .any(|(srv, list): &(ClassId, Vec<ClassId>)| {
-                                    *srv == s && list.contains(&c)
+                                    Some(*srv) == service && list.contains(&c)
                                 });
-                        if duplicate {
-                            diagnostics.push(
-                                Diagnostic::error(messages::DUPLICATE_PROVIDES)
-                                    .arg(model.class_name(s).as_str().replace(['/', '$'], "."))
-                                    .arg(model.class_name(c).as_str().replace(['/', '$'], "."))
-                                    .at(at),
-                            );
-                            continue;
-                        }
-                        check_service(cx, module, s, c, at, diagnostics);
+                    if !(duplicate && ecj) {
+                        check_service(cx, module, service, c, at, diagnostics);
+                    }
+                    if duplicate {
+                        let shown = service.map_or_else(String::new, |s| shown_class(cx, s));
+                        diagnostics.push(
+                            Diagnostic::error(messages::DUPLICATE_PROVIDES)
+                                .arg(shown)
+                                .arg(shown_class(cx, c))
+                                .at(at),
+                        );
+                        continue;
                     }
                     resolved.push(c);
                 }
+                diagnostics.extend(after);
                 if let Some(s) = service {
+                    let start = directive_start(p.syntax());
+                    provided.extend(resolved.iter().map(|&c| (s, c, start)));
                     match out.provides.iter_mut().find(|(srv, _)| *srv == s) {
                         Some((_, list)) => list.extend(resolved),
                         None => out.provides.push((s, resolved)),
@@ -851,7 +1054,83 @@ pub fn directives(
             }
         }
     }
+    if !ecj {
+        unused_services(cx, module, &out, &provided, diagnostics);
+        if cx.sources.options.javac < 26 {
+            diagnostics[first..].sort_by_key(|d| matches!(d.lint, Some("deprecation" | "removal")));
+        }
+        module_name_choice(cx, &md, diagnostics);
+    }
     Some(out)
+}
+
+fn unused_services(
+    cx: &ClassCx<'_>,
+    module: ModuleId,
+    directives: &ModuleDirectives,
+    provided: &[(ClassId, ClassId, Span)],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let model = cx.model;
+    for &(service, implementation, at) in provided {
+        if model.class_module(implementation) != module {
+            diagnostics
+                .push(Diagnostic::error(messages::SERVICE_IMPLEMENTATION_NOT_IN_MODULE).at(at));
+        }
+        if model.class_module(service) != module || directives.uses.contains(&service) {
+            continue;
+        }
+        let name = model.class_name(service);
+        let package = name.as_str().rsplit_once('/').map_or("", |(p, _)| p);
+        if directives
+            .exports
+            .iter()
+            .any(|(exported, _, _)| exported.as_str() == package)
+        {
+            continue;
+        }
+        diagnostics.push(
+            Diagnostic::warning(crate::lint_messages::SERVICE_PROVIDED_BUT_NOT_EXPORTED_OR_USED)
+                .arg(shown_class(cx, service))
+                .at(at),
+        );
+    }
+}
+
+fn module_name_choice(
+    cx: &ClassCx<'_>,
+    module: &ast::ModuleDecl,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let Some(name) = module.name() else {
+        return;
+    };
+    let mut attr = crate::attr::Attr::new(cx, false);
+    attr.suppress |= crate::lint::suppressions(module.modifiers().as_ref());
+    let mut dot = None;
+    let mut components = Vec::new();
+    for token in name.syntax().children_with_tokens() {
+        let Some(token) = token.into_token().filter(|t| !t.kind().is_trivia()) else {
+            continue;
+        };
+        if token.kind() == DOT {
+            dot = Some(token.text_range().start());
+            continue;
+        }
+        let at = dot.unwrap_or(token.text_range().start());
+        components.push((ast::token_name(&token).to_string(), at));
+    }
+    for (component, at) in components.into_iter().rev() {
+        if component.ends_with(|c: char| c.is_numeric()) {
+            attr.warn(
+                "module",
+                crate::lint_messages::POOR_CHOICE_FOR_MODULE_NAME,
+                Span::new(cx.file, TextRange::empty(at)),
+                &[component],
+            );
+        }
+    }
+    diagnostics.append(&mut attr.diags);
 }
 
 fn package_directive(
@@ -872,11 +1151,27 @@ fn package_directive(
     }
     if !package_in_module(cx, module, package.as_str()) {
         let d = if opens {
-            Diagnostic::warning(messages::PACKAGE_EMPTY_OR_NOT_FOUND).lint("opens")
+            let enabled = {
+                let module = package_name
+                    .syntax()
+                    .ancestors()
+                    .find_map(ast::ModuleDecl::cast);
+                let mods = module.and_then(|m| m.modifiers());
+                let bit = crate::lint::category_bit("opens");
+                cx.sources.options.lints & bit != 0
+                    && crate::lint::suppressions(mods.as_ref()) & bit == 0
+            };
+            let tagged = cx.sources.options.ecj.active || cx.sources.options.javac >= 25;
+            if !tagged && !enabled {
+                None
+            } else {
+                let d = Diagnostic::warning(messages::PACKAGE_EMPTY_OR_NOT_FOUND);
+                Some(if tagged { d.lint("opens") } else { d })
+            }
         } else {
-            Diagnostic::error(messages::PACKAGE_EMPTY_OR_NOT_FOUND)
+            Some(Diagnostic::error(messages::PACKAGE_EMPTY_OR_NOT_FOUND))
         };
-        diagnostics.push(d.arg(dotted).at(at));
+        diagnostics.extend(d.map(|d| d.arg(dotted).at(at)));
     }
     let mut to = Vec::new();
     for t in targets {

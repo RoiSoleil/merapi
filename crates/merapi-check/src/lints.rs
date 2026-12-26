@@ -2042,7 +2042,7 @@ impl Attr<'_, '_> {
         times.headers[named] < now
     }
 
-    fn warn_deprecated_class(
+    pub(crate) fn warn_deprecated_class(
         &mut self,
         class: ClassId,
         pos: merapi_span::TextSize,

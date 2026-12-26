@@ -1572,12 +1572,15 @@ modules/addmods-allmp-named
 modules/class-after-module
 modules/conflicting-directives
 modules/descriptor-owner-visible-unnamed
+modules/directive-errors
 modules/implicit-not-read
 modules/implicit-outside
 modules/implicit-source-path
 modules/limit-modules
 modules/module-deprecated-javadoc
 modules/module-modifier
+modules/module-name-digits
+modules/module-name-digits-suppressed
 modules/module-release8
 modules/msp-illegal
 modules/multi
@@ -1602,6 +1605,9 @@ modules/requires-java-base
 modules/requires-java-base-release9
 modules/requires-java-base-transitive
 modules/requires-unobservable
+modules/services-not-used
+modules/services-provides
+modules/services-uses
 modules/single
 modules/structure-errors
 modules/switch-map-name

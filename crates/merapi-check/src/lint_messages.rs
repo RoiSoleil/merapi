@@ -408,6 +408,22 @@ pub const OUTPUT_FILE_CLASH: MessageKey = MessageKey {
     raw: "compiler.warn.output.file.clash: {0}",
 };
 
+pub const POOR_CHOICE_FOR_MODULE_NAME: MessageKey = MessageKey {
+    code: "W4900",
+    merapi: "module name component `{0}` should avoid terminal digits",
+    javac: "module name component {0} should avoid terminal digits",
+    ecj: "module name component {0} should avoid terminal digits",
+    raw: "compiler.warn.poor.choice.for.module.name: {0}",
+};
+
+pub const SERVICE_PROVIDED_BUT_NOT_EXPORTED_OR_USED: MessageKey = MessageKey {
+    code: "W4901",
+    merapi: "this module provides a service whose package it neither exports nor uses",
+    javac: "service interface provided but not exported or used",
+    ecj: "service interface provided but not exported or used",
+    raw: "compiler.warn.service.provided.but.not.exported.or.used: {0}",
+};
+
 pub const REQUIRES_AUTOMATIC: MessageKey = MessageKey {
     code: "W4043",
     merapi: "requires directive for an automatic module",
