@@ -357,6 +357,11 @@ impl Verifier<'_, '_> {
         self.cx.types.is_interface(c)
     }
 
+    fn has_any_flag(&self, id: MethodId, flags: Flags) -> bool {
+        let info = self.cx.model.method(id);
+        info.is_some_and(|m| m.flags.intersects(flags))
+    }
+
     fn make(&self, decl: &Type, id: MethodId) -> Option<Mb> {
         let info = self.cx.model.method(id)?;
         Some(Mb {
@@ -388,10 +393,33 @@ impl Verifier<'_, '_> {
         }
     }
 
+    fn is_plain(&self, t: &Type) -> bool {
+        match t {
+            Type::Class(c) if !c.args.is_empty() => {
+                self.mt.is_generic(c.class) && c.args.iter().all(|a| self.is_plain(a))
+            }
+            Type::Array(e) => self.is_plain(e),
+            _ => true,
+        }
+    }
+
     fn plain_sig(&self, mut sig: MethodType) -> MethodType {
-        sig.params = sig.params.iter().map(|p| self.plain(p)).collect();
-        sig.ret = self.plain(&sig.ret);
+        for t in sig.params.iter_mut().chain(std::iter::once(&mut sig.ret)) {
+            if !self.is_plain(t) {
+                *t = self.plain(t);
+            }
+        }
         sig
+    }
+
+    fn concrete_first(inherited: Vec<Mb>) -> Vec<Mb> {
+        if inherited.first().is_some_and(|m| !Self::abstract_(m)) {
+            return inherited;
+        }
+        let (abstracts, mut methods): (Vec<Mb>, Vec<Mb>) =
+            inherited.into_iter().partition(Self::abstract_);
+        methods.extend(abstracts);
+        methods
     }
 
     fn original(&self, m: &Mb) -> Mb {
@@ -950,17 +978,7 @@ impl Verifier<'_, '_> {
             if current.is_empty() {
                 continue;
             }
-            let concrete_first = inherited.first().is_some_and(|m| !Self::abstract_(m));
-            let inherited: Vec<Mb> = inherited
-                .iter()
-                .filter(|m| concrete_first || !Self::abstract_(m))
-                .chain(
-                    inherited
-                        .iter()
-                        .filter(|m| !concrete_first && Self::abstract_(m)),
-                )
-                .cloned()
-                .collect();
+            let inherited = Self::concrete_first(inherited);
             let mut found = vec![false; inherited.len()];
             let mut bridges: Vec<(Vec<Type>, Type)> = Vec::new();
             for cm in &current {
@@ -1775,12 +1793,12 @@ impl Verifier<'_, '_> {
                 None => std::sync::Arc::from(Vec::new()),
             };
             'next: for id in methods.iter().rev().copied() {
+                if self.has_any_flag(id, Flags::PRIVATE) {
+                    continue;
+                }
                 let Some(m) = self.make(&t, id) else {
                     continue;
                 };
-                if m.flags.contains(Flags::PRIVATE) {
-                    continue;
-                }
                 let slot = table.iter().position(|(n, _)| *n == m.name);
                 if let Some(s) = slot {
                     for e in &table[s].1 {
@@ -1851,12 +1869,12 @@ impl Verifier<'_, '_> {
                 continue;
             };
             'next_i: for id in self.methods_of(c).iter().rev().copied() {
+                if self.has_any_flag(id, Flags::PRIVATE | Flags::STATIC) {
+                    continue;
+                }
                 let Some(m) = self.make(t, id) else {
                     continue;
                 };
-                if Self::static_(&m) || m.flags.contains(Flags::PRIVATE) {
-                    continue;
-                }
                 match table.iter().position(|(n, _)| *n == m.name) {
                     None => table.push((m.name, vec![m])),
                     Some(s) => {
@@ -2169,17 +2187,7 @@ impl Verifier<'_, '_> {
                 continue;
             };
             let current = self.current_methods(name);
-            let concrete_first = inherited.first().is_some_and(|m| !Self::abstract_(m));
-            let mut inherited: Vec<Mb> = inherited
-                .iter()
-                .filter(|m| concrete_first || !Self::abstract_(m))
-                .chain(
-                    inherited
-                        .iter()
-                        .filter(|m| !concrete_first && Self::abstract_(m)),
-                )
-                .cloned()
-                .collect();
+            let mut inherited = Self::concrete_first(inherited);
             if current.is_empty() && skip_inherited {
                 continue;
             }
