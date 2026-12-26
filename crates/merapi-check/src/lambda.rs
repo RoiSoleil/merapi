@@ -166,10 +166,14 @@ const LAMBDA_PARAMETER_TYPES_SINCE: u32 = 27;
 
 impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn deferred_display(&self, node: &ast::Expr) -> String {
+        let switch = matches!(node, ast::Expr::SwitchExpr(_));
         if !self.types().syms.raw {
-            return pretty(node);
+            return match switch && !self.syms().ecj {
+                true => "<none>".to_string(),
+                false => pretty(node),
+            };
         }
-        if matches!(node, ast::Expr::SwitchExpr(_)) {
+        if switch {
             return "compiler.misc.type.none".to_string();
         }
         merapi_diag::raw_position(u32::from(crate::attr::pref(node.syntax())))
@@ -1164,7 +1168,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     standalone: matches!(arg, ArgType::Standalone(_)),
                     arg: Some(arg),
                     ty: v.ty.clone(),
-                    pos: u32::from(pos),
+                    pos: self.return_pos(&e),
                     at: v.pos,
                     constant: int_constant(&v),
                 };
@@ -1347,6 +1351,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.coerce(v, ret)
     }
 
+    pub(crate) fn javac_unwrapped(&self, e: &ast::Expr) -> ast::Expr {
+        match self.syms().ecj {
+            true => e.clone(),
+            false => strip_parens(e),
+        }
+    }
+
+    fn return_pos(&self, e: &ast::Expr) -> u32 {
+        u32::from(match self.syms().ecj {
+            true => start(e.syntax()),
+            false => crate::attr::pref(strip_parens(e).syntax()),
+        })
+    }
+
     pub(crate) fn lambda_return_stmt(
         &mut self,
         r: &ast::ReturnStmt,
@@ -1361,7 +1379,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return match r.expr() {
                 Some(e) => {
                     let (v, arg) = self.spec_arg(&e);
-                    let pos = u32::from(start(e.syntax()));
+                    let pos = self.return_pos(&e);
                     let ret_spec = SpecReturn {
                         standalone: matches!(arg, ArgType::Standalone(_)),
                         arg: Some(arg),
@@ -2014,8 +2032,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         }
         let positions = vec![
-            u32::from(crate::attr::pref(t.syntax())),
-            u32::from(crate::attr::pref(e.syntax())),
+            u32::from(crate::attr::pref(self.javac_unwrapped(&t).syntax())),
+            u32::from(crate::attr::pref(self.javac_unwrapped(&e).syntax())),
         ];
         let branches = vec![a, b];
         let bad_branch = self.conditional_bad_branch(c, &branches, &positions);
@@ -2633,7 +2651,18 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         })
     }
 
-    fn wrap_return(&self, pos: u32, d: MethodCheckDetail) -> MethodCheckDetail {
+    fn wrap_return(&self, pos: u32, mut d: MethodCheckDetail) -> MethodCheckDetail {
+        if let MethodCheckDetail::Functional {
+            message,
+            nested: Some(_),
+            ..
+        } = &mut d
+            && message.is_empty()
+            && !self.env.syms().ecj
+        {
+            *message = "bad type in switch expression".to_string();
+        }
+        let pos = d.position().filter(|_| !self.env.syms().ecj).unwrap_or(pos);
         MethodCheckDetail::functional_with(pos, "bad return type in lambda expression", d)
     }
 

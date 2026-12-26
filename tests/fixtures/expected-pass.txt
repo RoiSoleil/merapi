@@ -1049,6 +1049,7 @@ errors/lambda-pending-infer-caught
 errors/lambda-pretty-nested-block
 errors/lambda-receiver-capture
 errors/lambda-replay-target-mismatch
+errors/lambda-result-positions
 errors/lambda-return-nested-stuck-mismatch
 errors/lambda-review-flow
 errors/lambda-review-functional

@@ -434,9 +434,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             None if collect => {
                 let (v, arg, poly) = self.arg_of(e);
                 let error = self.ecj_arg_error(e, &v, &arg, poly.is_some());
+                let source = self.javac_unwrapped(e);
                 if let Some(args) = self.yields.last_mut().and_then(|cx| cx.args.as_mut()) {
                     args.push((
-                        u32::from(pref(e.syntax())),
+                        u32::from(pref(source.syntax())),
                         crate::lambda::placeholder_key(e),
                         arg,
                         error,
