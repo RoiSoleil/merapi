@@ -455,6 +455,12 @@ impl Types<'_> {
         if sa == sb && sa != Tsym::Other {
             return false;
         }
+        if sa == Tsym::NoSymbol {
+            return false;
+        }
+        if sb == Tsym::NoSymbol {
+            return matches!(a, Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_));
+        }
         let a_class = matches!(a, Type::Class(_) | Type::Intersection(_));
         let b_class = matches!(b, Type::Class(_) | Type::Intersection(_));
         let a_var = matches!(a, Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_));

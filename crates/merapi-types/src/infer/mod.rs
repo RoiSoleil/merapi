@@ -1,4 +1,5 @@
 mod graph;
+mod pattern;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;

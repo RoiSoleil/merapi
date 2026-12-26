@@ -237,8 +237,12 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn instantiate_for(&self, target: &Type, c: ClassId) -> Option<Type> {
-        if self.types().type_params(c).is_empty() {
+        if self.syms().ecj && self.types().type_params(c).is_empty() {
             return Some(Type::class(c));
+        }
+        let declared = self.types().this_type(c);
+        if !merapi_types::has_any_params(&declared) {
+            return Some(declared);
         }
         self.instantiate_pattern_type(target, c)
     }

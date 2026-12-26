@@ -27,5 +27,5 @@ pub use resolve::{
     WildPrime,
 };
 pub use syms::Syms;
-pub use types::Types;
+pub use types::{Types, has_any_params};
 pub use warn::Warner;

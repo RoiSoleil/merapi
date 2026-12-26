@@ -179,6 +179,22 @@ impl CapturedType {
         })
     }
 
+    pub fn unnamed(upper: Type, lower: Type) -> Arc<CapturedType> {
+        Arc::new(CapturedType {
+            id: NEXT_CAPTURE_ID.fetch_add(1, Ordering::Relaxed),
+            name: Some(Symbol::intern("")),
+            wildcard: Wildcard::Unbounded,
+            formal: None,
+            initial_upper: upper,
+            upper: Arc::new(OnceLock::new()),
+            lower,
+        })
+    }
+
+    pub fn is_unnamed(&self) -> bool {
+        self.name.is_some_and(|n| n.as_str().is_empty())
+    }
+
     pub fn id(&self) -> u64 {
         self.id
     }

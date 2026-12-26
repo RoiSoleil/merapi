@@ -20,6 +20,7 @@ pub(crate) enum Tsym {
     Var(TypeVarId),
     Captured(u64),
     Infer(InferVar),
+    NoSymbol,
     Other,
 }
 
@@ -577,6 +578,7 @@ impl<'m> Types<'m> {
         match t {
             Type::Class(c) => Tsym::Class(c.class),
             Type::TypeVar(v) => Tsym::Var(*v),
+            Type::Captured(c) if c.is_unnamed() => Tsym::NoSymbol,
             Type::Captured(c) => Tsym::Captured(c.id()),
             Type::Infer(v) => Tsym::Infer(*v),
             _ => Tsym::Other,
@@ -640,7 +642,7 @@ fn collect_allparams(t: &Type, out: &mut Vec<Type>) {
     }
 }
 
-pub(crate) fn has_any_params(t: &Type) -> bool {
+pub fn has_any_params(t: &Type) -> bool {
     match t {
         Type::Class(c) => !c.args.is_empty() || c.outer.as_ref().is_some_and(has_any_params),
         _ => false,

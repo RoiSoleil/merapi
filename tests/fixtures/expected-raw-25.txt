@@ -399,8 +399,11 @@ basic/record-header-member-type
 basic/record-implicit-canonical-order
 basic/record-member-code-order
 basic/record-pattern-captured-array
+basic/record-pattern-captured-selector
+basic/record-pattern-free-type-params
 basic/record-pattern-generic-components
 basic/record-pattern-int-components
+basic/record-pattern-joined-selector
 basic/record-pattern-type-var-bound
 basic/record-raw-components
 basic/recursion
@@ -1239,6 +1242,8 @@ errors/record-illegal-component-names
 errors/record-member-modifiers
 errors/record-missing-header
 errors/record-non-canonical-ctor
+errors/record-pattern-captured-selector
+errors/record-pattern-free-type-params
 errors/record-pattern-modifiers
 errors/record-pattern-raw-type-var
 errors/record-pattern-type-annotations

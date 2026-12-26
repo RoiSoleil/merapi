@@ -997,7 +997,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             let pattern = self.pattern(&p, &seltype);
                             let bindings = std::mem::take(&mut self.pattern_bindings);
                             let pat_at = self.span_at(start(p.syntax()), p.syntax());
-                            let primary = pattern.ty.clone();
+                            let primary = self.tested_type(&pattern, &seltype);
                             let mixed = primary.is_primitive() || seltype.is_primitive();
                             let mut rejected = false;
                             if self.syms().ecj && (mixed || kind == SelKind::Error) {

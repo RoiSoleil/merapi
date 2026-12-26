@@ -638,14 +638,6 @@ impl Types<'_> {
         self.contains_type_in(t, s, &[])
     }
 
-    pub(crate) fn contains_types_in(&self, ts: &[Type], ss: &[Type], ics: Ics) -> bool {
-        ts.len() == ss.len()
-            && ts
-                .iter()
-                .zip(ss)
-                .all(|(a, b)| self.contains_type_in(a, b, ics))
-    }
-
     pub(crate) fn contains_type_in(&self, t: &Type, s: &Type, ics: Ics) -> bool {
         self.contains_type_formal(t, s, None, ics)
     }
@@ -659,7 +651,7 @@ impl Types<'_> {
         }
     }
 
-    fn contains_type_formal(
+    pub(crate) fn contains_type_formal(
         &self,
         t: &Type,
         s: &Type,

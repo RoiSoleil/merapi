@@ -969,7 +969,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if rejected {
             self.class_or_array_required(pat.syntax(), &pattern.ty);
         }
-        let mut target = pattern.ty.clone();
+        let mut target = self.tested_type(&pattern, &expr_ty);
         let is_record = matches!(pattern.kind, PatternKind::Record { .. });
         let mut failed = rejected || v.is_error() || matches!(target, Type::Error);
         if !failed && !is_record && self.types().is_subtype(&expr_ty, &target) {
@@ -1058,6 +1058,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             bool_ty,
             pos,
         )
+    }
+
+    pub(crate) fn tested_type(&self, pattern: &Pattern, operand: &Type) -> Type {
+        let captured = matches!(&pattern.ty, Type::Class(c)
+            if c.args.iter().any(|a| matches!(a, Type::Captured(_))));
+        match captured && operand.class_id() == pattern.ty.class_id() {
+            true => operand.clone(),
+            false => pattern.ty.clone(),
+        }
     }
 
     pub(crate) fn captured_operand(&self, at: Span, ty: &Type) -> Type {
@@ -1396,7 +1405,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     pos,
                 }
             }
-            ast::Pattern::RecordPattern(rp) => self.record_pattern(rp, target, pos),
+            ast::Pattern::RecordPattern(rp) => {
+                let captured = match self.types().mt {
+                    Some(mt) if top && !self.syms().ecj => mt.capture(target),
+                    _ => target.clone(),
+                };
+                self.record_pattern(rp, &captured, pos)
+            }
         }
     }
 
@@ -1596,6 +1611,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         let types = self.types();
         if expr.class_id() == Some(record) {
             return Some(expr.clone());
+        }
+        if let Some(mt) = types.mt
+            && !self.syms().ecj
+        {
+            return mt.instantiate_pattern_type(expr, record);
         }
         let params: Vec<_> = types.type_params(record).to_vec();
         let declared = types.this_type(record);

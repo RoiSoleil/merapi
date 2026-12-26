@@ -1446,14 +1446,29 @@ impl Types<'_> {
             if self.is_parameterized(b)
                 && !(self.is_unbounded(b)
                     || self.is_subtype(from, b)
-                    || sub_from.as_ref().is_some_and(|sf| {
-                        self.contains_types_in(&self.allparams(b), &self.allparams(sf), &[])
-                    }))
+                    || sub_from
+                        .as_ref()
+                        .is_some_and(|sf| self.contains_sub_params(b, sf)))
             {
                 return true;
             }
         }
         false
+    }
+
+    fn contains_sub_params(&self, t: &Type, sub: &Type) -> bool {
+        let Some(formals) = sub.class_id().map(|c| self.formals(c)) else {
+            return false;
+        };
+        let (ts, ss) = (self.allparams(t), self.allparams(sub));
+        ts.len() == ss.len()
+            && ts.iter().zip(&ss).enumerate().all(|(i, (a, b))| {
+                let formal = match formals.get(i) {
+                    Some(Type::TypeVar(v)) if !self.ecj => Some(*v),
+                    _ => None,
+                };
+                self.contains_type_formal(a, b, formal, &[])
+            })
     }
 
     pub fn is_unbounded(&self, t: &Type) -> bool {
