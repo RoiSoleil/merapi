@@ -88,6 +88,7 @@ pub struct Types<'m> {
     pub(crate) method_type_plain_cache:
         RwLock<FxHashMap<(u64, u32), Arc<crate::methods::MethodType>>>,
     pub ecj: bool,
+    pub array_casts_ignore_sealed: bool,
 }
 
 #[inline]
@@ -142,6 +143,7 @@ impl<'m> Types<'m> {
             method_type_cache: RwLock::new(FxHashMap::default()),
             method_type_plain_cache: RwLock::new(FxHashMap::default()),
             ecj: false,
+            array_casts_ignore_sealed: false,
         }
     }
 

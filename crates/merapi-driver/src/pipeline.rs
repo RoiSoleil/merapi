@@ -2075,6 +2075,7 @@ fn attempt(
         let count = sources_db.classes().len();
         let mut mtypes = merapi_types::Types::new(&model);
         mtypes.ecj = options.ecj.is_some();
+        mtypes.array_casts_ignore_sealed = !mtypes.ecj && jdk < 21;
         let implicit: FxHashSet<FileId> = files[explicit..].iter().copied().collect();
         let implicit_none = options.implicit == Some(crate::options::Implicit::None);
         let skipped = if implicit_none {

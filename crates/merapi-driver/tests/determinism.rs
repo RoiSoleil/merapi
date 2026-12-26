@@ -1182,3 +1182,23 @@ fn casts_of_specialized_enums_ignore_thread_count_and_file_order() {
         }
     }
 }
+
+#[test]
+fn array_casts_of_specialized_enums_follow_the_jdk() {
+    let source =
+        "interface K { } enum En { A { }, B } class X { Object m(En[] v) { return (K[]) v; } }\n";
+    for jdk in jdk::discover() {
+        if jdk.feature < 17 {
+            continue;
+        }
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("X.java"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=javac", "-d", "out", "X.java"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), jdk.feature < 21, "{output:?}");
+    }
+}

@@ -154,6 +154,8 @@ impl Types<'_> {
                 Type::Array(se) => {
                     if te.is_primitive() || se.is_primitive() {
                         te == se
+                    } else if self.array_casts_ignore_sealed {
+                        self.castable_visit(te, se, warn)
                     } else {
                         self.is_castable(te, se, warn)
                     }
