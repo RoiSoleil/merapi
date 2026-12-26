@@ -2771,6 +2771,20 @@ pub const NOT_A_PROCESSOR_TYPE: MessageKey = MessageKey {
     raw: "compiler.err.not.a.processor.type: {0}",
 };
 
+pub const PROC_USE_IMPLICIT: MessageKey = MessageKey {
+    code: "W1290",
+    merapi: "implicitly compiled files were not subject to annotation processing\n  use -implicit to specify a policy for implicit compilation",
+    javac: "Implicitly compiled files were not subject to annotation processing.\n  Use -implicit to specify a policy for implicit compilation.",
+    ecj: "",
+    raw: "compiler.warn.proc.use.implicit",
+};
+pub const PROC_USE_PROC_OR_IMPLICIT: MessageKey = MessageKey {
+    code: "W1291",
+    merapi: "implicitly compiled files were not subject to annotation processing\n  use -proc:none to disable annotation processing or -implicit to specify a policy for implicit compilation",
+    javac: "Implicitly compiled files were not subject to annotation processing.\n  Use -proc:none to disable annotation processing or -implicit to specify a policy for implicit compilation.",
+    ecj: "",
+    raw: "compiler.warn.proc.use.proc.or.implicit",
+};
 pub const PROCESSOR_TYPE_CANNOT_BE_A_RAW_TYPE: MessageKey = MessageKey {
     code: "M2652",
     merapi: "processor type cannot be a raw type: `{0}`",

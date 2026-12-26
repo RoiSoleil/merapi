@@ -2140,6 +2140,12 @@ fn attempt(
             mtypes.javac = jdk;
         }
         let implicit: FxHashSet<FileId> = files[explicit..].iter().copied().collect();
+        if found && !implicit.is_empty() && options.ecj.is_none() && options.implicit.is_none() {
+            reporter.unprocessed_implicit = Some(match options.processing_requested() {
+                true => merapi_check::messages::PROC_USE_IMPLICIT,
+                false => merapi_check::messages::PROC_USE_PROC_OR_IMPLICIT,
+            });
+        }
         let implicit_none = options.implicit == Some(crate::options::Implicit::None);
         let skipped = if implicit_none {
             skipped_implicit(&model, &sources_db, &enter_phase)

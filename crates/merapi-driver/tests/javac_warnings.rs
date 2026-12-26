@@ -185,3 +185,44 @@ class Other extends Main { Inner field; }
 ";
     compare(source, &["-Xlint:rawtypes"]);
 }
+
+#[test]
+fn implicit_files_skipped_by_annotation_processing_are_reported() {
+    let processor = "import java.util.*;
+import javax.annotation.processing.*;
+import javax.lang.model.element.*;
+
+@SupportedAnnotationTypes(\"*\")
+public class P extends AbstractProcessor {
+    public boolean process(Set<? extends TypeElement> found, RoundEnvironment round) { return false; }
+}
+";
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        let root = work.path();
+        std::fs::create_dir_all(root.join("processors/META-INF/services")).unwrap();
+        std::fs::create_dir(root.join("sources")).unwrap();
+        let services = "processors/META-INF/services/javax.annotation.processing.Processor";
+        for (name, text) in [
+            ("P.java", processor),
+            (services, "P"),
+            ("Main.java", "class Main { Implied i; }"),
+            ("sources/Implied.java", "class Implied { }"),
+        ] {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        let mut javac = Command::new(jdk.javac());
+        javac.current_dir(root);
+        javac.args(["-proc:none", "-d", "processors", "P.java"]);
+        assert!(javac.status().unwrap().success());
+        for args in [
+            &["-processorpath", "processors"][..],
+            &["-cp", "processors"],
+            &["-processorpath", "processors", "-implicit:class"],
+            &["-processorpath", "processors", "-proc:none"],
+        ] {
+            let args = [args, &["-sourcepath", "sources", "Main.java"]].concat();
+            compare_on(jdk, root, &args);
+        }
+    }
+}

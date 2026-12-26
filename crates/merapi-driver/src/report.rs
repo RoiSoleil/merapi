@@ -347,6 +347,7 @@ pub struct Reporter<'e, 'o, 'w> {
     expect_keys: Option<Vec<String>>,
     seen_keys: FxHashSet<String>,
     pub(crate) trial: Option<&'e crate::processing::Trial>,
+    pub(crate) unprocessed_implicit: Option<merapi_diag::MessageKey>,
 }
 
 impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
@@ -398,6 +399,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             expect_keys: options.expect_keys.clone(),
             seen_keys: FxHashSet::default(),
             trial: None,
+            unprocessed_implicit: None,
         }
     }
 
@@ -1036,6 +1038,12 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             return ExitCode::Error;
         }
         self.drain_late();
+        if let Some(key) = self.unprocessed_implicit.take()
+            && self.late_exit.is_none()
+            && self.error_count() == 0
+        {
+            self.emit(&[Diagnostic::warning(key)]);
+        }
         if let Some(exit) = self.late_exit {
             self.flush();
             self.times.report(self.out.stderr, "finish");
