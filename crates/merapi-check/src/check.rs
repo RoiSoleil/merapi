@@ -1603,9 +1603,9 @@ impl<'a> ClassCx<'a> {
         }
         let info = self.model.complete(c).ok()?;
         if c != self.class
-            && !info
-                .flags
-                .intersects(Flags(Flags::ABSTRACT.0 | Flags::INTERFACE.0))
+            && !info.flags.intersects(Flags(
+                Flags::ABSTRACT.0 | Flags::INTERFACE.0 | Flags::ENUM.0,
+            ))
         {
             return None;
         }
