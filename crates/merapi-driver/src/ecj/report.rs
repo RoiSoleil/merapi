@@ -342,10 +342,6 @@ impl EcjReport {
         matched
     }
 
-    pub fn mark_suppressed(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) {
-        self.suppressed(d, tree);
-    }
-
     pub fn load_suppressions(&mut self, file: FileId, tree: &merapi_check::Green) {
         self.suppressions
             .entry(file)

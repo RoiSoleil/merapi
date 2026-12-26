@@ -609,16 +609,11 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                         .map(lint::category_bit)
                         .is_some_and(|bit| bit != 0 && !self.lint.is_enabled(bit));
                 if !disabled && !self.repeated(d) {
-                    let suppressed = self.suppressed_at(d);
                     let tree = d
                         .primary
                         .as_ref()
                         .and_then(|l| self.trees.get(&l.span.file));
-                    if suppressed {
-                        if let Some(ecj) = &mut self.ecj {
-                            ecj.mark_suppressed(d, tree);
-                        }
-                    } else if let Some(ecj) = &mut self.ecj {
+                    if let Some(ecj) = &mut self.ecj {
                         ecj.collect(d, tree);
                     }
                 }

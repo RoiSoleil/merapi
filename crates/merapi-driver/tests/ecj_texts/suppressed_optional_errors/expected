@@ -1,0 +1,33 @@
+false
+----------
+1. WARNING in A.java (at line 2)
+	class A { @SuppressWarnings("rawtypes") List f; @SuppressWarnings("unchecked") List<String> m(List<?> l) { return (List<String>) l; } @SuppressWarnings("unused") void u() { int i = 0; } }
+	                            ^^^^^^^^^^
+Unnecessary @SuppressWarnings("rawtypes")
+----------
+2. ERROR in A.java (at line 2)
+	class A { @SuppressWarnings("rawtypes") List f; @SuppressWarnings("unchecked") List<String> m(List<?> l) { return (List<String>) l; } @SuppressWarnings("unused") void u() { int i = 0; } }
+	                                        ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+3. WARNING in A.java (at line 2)
+	class A { @SuppressWarnings("rawtypes") List f; @SuppressWarnings("unchecked") List<String> m(List<?> l) { return (List<String>) l; } @SuppressWarnings("unused") void u() { int i = 0; } }
+	                                                                  ^^^^^^^^^^^
+Unnecessary @SuppressWarnings("unchecked")
+----------
+4. ERROR in A.java (at line 2)
+	class A { @SuppressWarnings("rawtypes") List f; @SuppressWarnings("unchecked") List<String> m(List<?> l) { return (List<String>) l; } @SuppressWarnings("unused") void u() { int i = 0; } }
+	                                                                                                                  ^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from List<capture#1-of ?> to List<String>
+----------
+5. INFO in A.java (at line 2)
+	class A { @SuppressWarnings("rawtypes") List f; @SuppressWarnings("unchecked") List<String> m(List<?> l) { return (List<String>) l; } @SuppressWarnings("unused") void u() { int i = 0; } }
+	                                                                                                                                                        ^^^^^^^^
+At least one of the problems in category 'unused' is not analysed due to a compiler option being ignored
+----------
+6. ERROR in A.java (at line 2)
+	class A { @SuppressWarnings("rawtypes") List f; @SuppressWarnings("unchecked") List<String> m(List<?> l) { return (List<String>) l; } @SuppressWarnings("unused") void u() { int i = 0; } }
+	                                                                                                                                                                                 ^
+The value of the local variable i is not used
+----------
+6 problems (3 errors, 2 warnings, 1 info)
