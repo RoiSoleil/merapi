@@ -9418,11 +9418,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             let at = self.span_of(inner.syntax());
             let args = if self.cx.sources.options.ecj.active {
                 let captured = self.ecj_direct_capture(&v.ty);
-                let source = if captured != v.ty {
-                    self.ecj_captured_type(&captured)
-                } else {
-                    self.display(&v.ty)
-                };
+                let mut source = self.display(&v.ty);
+                if captured != v.ty || source.contains("CAP#") {
+                    source = self.ecj_captured_type(&captured);
+                }
                 [source, self.ecj_intersection_name(&target)]
             } else {
                 let found = self.arg_capture(&v);
