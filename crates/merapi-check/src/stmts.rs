@@ -10,7 +10,59 @@ use crate::ir::*;
 use crate::messages;
 use crate::resolve::Selection;
 
+#[derive(PartialEq)]
+enum ResourceBinding {
+    Local(LocalId),
+    Captured(u32, LocalId),
+    Field(MemberRef),
+}
+
+fn resource_binding(e: &ast::Expr, v: &Expr) -> Option<ResourceBinding> {
+    let mut root = e.clone();
+    while let ast::Expr::FieldAccess(access) = &root {
+        root = access.receiver()?;
+    }
+    let named = matches!(root, ast::Expr::NameExpr(_));
+    let mut v = v;
+    while let ExprKind::Field { receiver, .. } = &v.kind
+        && named
+        && resource_binding(&root, receiver).is_some()
+    {
+        v = receiver;
+    }
+    match &v.kind {
+        ExprKind::Local(id) => Some(ResourceBinding::Local(*id)),
+        ExprKind::Captured { frame, local, .. } => Some(ResourceBinding::Captured(*frame, *local)),
+        ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
+            Some(ResourceBinding::Field(*field))
+        }
+        _ => None,
+    }
+}
+
 impl Attr<'_, '_> {
+    fn ecj_duplicate_resource(
+        &mut self,
+        known: &mut Vec<ResourceBinding>,
+        e: &ast::Expr,
+        v: &Expr,
+    ) {
+        let Some(binding) = resource_binding(e, v) else {
+            return;
+        };
+        if !known.contains(&binding) {
+            known.push(binding);
+            return;
+        }
+        let range = crate::unused::trimmed_range(e.syntax());
+        let shown = e.syntax().text().to_string();
+        self.diags.push(
+            merapi_diag::Diagnostic::warning(crate::ecj_messages::DUPLICATE_RESOURCE)
+                .arg(shown.trim())
+                .at(merapi_span::Span::new(self.cx.file, range)),
+        );
+    }
+
     pub(crate) fn ecj_type_ref_span(&self, tn: &ast::Type) -> merapi_span::Span {
         let mut span = node_span(self.cx.file, start(tn.syntax()), tn.syntax());
         if let Some(args) = tn.syntax().children().find(|n| n.kind() == TYPE_ARGUMENTS) {
@@ -99,6 +151,7 @@ impl Attr<'_, '_> {
                 && spec
                     .resources()
                     .any(|r| r.declarator().is_some_and(|d| d.initializer().is_none()));
+            let mut known = Vec::new();
             for r in spec.resources() {
                 let rnode = r.syntax().clone();
                 self.check_annotation_types(&rnode, |a| crate::annotate::DeclKind::Local {
@@ -196,6 +249,7 @@ impl Attr<'_, '_> {
                                 kind: VarKind::Resource,
                             },
                         );
+                        known.push(ResourceBinding::Local(var));
                         if let Some(tnode) = r.ty() {
                             self.declared_type_annotations(&tnode);
                             let (mut annos, preceding_len) = if is_var_decl {
@@ -245,6 +299,9 @@ impl Attr<'_, '_> {
                                 at,
                                 &[shown, "AutoCloseable".to_string()],
                             );
+                        }
+                        if self.syms().ecj && !self.speculative && is_var_ref {
+                            self.ecj_duplicate_resource(&mut known, &e, &v);
                         }
                         let ty = v.ty.clone();
                         let var = self.synthetic_local("twrVar", ty.clone(), pos);

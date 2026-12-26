@@ -1,0 +1,43 @@
+true
+----------
+1. WARNING in A.java (at line 10)
+	try (r; r) { }
+	        ^
+Duplicate resource reference r
+----------
+2. WARNING in A.java (at line 11)
+	try (r; Reader q = r; q; r) { }
+	                      ^
+Duplicate resource reference q
+----------
+3. WARNING in A.java (at line 11)
+	try (r; Reader q = r; q; r) { }
+	                         ^
+Duplicate resource reference r
+----------
+4. WARNING in A.java (at line 13)
+	try (x; this.x; x) { }
+	        ^^^^^^
+Duplicate resource reference this.x
+----------
+5. WARNING in A.java (at line 13)
+	try (x; this.x; x) { }
+	                ^
+Duplicate resource reference x
+----------
+6. WARNING in A.java (at line 14)
+	try (a.x; a.y) { }
+	          ^^^
+Duplicate resource reference a.y
+----------
+7. WARNING in A.java (at line 16)
+	try (this.a.x; this.b.x) { }
+	               ^^^^^^^^
+Duplicate resource reference this.b.x
+----------
+8. WARNING in A.java (at line 17)
+	try (A.S; S) { }
+	          ^
+Duplicate resource reference S
+----------
+8 problems (8 warnings)

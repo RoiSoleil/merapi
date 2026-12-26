@@ -25,6 +25,7 @@ pub const PREVIEW_FEATURE_USED: MessageKey = ecj(
     "W4700",
     "You are using a preview language feature that may or may not be supported in a future release",
 );
+pub const DUPLICATE_RESOURCE: MessageKey = ecj("W4699", "Duplicate resource reference {0}");
 pub const UNUSED_LAMBDA_PARAMETER: MessageKey =
     ecj("W4669", "The value of the lambda parameter {0} is not used");
 pub const UNUSED_IMPORT: MessageKey = ecj("W4506", "The import {0} is never used");
