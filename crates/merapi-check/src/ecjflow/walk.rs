@@ -306,8 +306,10 @@ impl<'a> Walker<'a> {
                         for d in f.declarators() {
                             if let Some(init) = d.initializer() {
                                 let flow = self.member_root();
+                                let scope = self.rl_push_scope(true, false, None);
                                 let flow =
                                     Flow::U(self.expr(init.syntax(), flow).unconditional_inits());
+                                self.rl_pop_scope(scope);
                                 self.check_npe_by_unboxing(init.syntax(), &flow);
                                 if self.nulls_active()
                                     && let Some(name) = d.name()
@@ -337,7 +339,9 @@ impl<'a> Walker<'a> {
                     if !tainted.covers(self.file, &child) {
                         for n in child.children().filter(|n| n.kind() == ARG_LIST) {
                             let flow = self.member_root();
+                            let scope = self.rl_push_scope(true, false, None);
                             self.children(&n, flow);
+                            self.rl_pop_scope(scope);
                         }
                     }
                 }

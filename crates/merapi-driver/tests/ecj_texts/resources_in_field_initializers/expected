@@ -1,0 +1,23 @@
+true
+----------
+1. INFO in A.java (at line 13)
+	@SuppressWarnings("resource") String unneeded = "x";
+	                  ^^^^^^^^^^
+At least one of the problems in category 'resource' is not analysed due to a compiler option being ignored
+----------
+2. WARNING in A.java (at line 14)
+	String leaking = new P().g();
+	                 ^^^^^^^
+Resource leak: '<unassigned Closeable value>' is never closed
+----------
+3. WARNING in A.java (at line 17)
+	int fluent = new P().t().hashCode();
+	             ^^^^^^^
+Resource leak: '<unassigned Closeable value>' is never closed
+----------
+4. WARNING in A.java (at line 23)
+	X(new P()), Y(new P().g());
+	              ^^^^^^^
+Resource leak: '<unassigned Closeable value>' is never closed
+----------
+4 problems (0 errors, 3 warnings, 1 info)
