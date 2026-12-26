@@ -29,6 +29,8 @@ struct Lowering<'t, 'a> {
     dedupe: bool,
     shapes: FxHashMap<(Symbol, u32, String), Symbol>,
     receiver: Option<LocalId>,
+    constant_receiver: Option<(LocalId, Const)>,
+    bound_receiver: Option<(LocalId, Const)>,
     prune_dead: bool,
     ecj: bool,
     owned: Option<Vec<OwnedClass>>,
@@ -53,6 +55,27 @@ fn lowered_start(e: &Expr, javac: u32) -> Option<TextSize> {
             _ => e = e.leading()?,
         }
     }
+}
+
+fn constant_receiver(e: &Expr) -> Option<(LocalId, Const)> {
+    let ExprKind::Seq { first, then } = &e.kind else {
+        return None;
+    };
+    let (ExprKind::Assign { target, value }, ExprKind::Lambda(lambda)) = (&first.kind, &then.kind)
+    else {
+        return None;
+    };
+    let ExprKind::Local(receiver) = target.kind else {
+        return None;
+    };
+    let mut value = &**value;
+    while value.constant.is_none()
+        && let ExprKind::NullCheck(inner) | ExprKind::CheckCast(inner) = &value.kind
+    {
+        value = inner;
+    }
+    let constant = value.constant.clone().filter(|_| lambda.from_method_ref)?;
+    Some((receiver, constant))
 }
 
 impl Ctx<'_> {
@@ -367,7 +390,22 @@ impl<'t, 'a> Lowering<'t, 'a> {
     }
 
     fn expr(&mut self, e: &mut Expr, cx: &mut Ctx<'_>) {
+        if let ExprKind::Seq { .. } = e.kind
+            && let Some(receiver) = constant_receiver(e)
+            && self.constant_receiver.as_ref().map(|r| r.0) != Some(receiver.0)
+        {
+            let outer = self.constant_receiver.replace(receiver);
+            self.expr(e, cx);
+            self.constant_receiver = outer;
+            return;
+        }
         match &mut e.kind {
+            ExprKind::Local(id) => {
+                let receiver = self.bound_receiver.as_ref();
+                if let Some((_, value)) = receiver.filter(|(r, _)| r == id) {
+                    e.constant = Some(value.clone());
+                }
+            }
             ExprKind::Lambda(_) => {
                 let pos = e.pos;
                 let annos = std::mem::take(&mut e.annos);
@@ -669,9 +707,18 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 proxies: Vec::new(),
                 source_types,
             };
+            let receiver = self.constant_receiver.as_ref();
+            let bound = receiver
+                .filter(|_| l.from_method_ref)
+                .and_then(|(id, value)| {
+                    let index = captured.iter().position(|c| c == id)?;
+                    Some((LocalId(index as u32), value.clone()))
+                });
+            let outer = std::mem::replace(&mut self.bound_receiver, bound);
             for s in body.stmts.iter_mut() {
                 self.stmt(s, &mut inner);
             }
+            self.bound_receiver = outer;
         }
         let name = match early_name {
             Some(name) => name,
@@ -763,11 +810,17 @@ impl<'t, 'a> Lowering<'t, 'a> {
                     e.before = [0; 3];
                     args.push(e);
                 }
-                None => args.push(Expr::new(
-                    ExprKind::Local(c),
-                    v.ty.erasure(self.model()),
-                    pos,
-                )),
+                None => {
+                    let mut arg = Expr::new(ExprKind::Local(c), v.ty.erasure(self.model()), pos);
+                    if let Some((_, value)) = self
+                        .constant_receiver
+                        .as_ref()
+                        .filter(|(r, _)| *r == c && self.javac >= POST_ORDER_NAMES_BEFORE)
+                    {
+                        arg.constant = Some(value.clone());
+                    }
+                    args.push(arg);
+                }
             }
         }
         let implementation = MemberRef {
@@ -937,6 +990,8 @@ pub fn lambda_to_method(
         dedupe,
         shapes: FxHashMap::default(),
         receiver: None,
+        constant_receiver: None,
+        bound_receiver: None,
         prune_dead: !ecj && javac >= LOWER_BEFORE_LAMBDAS_SINCE,
         ecj,
         owned: None,
