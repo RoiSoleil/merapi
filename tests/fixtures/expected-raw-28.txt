@@ -822,6 +822,7 @@ errors/constant-expression-super-qualified
 errors/constant-field-case-label
 errors/constant-without-value
 errors/constructor-reference-not-a-type
+errors/constructor-without-body
 errors/ctor-prologue
 errors/cyclic
 errors/cyclic-check-member-of-cycle

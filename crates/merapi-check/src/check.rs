@@ -3565,6 +3565,20 @@ impl<'a> ClassCx<'a> {
                     _ => {}
                 }
             }
+            if let ast::Member::ConstructorDecl(decl) = member
+                && !self.sources.options.ecj.active
+                && decl
+                    .syntax()
+                    .green()
+                    .children()
+                    .last()
+                    .is_some_and(|c| c.kind().0 == merapi_syntax::SyntaxKind::SEMICOLON as u16)
+                && decl.body().is_none()
+                && let Some(name) = decl.name()
+            {
+                let at = Span::new(self.file, TextRange::empty(name.text_range().start()));
+                self.missing_body(index, minfo, at, &mut out);
+            }
             out.extend(self.sources.throws_diagnostics_in(
                 self.model,
                 self.header,
@@ -3708,6 +3722,24 @@ impl<'a> ClassCx<'a> {
             })
     }
 
+    fn missing_body(&self, index: usize, minfo: &MethodInfo, at: Span, out: &mut Vec<Diagnostic>) {
+        let m = Meth {
+            owner: self.class,
+            index,
+            info: minfo,
+        };
+        let key = match self.sources.options.javac < 26 {
+            true => messages::MISSING_METHOD_BODY_LEGACY,
+            false => messages::MISSING_METHOD_BODY,
+        };
+        out.push(
+            Diagnostic::error(key)
+                .arg(self.method_desc(&m))
+                .arg(self.types.class_symbol(self.class))
+                .at(at),
+        );
+    }
+
     fn body_checks(
         &self,
         index: usize,
@@ -3715,10 +3747,10 @@ impl<'a> ClassCx<'a> {
         pos: TextSize,
         out: &mut Vec<Diagnostic>,
     ) {
-        let ast::Member::MethodDecl(decl) = member else {
+        let Some(minfo) = self.info.methods.get(index) else {
             return;
         };
-        let Some(minfo) = self.info.methods.get(index) else {
+        let ast::Member::MethodDecl(decl) = member else {
             return;
         };
         let at = if self.sources.options.ecj.active {
@@ -3746,21 +3778,7 @@ impl<'a> ClassCx<'a> {
                         || !f.intersects(Flags(Flags::ABSTRACT.0 | Flags::NATIVE.0)))
                     && self.ends_with_semicolon(member)
                 {
-                    let m = Meth {
-                        owner: self.class,
-                        index,
-                        info: minfo,
-                    };
-                    out.push(
-                        Diagnostic::error(if self.sources.options.javac < 26 {
-                            messages::MISSING_METHOD_BODY_LEGACY
-                        } else {
-                            messages::MISSING_METHOD_BODY
-                        })
-                        .arg(self.method_desc(&m))
-                        .arg(self.types.class_symbol(self.class))
-                        .at(at),
-                    );
+                    self.missing_body(index, minfo, at, out);
                 }
             }
             Some(_)
