@@ -2879,8 +2879,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 }
                 for (i, a) in ta.args().enumerate() {
+                    let ty = resolved.as_ref().and_then(|ts| ts.get(i));
                     targ_annos.extend(
-                        self.expr_type_annotations(a.syntax())
+                        self.expr_type_annotations(a.syntax(), ty.unwrap_or(&Type::Error))
                             .into_iter()
                             .map(|(c, p, _)| (c, p, 0x49, i as u8)),
                     );
@@ -7422,8 +7423,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.diags.extend(diags);
         let mut annos = Vec::new();
         for (i, a) in ta.args().enumerate() {
+            let ty = resolved.as_ref().and_then(|ts| ts.get(i));
             annos.extend(
-                self.expr_type_annotations(a.syntax())
+                self.expr_type_annotations(a.syntax(), ty.unwrap_or(&Type::Error))
                     .into_iter()
                     .map(|(c, p, _)| (c, p, 0x48, i as u8)),
             );
@@ -8848,13 +8850,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .types()
                 .enumerate()
                 .flat_map(|(i, t)| {
-                    self.expr_type_annotations(t.syntax())
+                    self.expr_type_annotations(t.syntax(), components.get(i).unwrap_or(&target))
                         .into_iter()
                         .map(move |(c, p, _)| (c, p, 0x47, i as u8))
                 })
                 .collect(),
             _ => self
-                .expr_type_annotations(ty.syntax())
+                .expr_type_annotations(ty.syntax(), &target)
                 .into_iter()
                 .map(|(c, p, _)| (c, p, 0x47, 0))
                 .collect(),
@@ -9133,17 +9135,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.validate_annotated_type(&ty);
         }
         let mut inst_annos: Vec<_> = self
-            .expr_type_annotations(ty.syntax())
+            .expr_type_annotations(ty.syntax(), &target)
             .into_iter()
             .map(|(c, p, _)| (c, p, 0x43, 0))
             .collect();
         if let Some(mods) = node.children().find(|c| c.kind() == MODIFIERS) {
-            let depth = crate::annotate::type_array_depth(Some(&ty));
+            let path = self.preceding_path(&ty, &target);
             inst_annos.extend(
-                self.expr_type_annotations(&mods)
+                self.expr_type_annotations(&mods, &Type::Error)
                     .into_iter()
                     .map(|(c, p, _)| {
-                        let mut np = vec![(0u8, 0u8); depth];
+                        let mut np = path.clone();
                         np.extend(p);
                         (c, np, 0x43, 0)
                     }),

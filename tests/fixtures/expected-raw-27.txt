@@ -458,6 +458,7 @@ basic/type-annotations-invocations
 basic/type-annotations-lambda-params
 basic/type-annotations-locals
 basic/type-annotations-mref-intersection
+basic/type-annotations-of-inner-classes
 basic/type-annotations-on-type-variables
 basic/type-annotations-patterns
 basic/type-annotations-references

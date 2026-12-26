@@ -1723,6 +1723,17 @@ impl Attr<'_, '_> {
         self.collect_type_annos_parts(parent, ty, resolved, base).0
     }
 
+    pub(crate) fn preceding_path(&self, ty: &ast::Type, resolved: &Type) -> Vec<(u8, u8)> {
+        let dims = type_array_depth(Some(ty));
+        let mut path = vec![(0u8, 0u8); dims];
+        if let TypePath::Path(inner) | TypePath::Qualified(_, inner) =
+            type_path(self.cx, Some(ty), &strip_arrays(resolved, dims), 0)
+        {
+            path.extend(inner);
+        }
+        path
+    }
+
     pub(crate) fn collect_type_annos_parts(
         &mut self,
         parent: &SyntaxNode,
@@ -1765,12 +1776,6 @@ impl Attr<'_, '_> {
         if preceding.is_empty() && !green_has_annotation(&ty.syntax().green()) {
             return (Vec::new(), 0);
         }
-        let mut type_dims = 0usize;
-        let mut current = Some(ty.clone());
-        while let Some(ast::Type::ArrayType(a)) = &current {
-            type_dims += 1;
-            current = a.element();
-        }
         let mark = self.diags.len();
         let queues = snapshot_queues();
         let mut out = Vec::new();
@@ -1783,7 +1788,7 @@ impl Attr<'_, '_> {
         }
         if !preceding.is_empty() {
             let mut path = base.clone();
-            path.extend(std::iter::repeat_n((0u8, 0u8), type_dims));
+            path.extend(self.preceding_path(ty, &strip_arrays(resolved, base.len())));
             out.extend(
                 self.type_use_list(preceding, false, "")
                     .into_iter()
@@ -2337,7 +2342,7 @@ impl Attr<'_, '_> {
         out
     }
 
-    pub(crate) fn expr_type_annotations(&mut self, node: &SyntaxNode) -> Vec<PathAnno> {
+    pub(crate) fn expr_type_annotations(&mut self, node: &SyntaxNode, ty: &Type) -> Vec<PathAnno> {
         if self.speculative || (node.kind() != ANNOTATION && !green_has_annotation(&node.green())) {
             return Vec::new();
         }
@@ -2349,7 +2354,7 @@ impl Attr<'_, '_> {
             Some(t) => {
                 let saved = self.no_static_fallback;
                 self.no_static_fallback = true;
-                self.inner_type_annotations(&t, &Type::Error, Vec::new(), &mut out);
+                self.inner_type_annotations(&t, ty, Vec::new(), &mut out);
                 self.no_static_fallback = saved;
             }
             None => {
@@ -2414,7 +2419,7 @@ impl Attr<'_, '_> {
     pub(crate) fn created_type_annotations(&mut self, ct: &ast::ClassType) {
         if green_has_annotation(&ct.syntax().green()) {
             self.validate_annotated_type(&ast::Type::ClassType(ct.clone()));
-            self.expr_type_annotations(ct.syntax());
+            self.expr_type_annotations(ct.syntax(), &Type::Error);
         }
     }
 
@@ -2427,12 +2432,12 @@ impl Attr<'_, '_> {
             return Vec::new();
         }
         let start = LATE.with(|d| d.borrow().len());
-        let out = self.expr_type_annotations(node);
+        let out = self.expr_type_annotations(node, &Type::Error);
         let middle = LATE.with(|d| d.borrow().len());
         if green_has_annotation(&element.syntax().green()) {
             self.validate_annotated_type(element);
         }
-        self.expr_type_annotations(element.syntax());
+        self.expr_type_annotations(element.syntax(), &Type::Error);
         LATE.with(|d| d.borrow_mut()[start..].rotate_left(middle - start));
         out
     }
@@ -2645,9 +2650,11 @@ impl Attr<'_, '_> {
                     segments.push(q);
                 }
                 let chain: Vec<ClassId> = match ty.class_id() {
-                    Some(leaf) if self.cx.sources.options.ecj.active => {
+                    Some(leaf)
+                        if self.cx.sources.options.ecj.active && !self.no_static_fallback =>
+                    {
                         let resolved = self.static_chain(leaf);
-                        if self.ecj_static_access_open() && !self.no_static_fallback {
+                        if self.ecj_static_access_open() {
                             let syntax = self.syntax_chain(ct);
                             if !syntax.is_empty() && syntax != resolved {
                                 syntax

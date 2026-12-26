@@ -2466,7 +2466,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let code = if ctor { 0x45 } else { 0x46 };
                 let start = mref_annos.len();
                 if !self.syms().ecj {
-                    self.expr_type_annotations(qual_ty.syntax());
+                    self.expr_type_annotations(qual_ty.syntax(), &Type::Error);
                 }
                 mref_annos.extend(
                     self.collect_type_annos(m.syntax(), &qual_ty, q.ty())
@@ -2501,8 +2501,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             if let Some(ta) = m.type_arguments() {
                 let code = if ctor { 0x4A } else { 0x4B };
                 for (i, a) in ta.args().enumerate() {
+                    let ty = targs.as_ref().and_then(|ts| ts.get(i));
                     mref_annos.extend(
-                        self.expr_type_annotations(a.syntax())
+                        self.expr_type_annotations(a.syntax(), ty.unwrap_or(&Type::Error))
                             .into_iter()
                             .map(|(c, p, _)| (c, p, code, i as u8)),
                     );
