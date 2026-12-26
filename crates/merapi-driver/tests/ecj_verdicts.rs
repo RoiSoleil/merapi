@@ -12332,3 +12332,53 @@ class C {
         assert!(shown.iter().all(|l| *l == expected), "{text}");
     }
 }
+
+#[test]
+fn inherited_varargs_methods_without_arguments_lose_like_ecj() {
+    check(
+        r#"class C {
+ interface Get { int get(); }
+ static class P {
+  <T> String f(T... p) { return null; }
+  static <T> String s(T... p) { return null; }
+  <T> String x(String a, T... p) { return null; }
+ }
+ static class K extends P {
+  int f(String... p) { return 0; }
+  static int s(String... p) { return 0; }
+  int x(String a, String... p) { return 0; }
+  int own() { return f(); }
+  String up() { return super.f(); }
+ }
+ interface J { default <T> String f(T... p) { return null; } }
+ interface I { default <T> String f(T... p) { return null; } }
+ static class D implements J { public int f(String... p) { return 0; } }
+ static class Two implements J, I {
+  public <T> String f(T... p) { return null; }
+  public int f(String... p) { return 0; }
+ }
+ static class N { N(String... p) { } <T> N(T... p) { } }
+ void m() {
+  int a = new K().f();
+  int b = K.s();
+  int c = new K().x("a");
+  int d = new D().f();
+  Get g = new K()::f;
+  new Two().f();
+  new N();
+  raw();
+ }
+ static void raw(Comparable... p) { }
+ static <T extends Object & Comparable<? super T>> void raw(T... p) { }
+}
+"#,
+        &[
+            (29, "The method f(Object[]) is ambiguous for the type C.Two"),
+            (30, "The constructor C.N(String[]) is ambiguous"),
+            (
+                31,
+                "The method raw(Comparable[]) is ambiguous for the type C",
+            ),
+        ],
+    );
+}

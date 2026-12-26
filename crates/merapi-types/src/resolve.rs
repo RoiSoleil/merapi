@@ -3679,7 +3679,7 @@ impl Types<'_> {
                     self.most_specific(args, m, &best, site, sigs, candidates, phase)
                 };
             }
-            if self.ecj && phase.varargs() && applicable.len() > 2 {
+            if self.ecj && phase.varargs() && applicable.len() > 1 {
                 let sig = |m| sigs[candidates.iter().position(|c| *c == m)?].as_ref();
                 let beats = |m, k| {
                     let (Some(s1), Some(s2)) = (sig(m), sig(k)) else {
@@ -3687,12 +3687,20 @@ impl Types<'_> {
                     };
                     m == k || self.signature_more_specific(args, s1, s2, phase)
                 };
-                let mut winners = applicable.iter().copied();
-                let mut next = || winners.find(|&m| applicable.iter().all(|&k| beats(m, k)));
-                match (next(), next()) {
-                    (Some(m), None) => best = Best::Found(m),
-                    (None, _) => best = Best::Ambiguous(applicable.clone()),
-                    _ => {}
+                let winners: Vec<(MethodId, &CallSig<'_>)> = applicable
+                    .iter()
+                    .filter(|&&m| applicable.iter().all(|&k| beats(m, k)))
+                    .filter_map(|&m| Some((m, sig(m)?)))
+                    .collect();
+                let found = match winners[..] {
+                    [(only, _)] => Some(only),
+                    _ => self.ecj_inherited_winner(&winners),
+                };
+                let abstracts = winners.iter().any(|&(m, _)| self.is_abstract(m));
+                match found {
+                    Some(m) => best = Best::Found(m),
+                    None if !abstracts => best = Best::Ambiguous(applicable.clone()),
+                    None => {}
                 }
             }
             let merged = if phase.varargs() {
@@ -4038,6 +4046,39 @@ impl Types<'_> {
         (scopes, classes)
     }
 
+    fn is_abstract(&self, m: MethodId) -> bool {
+        self.method_flags(m).contains(Flags::ABSTRACT)
+    }
+
+    fn ecj_inherited_winner(&self, winners: &[(MethodId, &CallSig<'_>)]) -> Option<MethodId> {
+        'next: for &(current, sig) in winners {
+            if self.is_abstract(current) {
+                continue;
+            }
+            let own = self.declared_type(current.class);
+            let params = self.subst_all(sig.params.as_ref(), sig.member_from(), &sig.to);
+            let checked = !sig.tvars.is_empty() || !exact_slice_eq(&params, sig.params.as_ref());
+            for &(next, _) in winners.iter().filter(|(m, _)| *m != current) {
+                if next.class == current.class {
+                    return None;
+                }
+                if self.abstract_or_default(next) {
+                    continue;
+                }
+                if self.as_super(&own, next.class).is_none() {
+                    continue 'next;
+                }
+                let inherited = || self.method_type(&own, next);
+                if checked && !self.is_sub_signature(&self.method_type(&own, current), &inherited())
+                {
+                    continue 'next;
+                }
+            }
+            return Some(current);
+        }
+        None
+    }
+
     fn abstract_or_default(&self, m: MethodId) -> bool {
         self.method_flags(m)
             .intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
@@ -4106,11 +4147,18 @@ impl Types<'_> {
             &owned_args
         };
         let mut note = Warner::new();
-        if s2.tvars.is_empty() && crate::subst::align(s2.member_from(), &s2.to).0.is_empty() {
+        let ecj_varargs = self.ecj && phase.varargs() && s1.varargs && s2.varargs;
+        let inherited =
+            s2.tvars.is_empty() && !crate::subst::align(s2.member_from(), &s2.to).0.is_empty();
+        if s2.tvars.is_empty() && (ecj_varargs || !inherited) {
             let count = actuals.len();
-            let ecj_varargs = self.ecj && phase.varargs() && s1.varargs && s2.varargs;
+            let substituted;
             let others;
             let mut formals2: &[Type] = s2.params.as_ref();
+            if inherited {
+                substituted = self.subst_all(formals2, s2.member_from(), &s2.to);
+                formals2 = &substituted;
+            }
             if ecj_varargs {
                 others = self.adjust_args(formals2, true, count + 1, true);
                 if let (Some(s), Some(t)) = (formals1.get(count), others.get(count))
@@ -4144,6 +4192,30 @@ impl Types<'_> {
         let count = actuals.len() + usize::from(s2.params.len() == actuals.len() + 1);
         let formals1 = match self.ecj && phase.varargs() && formals1.len() > count {
             true => &formals1[..count],
+            false => formals1,
+        };
+        let unbounded = |&v: &TypeVarId| {
+            let object = self.object_type();
+            self.type_var_bounds(v).iter().all(|b| *b == object)
+        };
+        if ecj_varargs
+            && actuals.is_empty()
+            && let ([raw], [Type::Array(array)]) = (formals1, s2.params.as_ref())
+            && let Type::TypeVar(v) = array.as_ref()
+            && s2.tvars.contains(v)
+            && self.is_raw(raw)
+        {
+            let bounds = self.type_var_bounds(*v);
+            return bounds
+                .iter()
+                .all(|b| self.is_subtype(raw, &self.erasure(b)));
+        }
+        let captured: Vec<Type>;
+        let formals1 = match ecj_varargs && s2.tvars.iter().all(unbounded) {
+            true => {
+                captured = formals1.iter().map(|t| self.capture(t)).collect();
+                &captured
+            }
             false => formals1,
         };
         let r = self.raw_instantiate(
