@@ -1064,7 +1064,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             return false;
         }
         let primitive = !self.syms().ecj && (expr_ty.is_primitive() || patt_ty.is_primitive());
-        let conv = if !primitive {
+        let conv = if !primitive && captured {
+            self.castable_from(expr_ty, patt_ty)
+        } else if !primitive {
             self.types().is_castable_conv(expr_ty, patt_ty)
         } else if self.types().primitive_castable(expr_ty, patt_ty)
             && !(patt_ty.is_primitive() && crate::types::has_wildcard(expr_ty))

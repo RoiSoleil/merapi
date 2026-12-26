@@ -855,6 +855,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn comparable(&self, s: &Type, t: &Type) -> bool {
+        let captured = self.captured_wildcards(t);
+        self.castable_from(s, captured.as_ref().unwrap_or(t)) != crate::generics::Conversion::No
+    }
+
+    pub(crate) fn castable_from(&self, s: &Type, t: &Type) -> crate::generics::Conversion {
+        let captured = self.captured_wildcards(s);
+        self.types()
+            .is_castable_conv(captured.as_ref().unwrap_or(s), t)
+    }
+
+    fn captured_wildcards(&self, t: &Type) -> Option<Type> {
+        let wild = !self.syms().ecj && matches!(t, Type::Class(_)) && crate::types::has_wildcard(t);
+        let types = self.types().mt.filter(|_| wild)?;
+        Some(types.capture(t))
+    }
+
     pub(crate) fn arg_capture(&self, e: &Expr) -> Type {
         if matches!(e.ty, Type::Class(_))
             && (self.cx.sources.options.ecj.active || !capture_identity(&e.ty))

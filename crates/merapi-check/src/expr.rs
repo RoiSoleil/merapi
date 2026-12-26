@@ -9337,7 +9337,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     None => self.types().is_castable(s, &syms.boxed(*b)),
                 },
             },
-            (s, t) => self.types().is_castable(s, t) || syms.ecj && self.ecj_class_cast_ok(t, s),
+            (s, t) => {
+                self.castable_from(s, t) != crate::generics::Conversion::No
+                    || syms.ecj && self.ecj_class_cast_ok(t, s)
+            }
         };
         if !ok {
             if self.permitted_misses(&v.ty, &target, pos, node) {
@@ -9382,8 +9385,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !crate::enter::mentions_unresolved_class(self.model(), &v.ty)
             && !crate::enter::mentions_unresolved_class(self.model(), &target)
             && !self.polymorphic_cast(&v)
-            && (self.types().is_castable_conv(&v.ty, &target)
-                == crate::generics::Conversion::Unchecked
+            && (self.castable_from(&v.ty, &target) == crate::generics::Conversion::Unchecked
                 || self.syms().ecj
                     && matches!(&target, Type::Intersection(all) if all.components.iter().any(|c| {
                         self.types().is_castable_conv(&v.ty, c)
@@ -9786,8 +9788,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !(self.syms().ecj
                 && matches!(v.ty, Type::TypeVar(_))
                 && self.types().is_subtype(&v.ty, &target))
-            && self.types().is_castable_conv(&v.ty, &target)
-                == crate::generics::Conversion::Unchecked
+            && self.castable_from(&v.ty, &target) == crate::generics::Conversion::Unchecked
         {
             let at = self.span_of(e.syntax());
             let found = if self.cx.sources.options.ecj.active {
@@ -9799,7 +9800,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::INSTANCEOF_REIFIABLE_NOT_SAFE, at, &args);
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
-        if !v.ty.is_reference() || !self.types().is_castable(&v.ty, &target) {
+        if !v.ty.is_reference()
+            || self.castable_from(&v.ty, &target) == crate::generics::Conversion::No
+        {
             if self.permitted_misses(&v.ty, &target, pos, node) {
                 return Expr::error(pos);
             }
@@ -10485,7 +10488,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     {
                         return Expr::error(pos);
                     }
-                    if !self.types().is_castable(&lhs.ty, &rhs.ty)
+                    if !self.comparable(&lhs.ty, &rhs.ty)
                         && !(self.cx.sources.options.ecj.active
                             && self.ecj_comparable(&lhs.ty, &rhs.ty))
                     {
