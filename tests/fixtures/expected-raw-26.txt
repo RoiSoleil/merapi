@@ -895,6 +895,7 @@ errors/field-ambiguity-scopes
 errors/field-ambiguous-through-superinterfaces
 errors/final-assign
 errors/final-fields-attr
+errors/final-record-supertypes
 errors/find-type-annotations
 errors/find-with-errors
 errors/flat-binary-name-member

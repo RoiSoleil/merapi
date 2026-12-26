@@ -4841,7 +4841,8 @@ impl Sources {
             Some(i) => {
                 let c = &self.classes()[i];
                 let flags = modifier_flags(self.decl(i).as_ref().and_then(decl_modifiers).as_ref());
-                let enum_final = c.node.kind == ENUM_DECL && !self.specialized_enum(i);
+                let enum_final = c.node.kind == ENUM_DECL && !self.specialized_enum(i)
+                    || c.node.kind == RECORD_DECL && !self.options.ecj.active;
                 let value_final = flags.contains(Flags::VALUE_CLASS)
                     && !flags.contains(Flags::ABSTRACT)
                     && !c.is_interface;

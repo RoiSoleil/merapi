@@ -1614,6 +1614,15 @@ impl<'a> Attr<'a, '_> {
         }
     }
 
+    fn final_supertype(&mut self, class: ClassId, ct: &ast::ClassType) {
+        let shown = self.types().class_symbol(class);
+        self.error(
+            messages::CANT_INHERIT_FINAL,
+            self.span_of(ct.syntax()),
+            &[shown, String::new()],
+        );
+    }
+
     fn anonymous_new_inner(
         &mut self,
         n: &ast::NewExpr,
@@ -1915,29 +1924,19 @@ impl<'a> Attr<'a, '_> {
             self.error(messages::ANON_CLASS_IMPL_INTF_NO_TYPEARGS, at, &[]);
             return Expr::error(pos);
         }
+        let final_base = !self.syms().ecj
+            && !static_qualified
+            && !sup_info.is_interface()
+            && sup_info.flags.contains(Flags::FINAL);
         if diamond {
-            if !sup_info.is_interface()
-                && sup_info.flags.contains(Flags::FINAL)
-                && !(static_qualified && !self.syms().ecj)
+            if !sup_info.is_interface() && sup_info.flags.contains(Flags::FINAL) && self.syms().ecj
             {
-                if self.syms().ecj {
-                    let shown = crate::unused::Short(self.model()).short_type(&created);
-                    self.error(
-                        messages::ANONYMOUS_CLASS_CANNOT_SUBCLASS_FINAL_TYPE,
-                        crate::sealed::type_ref_span(
-                            self.cx.file,
-                            &ast::Type::ClassType(ct.clone()),
-                        ),
-                        &[shown],
-                    );
-                } else {
-                    let shown = self.display(&created);
-                    self.error(
-                        messages::CANT_INHERIT_FINAL,
-                        self.span_of(ct.syntax()),
-                        &[shown, String::new()],
-                    );
-                }
+                let shown = crate::unused::Short(self.model()).short_type(&created);
+                self.error(
+                    messages::ANONYMOUS_CLASS_CANNOT_SUBCLASS_FINAL_TYPE,
+                    crate::sealed::type_ref_span(self.cx.file, &ast::Type::ClassType(ct.clone())),
+                    &[shown],
+                );
                 return Expr::error(pos);
             }
             let site_ty = self.diamond_site(sup, qualifier.as_ref(), &ct);
@@ -1950,6 +1949,10 @@ impl<'a> Attr<'a, '_> {
             self.find_new_probe(node, &inferred);
             if matches!(call.kind, ExprKind::Error) && !call.is_error() {
                 return call;
+            }
+            if final_base {
+                self.final_supertype(sup, &ct);
+                return Expr::error(pos);
             }
             let ExprKind::Invoke {
                 method,
@@ -2071,25 +2074,13 @@ impl<'a> Attr<'a, '_> {
                 owner_is_interface: false,
             });
         } else {
-            if sup_info.flags.contains(Flags::FINAL) && !(static_qualified && !self.syms().ecj) {
-                if self.syms().ecj {
-                    let shown = crate::unused::Short(self.model()).short_type(&created);
-                    self.error(
-                        messages::ANONYMOUS_CLASS_CANNOT_SUBCLASS_FINAL_TYPE,
-                        crate::sealed::type_ref_span(
-                            self.cx.file,
-                            &ast::Type::ClassType(ct.clone()),
-                        ),
-                        &[shown],
-                    );
-                } else {
-                    let shown = self.display(&created);
-                    self.error(
-                        messages::CANT_INHERIT_FINAL,
-                        self.span_of(ct.syntax()),
-                        &[shown, String::new()],
-                    );
-                }
+            if sup_info.flags.contains(Flags::FINAL) && self.syms().ecj {
+                let shown = crate::unused::Short(self.model()).short_type(&created);
+                self.error(
+                    messages::ANONYMOUS_CLASS_CANNOT_SUBCLASS_FINAL_TYPE,
+                    crate::sealed::type_ref_span(self.cx.file, &ast::Type::ClassType(ct.clone())),
+                    &[shown],
+                );
                 return Expr::error(pos);
             }
             let ctx = crate::infer::CallContext {
@@ -2114,6 +2105,10 @@ impl<'a> Attr<'a, '_> {
             );
             self.suppress_ctor_errors = prev_suppress;
             self.select_super = prev;
+            if final_base {
+                self.final_supertype(sup, &ct);
+                return Expr::error(pos);
+            }
             let ExprKind::Invoke {
                 method,
                 args,
