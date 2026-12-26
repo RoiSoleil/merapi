@@ -2211,6 +2211,23 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         }
         let implicit_created = root.is_implicitly_declared_class()
             && !(options.ecj.active && crate::features::implicit_broken(root.syntax()));
+        if options.ecj.active
+            && unit.module != merapi_model::ModuleId::UNNAMED
+            && root.package().is_none()
+            && root.module().is_none()
+            && (implicit_created
+                || !root.is_implicitly_declared_class()
+                    && (root.imports().next().is_some() || root.type_decls().next().is_some()))
+        {
+            discover.diagnostics.push(
+                Diagnostic::error(crate::ecj_messages::UNNAMED_PACKAGE_IN_NAMED_MODULE)
+                    .arg(model.module_name(unit.module).to_string())
+                    .at(Span::new(
+                        unit.file,
+                        TextRange::new(TextSize::new(0), TextSize::new(1)),
+                    )),
+            );
+        }
         if implicit_created {
             let stem = unit
                 .path

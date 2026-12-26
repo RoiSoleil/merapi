@@ -898,6 +898,11 @@ pub const PREVIEW_API_DISABLED: MessageKey = ecj(
     "This API is part of the preview feature '{0}' which is disabled by default. Use --enable-preview to enable",
 );
 
+pub const UNNAMED_PACKAGE_IN_NAMED_MODULE: MessageKey = ecj(
+    "M4751",
+    "Must declare a named package because this compilation unit is associated to the named module '{0}'",
+);
+
 pub const ILLEGAL_MODIFIER_FOR_MODULE: MessageKey = ecj(
     "M4610",
     "Illegal modifier for module {0}; only open is permitted",

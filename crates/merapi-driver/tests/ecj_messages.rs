@@ -28223,3 +28223,67 @@ fn ecj_only_takes_the_module_of_a_given_source() {
         );
     }
 }
+
+#[test]
+fn ecj_units_of_a_named_module_need_a_package() {
+    let module = ("module-info.java", "module m { }");
+    let expected = "Must declare a named package because this compilation unit is associated to the named module 'm'";
+    for (unit, reported) in [
+        ("class A { }", true),
+        ("import java.util.List;", true),
+        ("package p; class A { }", false),
+        ("// nothing", false),
+        (";", false),
+    ] {
+        let Some(found) = ecj_problems(&[module, ("A.java", unit)], &["-21", "-warn:none"]) else {
+            return;
+        };
+        let expected: &[&str] = if reported { &[expected] } else { &[] };
+        assert_eq!(found, expected, "{unit}");
+    }
+}
+
+#[test]
+fn ecj_patches_the_sources_named_after_the_patch() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(work.path().join(name), text).unwrap();
+    write("A.java", "class A { }\n");
+    write("R.java", "record R(int a) { }\n");
+    write("S.java", "interface S { }\n");
+    write("I.java", "import java.util.List;\n");
+    write("M.java", "void main() { }\n");
+    let compile = |release: &str, module: &str, source: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=ecj", release, "-warn:none", "-d", "out"])
+            .args(["--patch-module", module, source])
+            .output()
+            .unwrap();
+        (output.status.success(), decode(&output.stderr))
+    };
+    for (release, source) in [
+        ("-21", "A.java"),
+        ("-21", "R.java"),
+        ("-21", "S.java"),
+        ("-21", "I.java"),
+        ("-25", "M.java"),
+    ] {
+        for module in ["java.base=.", "java.sql=."] {
+            let (success, text) = compile(release, module, source);
+            assert!(success, "{module} {source}\n{text}");
+        }
+        let absolute = work.path().join(source);
+        for module in ["java.base=p:", "java.base=:p"] {
+            let (success, text) = compile(release, module, absolute.to_str().unwrap());
+            assert!(success || cfg!(windows), "{module} {source}\n{text}");
+        }
+        let (success, text) = compile(release, "java.base=.", &format!("./{source}"));
+        assert!(!success, "{source}");
+        assert!(text.contains("Must declare a named package"), "{text}");
+    }
+}

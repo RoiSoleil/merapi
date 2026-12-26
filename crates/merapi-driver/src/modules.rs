@@ -324,6 +324,14 @@ pub fn setup(
         .iter()
         .flat_map(|(name, dirs)| dirs.iter().map(move |d| (name.clone(), absolute(d))))
         .collect();
+    let ecj_patches: Vec<(String, Vec<u8>)> = out
+        .patch
+        .iter()
+        .filter(|_| ecj)
+        .flat_map(|(name, dirs)| dirs.iter().map(move |d| (name.clone(), d)))
+        .filter(|(_, dir)| !dir.as_os_str().is_empty())
+        .map(|(name, dir)| (name, [dir.as_os_str().as_encoded_bytes(), b"/"].concat()))
+        .collect();
     let multi = !m.module_source_path.is_empty();
 
     if multi {
@@ -502,12 +510,21 @@ pub fn setup(
         let mut generated_units = vec![false; units.len()];
         for (i, unit) in units.iter().enumerate() {
             let path = absolute(&unit.path);
-            let patched = patch_dirs.iter().find(|(_, d)| path.starts_with(d));
+            let patched = match ecj {
+                true => ecj_patches
+                    .iter()
+                    .find(|(_, d)| unit.path.as_os_str().as_encoded_bytes().starts_with(d))
+                    .map(|(name, _)| name),
+                false => patch_dirs
+                    .iter()
+                    .find(|(_, d)| path.starts_with(d))
+                    .map(|(name, _)| name),
+            };
             generated_units[i] = patched.is_none()
                 && !generated.is_empty()
                 && generated.contains(&crate::pipeline::canonical(&unit.path));
             match patched {
-                Some((name, _)) => {
+                Some(name) => {
                     file_modules[i] = Some(name.clone());
                     if i < explicit && !out.patch_roots.contains(name) {
                         out.patch_roots.push(name.clone());
