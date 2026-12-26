@@ -11,6 +11,14 @@ use crate::generics::TypeOps;
 use crate::ir::{Expr, ExprKind};
 use crate::resolve::{Cand, Selection};
 
+#[derive(Default)]
+pub(crate) struct Casting {
+    casts: rustc_hash::FxHashMap<TextSize, EcjCast>,
+    expected: rustc_hash::FxHashMap<TextSize, Type>,
+    inferred: rustc_hash::FxHashMap<TextSize, (Type, bool)>,
+    pub(crate) generic_nested: rustc_hash::FxHashSet<u32>,
+}
+
 #[derive(Clone)]
 pub(crate) struct EcjCast {
     pub(crate) inner: Type,
@@ -343,6 +351,15 @@ impl Attr<'_, '_> {
         let Some(info) = cand.method.and_then(|m| self.model().method(m)) else {
             return false;
         };
+        let parameterized = |v: &TypeVarId| {
+            self.model().type_var_info(*v).is_some_and(|var| {
+                let mut bounds = var.bounds();
+                bounds.any(crate::enter::needs_signature)
+            })
+        };
+        if !info.type_params.iter().any(parameterized) {
+            return false;
+        }
         let mut found = Vec::new();
         for (declared, actual) in info.params.iter().zip(cand.params.iter()) {
             bind(declared, actual, &mut found);
@@ -619,8 +636,7 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn ecj_unnecessary_instanceof(&mut self, s: &Type, t: &Type, range: TextRange) {
-        if self.syms().ecj
-            && !self.speculative
+        if !self.speculative
             && s.is_reference()
             && t.is_reference()
             && *s != Type::Null
@@ -649,14 +665,30 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub(crate) fn casting(&mut self) -> &mut Casting {
+        self.ecj_casting.get_or_insert_default()
+    }
+
+    pub(crate) fn ecj_take_expected(&mut self, pos: TextSize) -> Option<Type> {
+        self.ecj_casting.as_mut()?.expected.remove(&pos)
+    }
+
+    fn ecj_inferred_at(&self, call: &SyntaxNode) -> Option<&(Type, bool)> {
+        self.ecj_casting.as_ref()?.inferred.get(&start(call))
+    }
+
     pub(crate) fn ecj_cast_of(&self, e: &SyntaxNode) -> Option<EcjCast> {
+        let casting = self.ecj_casting.as_ref()?;
+        if casting.casts.is_empty() {
+            return None;
+        }
         let n = cast_node(e)?;
-        self.ecj_casts.get(&start(&n)).cloned()
+        casting.casts.get(&start(&n)).cloned()
     }
 
     pub(crate) fn ecj_expect(&mut self, e: &ast::Expr, target: &Type) {
         if let Some(n) = cast_node(e.syntax()) {
-            self.ecj_expected.insert(start(&n), target.clone());
+            self.casting().expected.insert(start(&n), target.clone());
         }
     }
 
@@ -668,7 +700,7 @@ impl Attr<'_, '_> {
     ) -> bool {
         let inner = stripped(inner);
         if inner.kind() == METHOD_CALL
-            && let Some((ret, _)) = self.ecj_inferred.get(&start(&inner))
+            && let Some((ret, _)) = self.ecj_inferred_at(&inner)
         {
             match expected {
                 None => return true,
@@ -693,9 +725,12 @@ impl Attr<'_, '_> {
             return;
         }
         let pos = start(node);
+        let expected = self.ecj_take_expected(pos);
+        if !self.cx.sources.options.ecj.unnecessary_type_check {
+            return;
+        }
         let captured = self.types().mt.map(|mt| mt.capture(inner));
         let inner = captured.as_ref().unwrap_or(inner);
-        let expected = self.ecj_expected.remove(&pos);
         let outer = outermost_paren(node);
         let at = Span::new(self.cx.file, crate::unused::trimmed_range(&outer));
         let functional = crate::lambda::is_functional_expr(inner_node);
@@ -773,7 +808,7 @@ impl Attr<'_, '_> {
             }
             Context::Enclosing(n) => self.ecj_enclosing_cast(&note, &n),
         }
-        self.ecj_casts.insert(pos, note);
+        self.casting().casts.insert(pos, note);
     }
 
     pub(crate) fn ecj_illegal_cast(&mut self, node: &SyntaxNode, inner: &Type, target: &Type) {
@@ -781,7 +816,7 @@ impl Attr<'_, '_> {
             return;
         }
         let pos = start(node);
-        let Some(expected) = self.ecj_expected.remove(&pos) else {
+        let Some(expected) = self.ecj_take_expected(pos) else {
             return;
         };
         let outer = outermost_paren(node);
@@ -1056,6 +1091,10 @@ impl Attr<'_, '_> {
         args: &[Expr],
         types: &[ArgType<'_>],
     ) {
+        let casting = self.ecj_casting.as_ref();
+        if casting.is_none_or(|c| c.casts.is_empty()) {
+            return;
+        }
         if let Some(recv) = receiver
             && let Some(note) = self.ecj_cast_of(recv.syntax())
         {
@@ -1086,10 +1125,7 @@ impl Attr<'_, '_> {
                     e.kind(),
                     LAMBDA_EXPR | METHOD_REF | CONDITIONAL_EXPR | SWITCH_EXPR
                 ) || (e.kind() == METHOD_CALL
-                    && self
-                        .ecj_inferred
-                        .get(&start(e))
-                        .is_some_and(|(_, poly)| *poly))
+                    && self.ecj_inferred_at(e).is_some_and(|(_, poly)| *poly))
                     || (e.kind() == NEW_EXPR
                         && e.descendants().any(|d| {
                             d.kind() == TYPE_ARGUMENTS
@@ -1149,7 +1185,10 @@ impl Attr<'_, '_> {
             return;
         }
         if self.ecj_generic_method(base.method)
-            && (self.ecj_generic_nested.contains(&u32::from(at))
+            && (self
+                .ecj_casting
+                .as_ref()
+                .is_some_and(|c| c.generic_nested.contains(&u32::from(at)))
                 || nodes.iter().any(crate::lambda::is_functional_expr)
                 || !self.ecj_same_type_arguments(site, base, cand, &alt, &notes, types))
         {
@@ -1317,7 +1356,7 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn ecj_record_inferred(&mut self, node: &SyntaxNode, cand: &Cand, explicit: bool) {
-        if explicit {
+        if explicit || !self.cx.sources.options.ecj.unnecessary_type_check {
             return;
         }
         let Some(m) = cand.method.and_then(|m| self.model().method(m)) else {
@@ -1330,7 +1369,7 @@ impl Attr<'_, '_> {
         self.types().collect_type_vars(&m.ret, &mut vars);
         let poly = vars.iter().any(|v| m.type_params.contains(v));
         let ret = m.ret.clone();
-        self.ecj_inferred.insert(start(node), (ret, poly));
+        self.casting().inferred.insert(start(node), (ret, poly));
     }
 }
 

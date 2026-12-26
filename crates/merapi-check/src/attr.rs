@@ -229,7 +229,6 @@ pub struct Attr<'a, 'c> {
         rustc_hash::FxHashMap<(merapi_span::TextRange, merapi_syntax::SyntaxKind), bool>,
     pub forced: Option<Box<merapi_types::Instantiated>>,
     pub(crate) nested_insts: rustc_hash::FxHashMap<u32, merapi_types::Instantiated>,
-    pub(crate) ecj_generic_nested: rustc_hash::FxHashSet<u32>,
     pub(crate) resolved: Option<Vec<(u32, merapi_types::Instantiated)>>,
     pub(crate) lambda: Option<crate::lambda::LambdaCx<'c>>,
     pub(crate) ecj_super_invocation: bool,
@@ -237,10 +236,8 @@ pub struct Attr<'a, 'c> {
     pub(crate) no_static_fallback: bool,
     labeled_loop: Option<TargetId>,
     pub suppress: crate::lint::LintSet,
-    pub(crate) ecj_casts: rustc_hash::FxHashMap<TextSize, crate::ecjcast::EcjCast>,
-    pub(crate) ecj_expected: rustc_hash::FxHashMap<TextSize, Type>,
+    pub(crate) ecj_casting: Option<Box<crate::ecjcast::Casting>>,
     pub(crate) bad_arg_types: rustc_hash::FxHashMap<TextSize, Type>,
-    pub(crate) ecj_inferred: rustc_hash::FxHashMap<TextSize, (Type, bool)>,
     pub signature_types: bool,
     pub(crate) identity_new: Option<SyntaxNode>,
     pub(crate) ecj_decl_ctor: Option<(bool, Option<Span>, bool)>,
@@ -499,7 +496,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             boolean_or_numeric_cache: Default::default(),
             forced: None,
             nested_insts: Default::default(),
-            ecj_generic_nested: Default::default(),
             resolved: None,
             lambda: None,
             ecj_super_invocation: false,
@@ -507,10 +503,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             no_static_fallback: false,
             labeled_loop: None,
             suppress: cx.class_suppress,
-            ecj_casts: Default::default(),
-            ecj_expected: Default::default(),
+            ecj_casting: None,
             bad_arg_types: Default::default(),
-            ecj_inferred: Default::default(),
             signature_types: false,
             identity_new: None,
             ecj_decl_ctor: None,
@@ -1018,16 +1012,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let value = self.value(e);
         self.expected = None;
-        self.ecj_accidental_assignment(&value, e);
+        if ecj {
+            self.ecj_accidental_assignment(&value, e);
+        }
         self.boolean_value(value, e)
     }
 
     fn ecj_accidental_assignment(&mut self, value: &Expr, node: &ast::Expr) {
-        let assignment = ast::AssignExpr::cast(crate::lambda::strip_parens(node).syntax().clone());
-        if self.cx.sources.options.ecj.active
-            && !self.speculative
+        if matches!(
+            value.kind,
+            ExprKind::Assign { .. } | ExprKind::Let { .. } | ExprKind::Seq { .. }
+        ) && !self.speculative
             && value.ty == Type::Primitive(PrimitiveType::Boolean)
-            && assignment.is_some_and(|a| a.op() == Some(EQ))
+            && let ast::Expr::AssignExpr(assignment) = crate::lambda::strip_parens(node)
+            && assignment.op() == Some(EQ)
         {
             let at = Span::new(self.cx.file, crate::unused::trimmed_range(node.syntax()));
             self.diags.push(
@@ -4023,7 +4021,11 @@ pub fn attribute_with<'a>(
             attr.validate_node(&t, true);
         }
         attr.signature_types = false;
-        if ecj {
+        let annotation = |t: &Type| {
+            let class = t.class_id().and_then(|c| cx.model.complete(c).ok());
+            class.is_some_and(|c| c.flags.contains(Flags::ANNOTATION))
+        };
+        if ecj && cx.info.interfaces.iter().any(annotation) {
             let nodes: Vec<_> = match decl {
                 ast::TypeDecl::InterfaceDecl(_) => extends.iter().flat_map(|e| e.types()).collect(),
                 _ => implements.iter().flat_map(|e| e.types()).collect(),

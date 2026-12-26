@@ -961,6 +961,22 @@ struct TryFrame {
     catches: Vec<Vec<Type>>,
 }
 
+fn compared_field(e: &Expr) -> Option<(TextSize, &crate::ir::MemberRef)> {
+    match &e.kind {
+        ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => Some((e.pos, field)),
+        ExprKind::CheckCast(e)
+        | ExprKind::NullCheck(e)
+        | ExprKind::Convert { expr: e, .. }
+        | ExprKind::Box { expr: e, .. }
+        | ExprKind::Unbox { expr: e, .. }
+        | ExprKind::Let { expr: e, .. }
+        | ExprKind::Seq { then: e, .. }
+        | ExprKind::Assign { target: e, .. }
+        | ExprKind::IncDec { target: e, .. } => compared_field(e),
+        _ => None,
+    }
+}
+
 struct Collect<'a> {
     facts: &'a mut Facts,
     locals: &'a [LocalVar],
@@ -1732,6 +1748,17 @@ impl Collect<'_> {
         field.owner
     }
 
+    fn compared(&mut self, lhs: &Expr, rhs: &Expr) {
+        if let (Some(l), Some(r)) = (compared_field(lhs), compared_field(rhs))
+            && l.1.name == r.1.name
+        {
+            for (pos, field) in [l, r] {
+                let owner = self.declaring_class(field);
+                self.facts.field_owners.insert(pos, owner);
+            }
+        }
+    }
+
     fn expr(&mut self, e: &Expr) {
         if self.leak {
             self.leak_facts(e);
@@ -1748,6 +1775,9 @@ impl Collect<'_> {
             }
         }
         match &e.kind {
+            ExprKind::RefCompare { lhs, rhs, .. }
+            | ExprKind::CondAnd(lhs, rhs)
+            | ExprKind::CondOr(lhs, rhs) => self.compared(lhs, rhs),
             ExprKind::Local(id) => {
                 if self.locals.get(id.0 as usize).is_some_and(|l| !l.synthetic)
                     && let Some(l) = self.local(id.0)
@@ -1759,15 +1789,12 @@ impl Collect<'_> {
                 let shown = self.short.short_type(&expr.ty);
                 self.facts.unboxed.entry(expr.pos).or_insert(shown);
             }
-            ExprKind::StaticField { field, .. } => {
+            ExprKind::StaticField { .. } => {
                 self.facts.static_fields.insert(e.pos);
-                let owner = self.declaring_class(field);
-                self.facts.field_owners.insert(e.pos, owner);
             }
             ExprKind::Field { field, .. } => {
-                let declaring = self.declaring_class(field);
-                self.facts.field_owners.insert(e.pos, declaring);
                 if let Some(o) = self.owning {
+                    let declaring = self.declaring_class(field);
                     let name = field.name.to_string();
                     if let Some(tags) = o.field_tags(declaring, &name) {
                         self.facts.field_refs.insert(e.pos, (declaring, name, tags));
@@ -1787,9 +1814,15 @@ impl Collect<'_> {
             {
                 self.facts.string_concats.insert(e.pos);
             }
-            ExprKind::Binary { op, operand, .. } => {
+            ExprKind::Binary {
+                op,
+                operand,
+                lhs,
+                rhs,
+            } => {
                 self.facts.numeric_binaries.insert(e.pos);
                 if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+                    self.compared(lhs, rhs);
                     self.facts.primitive_compares.insert(e.pos);
                     if matches!(operand, PrimitiveType::Float | PrimitiveType::Double) {
                         self.facts.float_compares.insert(e.pos);

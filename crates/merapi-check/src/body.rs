@@ -253,15 +253,14 @@ pub fn method_with<'a>(
         ast::Member::CompactConstructorDecl(c) => crate::enter::green_name_tok(c.syntax()),
         _ => None,
     };
+    let bodiless = Flags(Flags::ABSTRACT.0 | Flags::NATIVE.0);
     let body_node = match member {
+        _ if cx.sources.options.ecj.active && minfo.flags.intersects(bodiless) => None,
         ast::Member::MethodDecl(m) => m.body(),
         ast::Member::ConstructorDecl(c) => c.body(),
         ast::Member::CompactConstructorDecl(c) => c.body(),
         _ => None,
     };
-    let bodiless = Flags(Flags::ABSTRACT.0 | Flags::NATIVE.0);
-    let body_node =
-        body_node.filter(|_| !cx.sources.options.ecj.active || !minfo.flags.intersects(bodiless));
     attr.suppress |= crate::lint::suppressions(mods.as_ref());
     if minfo.flags.contains(Flags::DEPRECATED) {
         attr.suppress |= crate::lint::DEPRECATION;

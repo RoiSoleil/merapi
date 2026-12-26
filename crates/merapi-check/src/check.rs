@@ -3761,6 +3761,11 @@ impl<'a> ClassCx<'a> {
             Span::new(self.file, TextRange::empty(pos))
         };
         if self.sources.options.ecj.active
+            && self
+                .model
+                .class_name(self.class)
+                .as_str()
+                .ends_with(minfo.name.as_str())
             && *minfo.name.as_str() == *self.types.simple_name(self.class)
             && !self
                 .sources

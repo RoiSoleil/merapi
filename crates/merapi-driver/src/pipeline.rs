@@ -1949,6 +1949,7 @@ fn attempt(
                             ]
                             .iter()
                             .any(|k| c.enabled(&problem(k))),
+                            unnecessary_type_check: c.enabled(&problem("unnecessaryTypeCheck")),
                             avoidable_generics_only: c
                                 .get(&problem("unavoidableGenericTypeProblems"))
                                 == "disabled",

@@ -8975,8 +8975,8 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn cast(&mut self, c: &ast::CastExpr) -> Expr {
         let e = self.cast_expr(c);
-        if !self.ecj_expected.is_empty() {
-            self.ecj_expected.remove(&start(c.syntax()));
+        if self.ecj_casting.is_some() {
+            self.ecj_take_expected(start(c.syntax()));
         }
         e
     }
@@ -9318,7 +9318,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let hidden_cast_type = self.syms().ecj
             && (self.inaccessible_member_class(&target).is_some()
                 || self.inaccessible_member_class(&v.ty).is_some());
-        let forced = self.types().is_raw(&v.ty) && self.ecj_forced_to_be_raw(&v, inner.syntax());
+        let forced = self.ecj_forced_to_be_raw(&v, inner.syntax()) && self.types().is_raw(&v.ty);
         if !hidden_cast_type
             && !forced
             && v.ty.is_reference()
@@ -9498,7 +9498,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         self.ecj_walk_cast(&v.ty, &target, node);
-        self.ecj_unnecessary_instanceof(&v.ty, &target, ecj_instanceof_range(node));
+        if self.cx.sources.options.ecj.unnecessary_type_check {
+            self.ecj_unnecessary_instanceof(&v.ty, &target, ecj_instanceof_range(node));
+        }
         if (v.ty.is_primitive() || target.is_primitive()) && self.primitive_patterns_removed() {
             if v.ty.is_primitive() {
                 let at = self.span_of(e.syntax());

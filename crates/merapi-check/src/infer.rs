@@ -2173,7 +2173,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 v.insert(i.clone());
                 installed.push(*k);
                 if generic {
-                    self.ecj_generic_nested.insert(*k);
+                    self.casting().generic_nested.insert(*k);
                 }
             }
         }
@@ -2181,7 +2181,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         for k in installed {
             self.nested_insts.remove(&k);
             if generic {
-                self.ecj_generic_nested.remove(&k);
+                self.casting().generic_nested.remove(&k);
             }
         }
     }
