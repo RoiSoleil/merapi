@@ -1006,6 +1006,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.types().is_castable(&expr_ty, &target)
         };
         if !failed && !castable {
+            if self.permitted_misses(&expr_ty, &target, pos, node) {
+                return Expr::error(pos);
+            }
             if self.cx.sources.options.ecj.active {
                 let at = Span::new(self.cx.file, crate::expr::ecj_instanceof_range(node));
                 let args = [

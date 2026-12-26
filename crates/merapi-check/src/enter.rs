@@ -15716,12 +15716,19 @@ pub(crate) fn missing_class_file(model: &Model, class: ClassId, at: Span) -> Dia
     let module = model.class_module(class);
     let error = |flat: &str| {
         let full = flat.replace('/', ".");
-        let simple = full.rsplit(['.', '$']).next().unwrap_or(&full).to_string();
+        let anonymous = full
+            .rsplit('$')
+            .next()
+            .is_some_and(|tail| tail != full && tail.bytes().all(|b| b.is_ascii_digit()));
+        let (simple, shown) = match anonymous {
+            true => (full.rsplit('.').next(), full.clone()),
+            false => (full.rsplit(['.', '$']).next(), full.replace('$', ".")),
+        };
         Diagnostic::error(messages::CANT_ACCESS_MISSING_OUTER)
-            .arg(simple)
+            .arg(simple.unwrap_or(&full).to_string())
             .arg("")
             .arg(format!("class file for {full} not found"))
-            .arg(full.replace('$', "."))
+            .arg(shown)
             .arg(format!("(compiler.misc.class.file.not.found: {full})"))
             .arg(flat.to_string())
             .arg(flat.to_string())

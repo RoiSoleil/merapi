@@ -9340,6 +9340,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             (s, t) => self.types().is_castable(s, t) || syms.ecj && self.ecj_class_cast_ok(t, s),
         };
         if !ok {
+            if self.permitted_misses(&v.ty, &target, pos, node) {
+                return Expr::error(pos);
+            }
             let at = self.span_of(inner.syntax());
             let args = if self.cx.sources.options.ecj.active {
                 let captured = self.ecj_direct_capture(&v.ty);
@@ -9797,6 +9800,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         if !v.ty.is_reference() || !self.types().is_castable(&v.ty, &target) {
+            if self.permitted_misses(&v.ty, &target, pos, node) {
+                return Expr::error(pos);
+            }
             if self.cx.sources.options.ecj.active {
                 let at = Span::new(self.cx.file, ecj_instanceof_range(node));
                 let args = [
@@ -10483,6 +10489,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         && !(self.cx.sources.options.ecj.active
                             && self.ecj_comparable(&lhs.ty, &rhs.ty))
                     {
+                        if self.permitted_misses(&lhs.ty, &rhs.ty, pos, node) {
+                            return Expr::error(pos);
+                        }
                         let at = if self.cx.sources.options.ecj.active {
                             let mut outer = node.clone();
                             while let Some(p) = outer.parent().filter(|p| p.kind() == PAREN_EXPR) {

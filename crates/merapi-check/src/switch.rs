@@ -948,7 +948,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 if primary.is_primitive() && primary != seltype {
                                     self.check_preview_primitive(p.syntax());
                                 }
-                                let _ = self.castable_pattern(pat_at, &seltype, &primary);
+                                let missing = !self.types().is_castable(&seltype, &primary)
+                                    && self.permitted_misses(&seltype, &primary, start(node), node);
+                                if !missing {
+                                    let _ = self.castable_pattern(pat_at, &seltype, &primary);
+                                }
                             }
                             lb.when_true = bindings;
                             if guard_bindings.is_none()

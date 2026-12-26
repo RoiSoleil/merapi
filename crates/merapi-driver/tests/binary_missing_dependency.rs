@@ -708,3 +708,57 @@ fn uses_of_a_class_without_its_supertype_like_ecj() {
         assert_eq!(output.status.success(), expected.is_empty(), "{source}");
     }
 }
+
+#[test]
+fn casts_of_a_sealed_binary_class_read_its_permitted_classes() {
+    let uses = [
+        "Object m(En v) { return (K) v; }",
+        "Object m(K v) { return (En) v; }",
+        "boolean m(En v, K w) { return v == w; }",
+        "boolean m(En v) { return v instanceof K; }",
+        "boolean m(En v) { return v instanceof K k; }",
+        "Object m(S v) { return (K) v; }",
+        "<T extends En> Object m(T v) { return (K) v; }",
+        "Object m(En v) { return (Runnable) v; }",
+        "Object m(En v) { return (S) v; }",
+        "void m(En v) { switch (v) { case K k: break; case Runnable r: break; default: } }",
+    ];
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 17) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "old/K.java", "public interface K { }\n");
+        write(
+            root,
+            "old/S.java",
+            "public sealed interface S permits En, P { }\n",
+        );
+        write(
+            root,
+            "old/P.java",
+            "public final class P implements S { }\n",
+        );
+        write(
+            root,
+            "old/En.java",
+            "public enum En implements S { A { }, B }\n",
+        );
+        let sources = ["old/K.java", "old/S.java", "old/P.java", "old/En.java"];
+        let output = run(javac(jdk).args(["-d", "lib"]).args(sources), root);
+        assert!(output.status.success(), "{}", stderr(&output));
+        std::fs::remove_file(root.join("lib/En$1.class")).unwrap();
+        let count = uses.len() - usize::from(jdk.feature < 21);
+        for (index, text) in uses[..count].iter().enumerate() {
+            let file = format!("Use{index}.java");
+            write(root, &file, &format!("class Use{index} {{ {text} }}\n"));
+            let args = ["-XDrawDiagnostics", "-cp", "lib", "-d", "out", &file];
+            let expected = run(javac(jdk).args(args), root);
+            let actual = run(merapi(jdk).args(args), root);
+            assert_eq!(
+                (actual.status.code(), stderr(&actual)),
+                (expected.status.code(), stderr(&expected)),
+                "{text} {}",
+                jdk.feature
+            );
+        }
+    }
+}

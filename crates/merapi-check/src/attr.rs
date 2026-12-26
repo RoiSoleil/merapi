@@ -3045,6 +3045,24 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     #[cold]
     #[inline(never)]
+    pub(crate) fn permitted_misses(
+        &mut self,
+        from: &Type,
+        to: &Type,
+        pos: TextSize,
+        node: &SyntaxNode,
+    ) -> bool {
+        let types = self.types().mt.filter(|_| !self.syms().ecj);
+        let missing = types.and_then(|types| types.missing_permitted(from, to));
+        let missing = missing.filter(|&class| !self.cx.sources.is_unresolved_name(class));
+        if let Some(class) = missing {
+            self.push_missing(class, self.span_at(pos, node), self.diags.len());
+        }
+        missing.is_some()
+    }
+
+    #[cold]
+    #[inline(never)]
     pub(crate) fn operand_misses(&mut self, operands: &[&Type], pos: TextSize) -> bool {
         let mut walked = operands.iter();
         let Some(class) = walked.find_map(|t| self.walks_missing(t, &Type::Null)) else {

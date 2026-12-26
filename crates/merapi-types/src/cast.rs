@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use merapi_model::{
@@ -14,6 +14,7 @@ const DISJOINT_PAIRS_SEEN_SINCE: u32 = 22;
 const DISJOINT_CLASSES_SINCE: u32 = 24;
 
 thread_local! {
+    static MISSING_PERMITTED: Cell<Option<ClassId>> = const { Cell::new(None) };
     static DISJOINT_CACHE: RefCell<Vec<(Type, Type)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -106,17 +107,26 @@ impl Types<'_> {
                 let mut seen = FxHashSet::default();
                 return !self.are_disjoint_types(t, s, &mut seen);
             }
-            return self.sealed_overlap(tc.class, sc.class);
+            return self.sealed_overlap(tc.class, sc.class).unwrap_or(false);
         }
         result
     }
 
-    fn sealed_overlap(&self, t: ClassId, s: ClassId) -> bool {
+    fn sealed_overlap(&self, t: ClassId, s: ClassId) -> Result<bool, ClassId> {
         let mut seen = FxHashSet::default();
-        !match self.javac < DISJOINT_CLASSES_SINCE {
+        let disjoint = match self.javac < DISJOINT_CLASSES_SINCE {
             true => self.were_disjoint_classes(t, s, &mut seen),
             false => self.are_disjoint_classes(t, s, &mut seen),
-        }
+        };
+        disjoint.map(|disjoint| !disjoint).inspect_err(|&missing| {
+            MISSING_PERMITTED.set(Some(missing));
+        })
+    }
+
+    pub fn missing_permitted(&self, t: &Type, s: &Type) -> Option<ClassId> {
+        MISSING_PERMITTED.set(None);
+        self.is_castable(t, s, &mut Warner::new());
+        MISSING_PERMITTED.take()
     }
 
     pub fn skip_type_vars(&self, t: &Type) -> Type {
@@ -365,9 +375,9 @@ impl Types<'_> {
         ts: ClassId,
         ss: ClassId,
         seen: &mut FxHashSet<(ClassId, ClassId)>,
-    ) -> bool {
+    ) -> Result<bool, ClassId> {
         if !seen.insert((ts, ss)) {
-            return false;
+            return Ok(false);
         }
         let ti = self.is_interface(ts);
         let si = self.is_interface(ss);
@@ -377,7 +387,7 @@ impl Types<'_> {
             if !sub(csym, isym) {
                 let cflags = self.class_flags(csym);
                 if cflags.contains(Flags::FINAL) {
-                    return true;
+                    return Ok(true);
                 } else if cflags.contains(Flags::SEALED) {
                     return self
                         .all_disjoint(csym, cflags, |p| self.are_disjoint_classes(isym, p, seen));
@@ -388,7 +398,7 @@ impl Types<'_> {
                 }
             }
         } else if !ti {
-            return !sub(ss, ts) && !sub(ts, ss);
+            return Ok(!sub(ss, ts) && !sub(ts, ss));
         } else if !sub(ts, ss) && !sub(ss, ts) {
             if self.class_flags(ts).contains(Flags::SEALED) {
                 return self.all_disjoint(ts, Flags(0), |p| self.are_disjoint_classes(ss, p, seen));
@@ -396,7 +406,7 @@ impl Types<'_> {
                 return self.all_disjoint(ss, Flags(0), |p| self.are_disjoint_classes(ts, p, seen));
             }
         }
-        false
+        Ok(false)
     }
 
     fn were_disjoint_classes(
@@ -404,9 +414,9 @@ impl Types<'_> {
         ts: ClassId,
         ss: ClassId,
         seen: &mut FxHashSet<(ClassId, ClassId)>,
-    ) -> bool {
+    ) -> Result<bool, ClassId> {
         if !seen.insert((ts, ss)) {
-            return false;
+            return Ok(false);
         }
         let disjoint = self.were_disjoint_unseen(ts, ss, seen);
         if self.javac < DISJOINT_PAIRS_SEEN_SINCE {
@@ -420,25 +430,25 @@ impl Types<'_> {
         ts: ClassId,
         ss: ClassId,
         seen: &mut FxHashSet<(ClassId, ClassId)>,
-    ) -> bool {
+    ) -> Result<bool, ClassId> {
         let ti = self.is_interface(ts);
         let si = self.is_interface(ss);
         if self.is_subclass(ts, ss) || ti == si && self.is_subclass(ss, ts) {
-            return false;
+            return Ok(false);
         }
         if ti && !si {
             return self.were_disjoint_classes(ss, ts, seen);
         }
         let tflags = self.class_flags(ts);
         if !ti && tflags.contains(Flags::FINAL) {
-            return true;
+            return Ok(true);
         }
         let (sealed, flags, other) = match tflags.contains(Flags::SEALED) {
             true => (ts, tflags, ss),
             false => (ss, self.class_flags(ss), ts),
         };
         if !flags.contains(Flags::SEALED) {
-            return false;
+            return Ok(false);
         }
         self.all_disjoint(sealed, flags, |p| {
             self.were_disjoint_classes(p, other, seen)
@@ -449,9 +459,17 @@ impl Types<'_> {
         &self,
         sealed: ClassId,
         flags: Flags,
-        mut disjoint: impl FnMut(ClassId) -> bool,
-    ) -> bool {
-        flags.contains(Flags::ENUM) || self.permitted(sealed).into_iter().all(&mut disjoint)
+        mut disjoint: impl FnMut(ClassId) -> Result<bool, ClassId>,
+    ) -> Result<bool, ClassId> {
+        for p in self.permitted(sealed) {
+            if self.model.is_missing(p) {
+                return Err(p);
+            }
+            if !flags.contains(Flags::ENUM) && !disjoint(p)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn are_disjoint_types(&self, ts: &Type, ss: &Type, seen: &mut FxHashSet<(Type, Type)>) -> bool {
