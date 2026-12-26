@@ -1228,16 +1228,15 @@ impl Attr<'_, '_> {
         }
         if !missing_type_problem {
             let warned = crate::ecj_deprecation::flagged(flags);
-            let component = self.cx.sources.class_index(field.class).is_some()
-                && !flags.contains(merapi_model::Flags::STATIC)
-                && self
-                    .model()
-                    .complete(field.class)
-                    .is_ok_and(|i| i.flags.contains(merapi_model::Flags::RECORD));
-            let restriction = match component {
-                true => None,
-                false => self.ecj_restriction(field.class),
+            let component = || {
+                self.cx.sources.class_index(field.class).is_some()
+                    && !flags.contains(merapi_model::Flags::STATIC)
+                    && self
+                        .model()
+                        .complete(field.class)
+                        .is_ok_and(|i| i.flags.contains(merapi_model::Flags::RECORD))
             };
+            let restriction = self.ecj_restriction(field.class).filter(|_| !component());
             if (warned || restriction.is_some()) && self.syms().ecj {
                 let selected = site;
                 let site = receiver.as_ref().map(|r| r.ty.clone());
