@@ -124,3 +124,40 @@ class Square implements Shape {
 ";
     compare(source, &["-Xlint:overloads"]);
 }
+
+#[test]
+fn unused_resources_in_loops_are_reported_on_each_pass() {
+    let source = "import java.io.*;
+
+class Main {
+    static Reader open() { return null; }
+
+    void assigned() throws IOException {
+        int c;
+        while ((c = System.in.read()) != -1) {
+            try (Reader first = open(); Reader second = open()) { c++; }
+        }
+    }
+
+    void nested() throws IOException {
+        int a;
+        int b;
+        do {
+            for (;;) {
+                try (Reader inner = open()) { b = 1; }
+                if (b > 0) break;
+            }
+            try (Reader outer = open()) { a = b; }
+        } while (a > 0);
+    }
+
+    void once(int c) throws IOException {
+        while (c > 0) {
+            try (Reader r = open()) { c--; }
+        }
+        try (Reader last = open()) { }
+    }
+}
+";
+    compare(source, &["-Xlint:try"]);
+}

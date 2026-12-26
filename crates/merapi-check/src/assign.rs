@@ -149,6 +149,7 @@ struct Assign<'u> {
     in_guard: usize,
     loop_floor: usize,
     loop_finals: Vec<LoopFinal>,
+    resource_scans: Vec<TextSize>,
     ecj: bool,
     null_fields: Option<&'u NullFields>,
     missing_default: bool,
@@ -1485,6 +1486,8 @@ impl<'u> Assign<'u> {
             }
         }
         self.block(&t.body);
+        let declared = t.resources.iter().filter(|r| r.declared);
+        self.resource_scans.extend(declared.map(|r| r.pos));
         self.uninits_try.and_set(&self.uninits);
         let mut inits_end = self.inits.clone();
         let mut uninits_end = self.uninits.clone();
@@ -1661,6 +1664,7 @@ type AssignResult = (
     FxHashSet<(usize, LocalId)>,
     Vec<ClearEvent>,
     Vec<CaptureEvent>,
+    Vec<TextSize>,
 );
 
 pub fn assign(
@@ -1704,6 +1708,7 @@ pub fn assign(
         in_guard: 0,
         loop_floor: 0,
         loop_finals: Vec::new(),
+        resource_scans: Vec::new(),
         ecj,
         null_fields,
         missing_default: false,
@@ -1766,5 +1771,6 @@ pub fn assign(
         a.not_effectively_final,
         a.clear_events,
         a.capture_events,
+        a.resource_scans,
     )
 }

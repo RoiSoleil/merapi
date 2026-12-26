@@ -766,8 +766,11 @@ pub fn flow_nest(
             missing_default_ignored: null
                 .is_some_and(|(_, env)| env.options.missing_default_ignored),
         });
-        let (assign, not_effectively_final, clear_events, capture_events) =
+        let (assign, not_effectively_final, clear_events, capture_events, resource_scans) =
             crate::assign::assign(unit, f, &anon_reads, types.syms.ecj, null_fields.as_ref());
+        if !types.syms.ecj {
+            repeat_unused_resources(&mut diagnostics, &resource_scans);
+        }
         diagnostics.extend(assign);
         f.not_effectively_final = not_effectively_final;
         f.clear_events = clear_events;
@@ -781,6 +784,26 @@ pub fn flow_nest(
         diagnostics.extend(crate::capture::capture(unit, types, f));
     }
     diagnostics
+}
+
+fn repeat_unused_resources(diagnostics: &mut Vec<Diagnostic>, scans: &[TextSize]) {
+    if scans.len() < 2 {
+        return;
+    }
+    let seen: rustc_hash::FxHashSet<TextSize> = scans.iter().copied().collect();
+    if seen.len() == scans.len() {
+        return;
+    }
+    let start = |d: &Diagnostic| d.primary.as_ref().map(|l| l.span.range.start());
+    let unused = |d: &Diagnostic| {
+        d.key == lm::TRY_RESOURCE_NOT_REFERENCED && start(d).is_some_and(|pos| seen.contains(&pos))
+    };
+    let Some(first) = diagnostics.iter().position(unused) else {
+        return;
+    };
+    let warned: Vec<Diagnostic> = diagnostics.extract_if(.., |d| unused(d)).collect();
+    let warned_at = |pos: &TextSize| warned.iter().find(|d| start(d) == Some(*pos)).cloned();
+    diagnostics.splice(first..first, scans.iter().filter_map(warned_at));
 }
 
 fn split_top(s: &str) -> Vec<&str> {
