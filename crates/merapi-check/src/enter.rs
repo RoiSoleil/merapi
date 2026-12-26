@@ -892,6 +892,7 @@ pub fn member_modifiers(mods: Option<&ast::Modifiers>) -> (Flags, SealedModifier
 }
 
 const PERMITS_ACCESS_SINCE: u32 = 24;
+const PERMITS_SORTED_SINCE: u32 = 21;
 const PERMITS_ACCESS_SOURCE: u32 = 19;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2920,6 +2921,7 @@ impl Sources {
                 || other.file != class.file
                 || !other.supported
                 || !matches!(other.kind, NestKind::Top | NestKind::Member)
+                    && !self.permits_local_enum(index, j)
             {
                 continue;
             }
@@ -2981,7 +2983,34 @@ impl Sources {
                 out.push(other.id);
             }
         }
+        if !self.options.ecj.active && self.options.javac < PERMITS_SORTED_SINCE {
+            out.sort_by_key(|&c| {
+                let local = |i: usize| self.classes()[i].kind == NestKind::Local;
+                self.class_index(c).is_some_and(local)
+            });
+        }
         (out, complete)
+    }
+
+    fn permits_local_enum(&self, sealed: usize, local: usize) -> bool {
+        let class = &self.classes()[local];
+        !self.options.ecj.active
+            && class.node.kind == ENUM_DECL
+            && class.kind == NestKind::Local
+            && self.top_start(local) <= self.top_start(sealed)
+    }
+
+    fn top_start(&self, mut index: usize) -> TextSize {
+        while let Some(outer) = self.classes()[index].outer {
+            index = outer;
+        }
+        self.classes()[index].node.range.start()
+    }
+
+    pub(crate) fn enters_after(&self, sealed: usize, permitted: ClassId) -> bool {
+        let start = |i: usize| self.classes()[i].node.range.start();
+        self.class_index(permitted)
+            .is_some_and(|i| self.classes()[i].kind == NestKind::Local && start(i) > start(sealed))
     }
 
     pub fn is_enum(&self, index: usize) -> bool {
@@ -5071,6 +5100,8 @@ impl Sources {
                 if self.options.ecj.active
                     && !want_interface
                     && !cycle_ref
+                    && let Some(i) = self.class_index(id)
+                    && self.classes()[i].node.kind == RECORD_DECL
                 {
                     d.push(
                         Diagnostic::error(messages::ECJ_CANNOT_EXTEND_RECORD)
@@ -5100,8 +5131,6 @@ impl Sources {
                 } else if self.options.ecj.active
                     && !cycle_ref
                     && crate::sealed::has_direct_wildcard(ty)
-                    && let Some(i) = self.class_index(id)
-                    && self.classes()[i].node.kind == RECORD_DECL
                 {
                     let short = crate::unused::Short(model).short_type(ty);
                     let short = if short == class.simple_name.as_str() {

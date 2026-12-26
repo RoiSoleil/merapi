@@ -224,6 +224,7 @@ basic/local-class-member-type-scope
 basic/local-class-names-skip-earlier-files
 basic/local-class-names-skip-later-files
 basic/local-class-names-skip-same-file
+basic/local-enum-permitted
 basic/local-type-generic-signatures
 basic/logic
 basic/lvti-nested-super-wildcard
@@ -1015,6 +1016,7 @@ errors/local-class-annotation-scope
 errors/local-class-member-type-scope
 errors/local-class-names-skip-explicit-classes
 errors/local-class-static-instantiation
+errors/local-enum-permitted-order
 errors/local-interface-source-15
 errors/local-modifiers
 errors/local-variable-modifiers
