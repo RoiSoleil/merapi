@@ -488,7 +488,7 @@ impl Attr<'_, '_> {
                 false => at,
             };
             let kind = if ctor { "constructor" } else { "method" };
-            let owner_kind = self.types().kind_name(cand.owner).to_string();
+            let owner_kind = self.types().javac_kind_name(cand.owner).to_string();
             let owner = self.types().class_symbol(cand.owner);
             self.warn_where(
                 "unchecked",
@@ -554,7 +554,7 @@ impl Attr<'_, '_> {
                 false => at,
             };
             let kind = if ctor { "constructor" } else { "method" };
-            let owner_kind = self.types().kind_name(cand.owner).to_string();
+            let owner_kind = self.types().javac_kind_name(cand.owner).to_string();
             let owner = self.types().class_symbol(cand.owner);
             self.warn_where(
                 "unchecked",

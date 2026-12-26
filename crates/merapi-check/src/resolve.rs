@@ -4827,7 +4827,7 @@ impl Attr<'_, '_> {
             let refs: Vec<&Cand> = cands.iter().collect();
             let arg_tys: Vec<Type> = args.iter().map(|a| a.ty.clone()).collect();
             let c = &cands[Self::ecj_best_guess(&refs, &arg_tys)];
-            let kind = self.types().kind_name(c.owner).to_string();
+            let kind = self.types().javac_kind_name(c.owner).to_string();
             let (owner_shown, required, found) =
                 self.ecj_inapplicable_texts(c.owner, &c.params, c.varargs, args, None);
             self.error(

@@ -924,6 +924,13 @@ impl<'a> Types<'a> {
         }
     }
 
+    pub fn javac_kind_name(&self, class: ClassId) -> &'static str {
+        match self.syms.ecj {
+            true => self.kind_name(class),
+            false => self.symbol_kind_name(class),
+        }
+    }
+
     pub fn symbol_kind_name(&self, class: ClassId) -> &'static str {
         match self.model.complete(class).map(|i| i.flags) {
             Ok(f) if f.contains(Flags::ENUM) => "enum",

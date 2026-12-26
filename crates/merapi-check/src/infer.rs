@@ -3001,7 +3001,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let refs: Vec<&Cand> = failing.iter().map(|(c, _)| c).collect();
             let arg_tys: Vec<Type> = ecj_exprs.iter().map(|a| a.ty.clone()).collect();
             let c = refs[Self::ecj_best_guess(&refs, &arg_tys)];
-            let owner_kind = self.types().kind_name(c.owner).to_string();
+            let owner_kind = self.types().javac_kind_name(c.owner).to_string();
             let shown_params = c.unerased_params.as_deref().unwrap_or(&c.params);
             let (owner_shown, required, found) = self.ecj_inapplicable_texts(
                 c.owner,

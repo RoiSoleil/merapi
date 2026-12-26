@@ -3222,7 +3222,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             )
         });
         let kind = if ctor { "constructor" } else { "method" };
-        let owner_kind = self.types().kind_name(m.class).to_string();
+        let owner_kind = self.types().javac_kind_name(m.class).to_string();
         let owner = self.types().class_symbol(m.class);
         self.warn(
             "unchecked",
