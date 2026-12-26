@@ -1,0 +1,118 @@
+true
+----------
+1. WARNING in A.java (at line 5)
+	if (o instanceof int j) return j;
+	    ^^^^^^^^^^^^^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+2. WARNING in A.java (at line 5)
+	if (o instanceof int j) return j;
+	                 ^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+3. WARNING in A.java (at line 6)
+	if (i instanceof byte k) return k;
+	    ^^^^^^^^^^^^^^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+4. WARNING in A.java (at line 6)
+	if (i instanceof byte k) return k;
+	                 ^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+5. WARNING in A.java (at line 8)
+	if (o instanceof int) return 2;
+	    ^^^^^^^^^^^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+6. WARNING in A.java (at line 9)
+	if (o instanceof R(long x, long y, int z)) return z;
+	                   ^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+7. WARNING in A.java (at line 9)
+	if (o instanceof R(long x, long y, int z)) return z;
+	                        ^
+The value of the local variable x is not used
+----------
+8. WARNING in A.java (at line 9)
+	if (o instanceof R(long x, long y, int z)) return z;
+	                           ^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+9. WARNING in A.java (at line 9)
+	if (o instanceof R(long x, long y, int z)) return z;
+	                                ^
+The value of the local variable y is not used
+----------
+10. WARNING in A.java (at line 9)
+	if (o instanceof R(long x, long y, int z)) return z;
+	                                   ^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+11. WARNING in A.java (at line 10)
+	if (o instanceof R(var x, var y, var z)) return x;
+	                          ^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+12. WARNING in A.java (at line 10)
+	if (o instanceof R(var x, var y, var z)) return x;
+	                              ^
+The value of the local variable y is not used
+----------
+13. WARNING in A.java (at line 10)
+	if (o instanceof R(var x, var y, var z)) return x;
+	                                     ^
+The value of the local variable z is not used
+----------
+14. WARNING in A.java (at line 11)
+	switch (l) { case 1L, 2L: break; case long z: hashCode(); }
+	             ^^^^^^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+15. WARNING in A.java (at line 11)
+	switch (l) { case 1L, 2L: break; case long z: hashCode(); }
+	             ^^^^^^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+16. WARNING in A.java (at line 11)
+	switch (l) { case 1L, 2L: break; case long z: hashCode(); }
+	                                      ^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+17. WARNING in A.java (at line 11)
+	switch (l) { case 1L, 2L: break; case long z: hashCode(); }
+	                                           ^
+The value of the local variable z is not used
+----------
+18. WARNING in A.java (at line 12)
+	switch (b) { case true: break; case false: break; }
+	        ^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+19. WARNING in A.java (at line 12)
+	switch (b) { case true: break; case false: break; }
+	             ^^^^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+20. WARNING in A.java (at line 12)
+	switch (b) { case true: break; case false: break; }
+	                               ^^^^^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+21. WARNING in A.java (at line 13)
+	switch (d) { case 1.0: break; default: }
+	        ^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+22. WARNING in A.java (at line 13)
+	switch (d) { case 1.0: break; default: }
+	             ^^^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+23. WARNING in A.java (at line 14)
+	return switch (i) { case byte c -> c; case int e -> e; };
+	                         ^^^^^^
+You are using a preview language feature that may or may not be supported in a future release
+----------
+23 problems (23 warnings)

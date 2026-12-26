@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use merapi_model::{ClassId, PrimitiveType, Type};
-use merapi_span::{Span, Symbol, TextSize};
+use merapi_span::{Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
@@ -599,6 +599,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.error(messages::SELECTOR_TYPE_NOT_ALLOWED, at, &[shown]);
                 }
                 return SelKind::Error;
+            }
+            if let Some(node) = sel_node {
+                let range = || crate::unused::trimmed_range(node);
+                self.ecj_preview_conversion(&selector.ty, &selector.ty, range);
             }
             if self.syms().ecj && !self.cx.preview {
                 if let Some(at) = sel_node.map(|n| self.span_of(n)) {
@@ -1574,6 +1578,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         let same = matches!(cty, Type::Primitive(p) if Some(p) == unboxed_sel);
         if lfdb && (same || !self.cx.sources.options.ecj.active) {
             self.check_preview_primitive(e.syntax());
+            let label = e.syntax().ancestors().find_map(ast::SwitchLabel::cast);
+            if let Some(label) = label {
+                self.ecj_preview_conversion(&cty, seltype, || {
+                    let start = crate::unused::trimmed_range(label.syntax()).start();
+                    let labels = label.syntax().children().last();
+                    let end = labels.map_or(start, |l| crate::unused::trimmed_range(&l).end());
+                    TextRange::new(start, end)
+                });
+            }
         }
         let ecj_string = self.cx.sources.options.ecj.active
             && !string_switch

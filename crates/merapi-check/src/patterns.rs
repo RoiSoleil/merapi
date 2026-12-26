@@ -1,5 +1,6 @@
+use merapi_diag::Diagnostic;
 use merapi_model::{ClassId, Flags, PrimitiveType, Type};
-use merapi_span::{Span, Symbol, TextSize};
+use merapi_span::{Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
@@ -958,6 +959,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(ExprKind::Error, bool_ty, pos);
         }
         let pattern = self.pattern(pat, &expr_ty);
+        if !v.is_error() && !matches!(pattern.ty, Type::Error) {
+            let range = || crate::expr::ecj_instanceof_range(node);
+            self.ecj_preview_conversion(&pattern.ty, &expr_ty, range);
+        }
         let bindings = std::mem::take(&mut self.pattern_bindings);
         let rejected = pattern.ty.is_primitive() && removed;
         if rejected {
@@ -1281,6 +1286,25 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn ecj_preview_conversion(
+        &mut self,
+        to: &Type,
+        from: &Type,
+        range: impl FnOnce() -> TextRange,
+    ) {
+        let int = |t: &Type| matches!(t, Type::Primitive(PrimitiveType::Int));
+        if self.syms().ecj
+            && self.cx.preview
+            && !self.speculative
+            && (to.is_primitive() || from.is_primitive())
+            && !(int(to) && int(from))
+        {
+            let at = Span::new(self.cx.file, range());
+            let key = crate::ecj_messages::PREVIEW_FEATURE_USED;
+            self.diags.push(Diagnostic::warning(key).at(at));
+        }
+    }
+
     pub(crate) fn pattern(&mut self, p: &ast::Pattern, target: &Type) -> Pattern {
         self.pattern_bindings.clear();
         self.pattern_inner(p, target, true)
@@ -1325,6 +1349,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     None => (Type::Error, Vec::new(), 0),
                 };
+                if !matches!(ty, Type::Error) && !matches!(target, Type::Error) {
+                    let range = || crate::unused::trimmed_range(node);
+                    self.ecj_preview_conversion(&ty, target, range);
+                }
                 if ty.is_primitive()
                     && !self.primitive_patterns_removed()
                     && top

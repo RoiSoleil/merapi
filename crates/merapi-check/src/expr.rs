@@ -9628,6 +9628,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         self.ecj_walk_cast(&v.ty, &target, node);
+        self.ecj_preview_conversion(&target, &v.ty, || ecj_instanceof_range(node));
         if self.cx.sources.options.ecj.unnecessary_type_check {
             self.ecj_unnecessary_instanceof(&v.ty, &target, ecj_instanceof_range(node));
         }
