@@ -1,0 +1,18 @@
+true
+----------
+1. WARNING in A.java (at line 10)
+	void m(Resource<String> r) { filter = (Filter<String, A<String>, Resource<String>>) r; }
+	                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Resource<String> to Filter<String,A<String>,Resource<String>>
+----------
+2. WARNING in A.java (at line 12)
+	<Q> Filter<Q, A<Q>, Resource<Q>> n(Resource<Q> r) { return (Filter<Q, A<Q>, Resource<Q>>) r; }
+	                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Resource<Q> to Filter<Q,A<Q>,Resource<Q>>
+----------
+3. WARNING in A.java (at line 16)
+	Filter<String, A<String>, Resource<String>>[] p(Resource<String>[] r) { return (Filter<String, A<String>, Resource<String>>[]) r; }
+	                                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Resource<String>[] to Filter<String,A<String>,Resource<String>>[]
+----------
+3 problems (3 warnings)

@@ -1801,6 +1801,18 @@ impl Attr<'_, '_> {
             && !self.types().is_reifiable(cast)
     }
 
+    pub(crate) fn ecj_unsafe_unrelated(&self, expr: &Type, cast: &Type) -> bool {
+        if let (Type::Array(e), Type::Array(c)) = (expr, cast) {
+            return self.ecj_unsafe_unrelated(e, c);
+        }
+        let types = self.types();
+        self.syms().ecj
+            && matches!((expr, cast), (Type::Class(e), Type::Class(c))
+                if types.as_super(expr, c.class).is_none()
+                    && types.as_super(cast, e.class).is_none())
+            && !types.is_reifiable(cast)
+    }
+
     pub(crate) fn ecj_enclosing_distinct(&self, cast: &Type, expr: &Type) -> bool {
         let types = self.types();
         let (Type::Class(c), Type::Class(e), Some(mt)) = (cast, expr, types.mt) else {

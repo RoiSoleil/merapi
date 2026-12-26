@@ -872,7 +872,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             crate::generics::Conversion::Unchecked if self.ecj_array_from_interface(s, t) => {
                 crate::generics::Conversion::Ok
             }
-            crate::generics::Conversion::Ok if self.ecj_unsafe_from_variable(s, t) => {
+            crate::generics::Conversion::Ok
+                if self.ecj_unsafe_from_variable(s, t) || self.ecj_unsafe_unrelated(s, t) =>
+            {
                 crate::generics::Conversion::Unchecked
             }
             _ => found,
