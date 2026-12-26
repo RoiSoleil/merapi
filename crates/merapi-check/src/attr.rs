@@ -1036,6 +1036,24 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_annotation_superinterfaces(&mut self, nodes: &[ast::Type]) {
+        let interfaces = &self.cx.info.interfaces;
+        if interfaces.len() != nodes.len() {
+            return;
+        }
+        for (ty, node) in interfaces.iter().zip(nodes) {
+            let class = ty.class_id().and_then(|c| self.model().complete(c).ok());
+            if class.is_some_and(|c| c.flags.contains(Flags::ANNOTATION)) {
+                let at = Span::new(self.cx.file, crate::unused::trimmed_range(node.syntax()));
+                self.diags.push(
+                    Diagnostic::warning(crate::ecj_messages::ANNOTATION_AS_SUPERINTERFACE)
+                        .arg(self.ecj_short_type(ty))
+                        .arg(self.types().simple_name(self.cx.class))
+                        .at(at),
+                );
+            }
+        }
+    }
 
 
     pub fn boolean_value(&mut self, value: Expr, node: &ast::Expr) -> Expr {
@@ -3935,6 +3953,13 @@ pub fn attribute_with<'a>(
             attr.validate_node(&t, true);
         }
         attr.signature_types = false;
+        if ecj {
+            let nodes: Vec<_> = match decl {
+                ast::TypeDecl::InterfaceDecl(_) => extends.iter().flat_map(|e| e.types()).collect(),
+                _ => implements.iter().flat_map(|e| e.types()).collect(),
+            };
+            attr.ecj_annotation_superinterfaces(&nodes);
+        }
         if ecj && let ast::TypeDecl::RecordDecl(d) = decl {
             for component in d.header().iter().flat_map(|h| h.components()) {
                 let Some(ty) = component.ty() else {

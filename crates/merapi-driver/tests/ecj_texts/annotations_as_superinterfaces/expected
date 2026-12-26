@@ -1,0 +1,13 @@
+true
+----------
+1. WARNING in A.java (at line 3)
+	class I implements N { public Class<N> annotationType() { return null; } }
+	                   ^
+The annotation type A.N should not be used as a superinterface for I
+----------
+2. WARNING in A.java (at line 4)
+	interface M extends N, Runnable { }
+	                    ^
+The annotation type A.N should not be used as a superinterface for M
+----------
+2 problems (2 warnings)
