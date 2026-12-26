@@ -13011,3 +13011,23 @@ class A {
         ],
     );
 }
+
+#[test]
+fn switch_results_with_wildcards_are_captured_like_ecj() {
+    check(
+        r#"import java.util.*;
+class A {
+ static <T> T head(List<T> l) { return null; }
+ static <T> List<T> copy(List<? extends T> l) { return null; }
+ void m(List<?> w, List raw, List<? extends Number> e, int n) {
+  Object a = head(switch (n) { case 0 -> w; default -> raw; });
+  Object b = head(switch (n) { case 0 -> null; default -> w; });
+  Number c = head(switch (n) { default -> e; });
+  List<Number> d = copy(switch (n) { case 0 -> e; default -> e; });
+  Number f = head(switch (n) { case 0: yield e; default: yield null; });
+ }
+}
+"#,
+        &[],
+    );
+}

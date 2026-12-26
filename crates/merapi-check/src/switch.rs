@@ -515,10 +515,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::VOID_NOT_ALLOWED, at, &[]);
             return Expr::error(v.pos);
         }
-        let v = match self.syms().ecj {
-            true => v,
-            false => self.with_cached_capture(v, target),
-        };
+        let v = self.with_cached_capture(v, target);
         if let Some(key) = self.conversion_error(&v, target) {
             let key = if key == messages::POSSIBLE_LOSS {
                 messages::POSSIBLE_LOSS_IN_SWITCH_EXPRESSION
