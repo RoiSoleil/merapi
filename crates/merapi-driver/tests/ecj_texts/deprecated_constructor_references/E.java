@@ -1,0 +1,1 @@
+import java.util.function.*; class E { Supplier<D<String>> a = D::new; Supplier<D<String>> b = D<String>::new; Runnable c = D::s; Object o = new D<>(); IntFunction<D[]> d = D[]::new; IntFunction<D<?>[]> e = D<?>[]::new; }

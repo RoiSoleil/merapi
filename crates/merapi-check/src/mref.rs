@@ -251,6 +251,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast::Expr::ClassType(_) | ast::Expr::ArrayType(_) | ast::Expr::PrimitiveType(_) => {
                 let t = ast::Type::cast(q.syntax().clone())?;
                 let ty = self.resolve_type_node(&t);
+                if self.syms().ecj {
+                    self.deprecated_in(&t, &ty);
+                }
                 if let Type::Array(element) = &ty
                     && m.is_constructor_ref()
                     && !self.types().is_reifiable(element)
@@ -346,6 +349,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let shown = self.cx.sources.canonical_name(self.model(), c);
                     self.error(messages::NON_STATIC_CLASS, at, &[shown]);
                     return None;
+                }
+                if self.syms().ecj {
+                    self.check_class_ref(c, start(q.syntax()), q.syntax());
                 }
                 let outer = self.ident_outer(c, q.syntax());
                 Some(Qual::Type(Type::parameterized(c, Vec::new(), outer)))

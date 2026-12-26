@@ -1,0 +1,84 @@
+true
+----------
+1. WARNING in D.java (at line 1)
+	import java.util.function.*; @Deprecated class D<T> { D() { } D(T t) { } static void s() { } T g(T t) { return t; } }
+	       ^^^^^^^^^^^^^^^^^^
+The import java.util.function is never used
+----------
+2. INFO in D.java (at line 1)
+	import java.util.function.*; @Deprecated class D<T> { D() { } D(T t) { } static void s() { } T g(T t) { return t; } }
+	                                                      ^^^
+The enclosing type D<T> is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+3. INFO in D.java (at line 1)
+	import java.util.function.*; @Deprecated class D<T> { D() { } D(T t) { } static void s() { } T g(T t) { return t; } }
+	                                                              ^^^^^^
+The enclosing type D<T> is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+4. INFO in D.java (at line 1)
+	import java.util.function.*; @Deprecated class D<T> { D() { } D(T t) { } static void s() { } T g(T t) { return t; } }
+	                                                                                     ^^^
+The enclosing type D<T> is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+5. INFO in D.java (at line 1)
+	import java.util.function.*; @Deprecated class D<T> { D() { } D(T t) { } static void s() { } T g(T t) { return t; } }
+	                                                                                               ^^^^^^
+The enclosing type D<T> is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+----------
+6. WARNING in E.java (at line 1)
+	import java.util.function.*; class E { Supplier<D<String>> a = D::new; Supplier<D<String>> b = D<String>::new; Runnable c = D::s; Object o = new D<>(); IntFunction<D[]> d = D[]::new; IntFunction<D<?>[]> e = D<?>[]::new; }
+	                                                ^
+The type D<String> is deprecated
+----------
+7. WARNING in E.java (at line 1)
+	import java.util.function.*; class E { Supplier<D<String>> a = D::new; Supplier<D<String>> b = D<String>::new; Runnable c = D::s; Object o = new D<>(); IntFunction<D[]> d = D[]::new; IntFunction<D<?>[]> e = D<?>[]::new; }
+	                                                               ^
+The type D<T> is deprecated
+----------
+8. WARNING in E.java (at line 1)
+	import java.util.function.*; class E { Supplier<D<String>> a = D::new; Supplier<D<String>> b = D<String>::new; Runnable c = D::s; Object o = new D<>(); IntFunction<D[]> d = D[]::new; IntFunction<D<?>[]> e = D<?>[]::new; }
+	                                                                                ^
+The type D<String> is deprecated
+----------
+9. WARNING in E.java (at line 1)
+	import java.util.function.*; class E { Supplier<D<String>> a = D::new; Supplier<D<String>> b = D<String>::new; Runnable c = D::s; Object o = new D<>(); IntFunction<D[]> d = D[]::new; IntFunction<D<?>[]> e = D<?>[]::new; }
+	                                                                                               ^
+The type D<String> is deprecated
+----------
+10. WARNING in E.java (at line 1)
+	import java.util.function.*; class E { Supplier<D<String>> a = D::new; Supplier<D<String>> b = D<String>::new; Runnable c = D::s; Object o = new D<>(); IntFunction<D[]> d = D[]::new; IntFunction<D<?>[]> e = D<?>[]::new; }
+	                                                                                                                            ^
+The type D<T> is deprecated
+----------
+11. WARNING in E.java (at line 1)
+	import java.util.function.*; class E { Supplier<D<String>> a = D::new; Supplier<D<String>> b = D<String>::new; Runnable c = D::s; Object o = new D<>(); IntFunction<D[]> d = D[]::new; IntFunction<D<?>[]> e = D<?>[]::new; }
+	                                                                                                                                                 ^
+The type D is deprecated
+----------
+12. WARNING in E.java (at line 1)
+	import java.util.function.*; class E { Supplier<D<String>> a = D::new; Supplier<D<String>> b = D<String>::new; Runnable c = D::s; Object o = new D<>(); IntFunction<D[]> d = D[]::new; IntFunction<D<?>[]> e = D<?>[]::new; }
+	                                                                                                                                                                    ^
+The type D<T> is deprecated
+----------
+13. WARNING in E.java (at line 1)
+	import java.util.function.*; class E { Supplier<D<String>> a = D::new; Supplier<D<String>> b = D<String>::new; Runnable c = D::s; Object o = new D<>(); IntFunction<D[]> d = D[]::new; IntFunction<D<?>[]> e = D<?>[]::new; }
+	                                                                                                                                                                    ^
+D is a raw type. References to generic type D<T> should be parameterized
+----------
+14. WARNING in E.java (at line 1)
+	import java.util.function.*; class E { Supplier<D<String>> a = D::new; Supplier<D<String>> b = D<String>::new; Runnable c = D::s; Object o = new D<>(); IntFunction<D[]> d = D[]::new; IntFunction<D<?>[]> e = D<?>[]::new; }
+	                                                                                                                                                                             ^
+The type D<T> is deprecated
+----------
+15. WARNING in E.java (at line 1)
+	import java.util.function.*; class E { Supplier<D<String>> a = D::new; Supplier<D<String>> b = D<String>::new; Runnable c = D::s; Object o = new D<>(); IntFunction<D[]> d = D[]::new; IntFunction<D<?>[]> e = D<?>[]::new; }
+	                                                                                                                                                                                                   ^
+The type D<?> is deprecated
+----------
+16. WARNING in E.java (at line 1)
+	import java.util.function.*; class E { Supplier<D<String>> a = D::new; Supplier<D<String>> b = D<String>::new; Runnable c = D::s; Object o = new D<>(); IntFunction<D[]> d = D[]::new; IntFunction<D<?>[]> e = D<?>[]::new; }
+	                                                                                                                                                                                                               ^
+The type D<?> is deprecated
+----------
+16 problems (0 errors, 12 warnings, 4 infos)
