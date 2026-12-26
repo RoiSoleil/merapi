@@ -3234,7 +3234,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(e.kind, Type::Error, e.pos);
         }
         self.warn_unsafe_varargs_use(&e, target);
-        if self.is_unchecked_conversion(&e.ty, target) && !self.checked_as_argument(node) {
+        if self.is_unchecked_conversion(&e.ty, target)
+            && !self.checked_as_argument(node)
+            && !self.ecj_forced_to_be_raw(&e, node)
+        {
             self.warn_unchecked_result(node, &e.ty, target);
         }
         self.coerce(e, target)

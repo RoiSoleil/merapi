@@ -299,6 +299,7 @@ pub struct EcjChecks {
     pub deprecation: bool,
     pub deprecation_everywhere: bool,
     pub unused_type_arguments: bool,
+    pub avoidable_generics_only: bool,
 }
 
 impl CheckOptions {

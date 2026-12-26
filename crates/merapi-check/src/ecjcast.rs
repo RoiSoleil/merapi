@@ -8,7 +8,7 @@ use merapi_types::{ArgType, Instantiation, Phase, Target};
 
 use crate::attr::{Attr, start};
 use crate::generics::TypeOps;
-use crate::ir::Expr;
+use crate::ir::{Expr, ExprKind};
 use crate::resolve::{Cand, Selection};
 
 #[derive(Clone)]
@@ -262,7 +262,144 @@ fn context(outer: &SyntaxNode) -> Context {
     }
 }
 
+fn qualified_name(node: &SyntaxNode) -> bool {
+    match node.kind() {
+        NAME_EXPR => true,
+        FIELD_ACCESS => ast::FieldAccess::cast(node.clone())
+            .and_then(|f| f.receiver())
+            .is_some_and(|r| qualified_name(r.syntax())),
+        _ => false,
+    }
+}
+
+fn first_variable(e: &Expr) -> &Expr {
+    match &e.kind {
+        ExprKind::Field { receiver, .. }
+            if matches!(
+                receiver.kind,
+                ExprKind::Field { .. }
+                    | ExprKind::StaticField { .. }
+                    | ExprKind::Local(_)
+                    | ExprKind::Captured { .. }
+            ) =>
+        {
+            first_variable(receiver)
+        }
+        _ => e,
+    }
+}
+
 impl Attr<'_, '_> {
+    pub(crate) fn ecj_forced_to_be_raw(&self, e: &Expr, node: &SyntaxNode) -> bool {
+        self.cx.sources.options.ecj.avoidable_generics_only
+            && !matches!(node.kind(), merapi_syntax::SyntaxKind::CAST_EXPR)
+            && self.ecj_forced_expr(e, node)
+    }
+
+    fn ecj_forced_expr(&self, e: &Expr, node: &SyntaxNode) -> bool {
+        let node = &stripped(node);
+        match &e.kind {
+            ExprKind::CheckCast(e) | ExprKind::NullCheck(e) | ExprKind::Seq { then: e, .. } => {
+                self.ecj_forced_expr(e, node)
+            }
+            ExprKind::Conditional {
+                then, otherwise, ..
+            } => ast::ConditionalExpr::cast(node.clone()).is_some_and(|c| {
+                let forced = |e: &Expr, n: Option<ast::Expr>| {
+                    n.is_some_and(|n| self.ecj_forced_to_be_raw(e, n.syntax()))
+                };
+                forced(then, c.then_expr()) || forced(otherwise, c.else_expr())
+            }),
+            ExprKind::Field { .. }
+                if qualified_name(node) && !std::ptr::eq(first_variable(e), e) =>
+            {
+                self.ecj_forced_expr(first_variable(e), node)
+            }
+            ExprKind::Invoke { method, .. } => {
+                let sources = self.cx.sources;
+                let declares = |c: ClassId| {
+                    let info = self.model().complete(c);
+                    info.is_ok_and(|i| i.methods.iter().any(|m| m.name == method.name))
+                };
+                let site = Type::class(method.owner);
+                let closure = self.types().mt.map(|mt| mt.closure(&site));
+                let declaring = closure
+                    .iter()
+                    .flat_map(|c| c.iter())
+                    .filter_map(|t| t.class_id())
+                    .find(|c| declares(*c))
+                    .unwrap_or(method.owner);
+                sources
+                    .class_index(declaring)
+                    .is_none_or(|i| sources.files[sources.classes()[i].file].file != self.cx.file)
+            }
+            ExprKind::StaticField { field, .. } | ExprKind::Field { field, .. } => {
+                let declares = |c: ClassId| {
+                    let info = self.model().complete(c);
+                    info.is_ok_and(|i| i.fields.iter().any(|f| f.name == field.name))
+                };
+                self.types().is_raw(&e.ty)
+                    && !(field.owner == self.cx.class && declares(self.cx.class))
+            }
+            ExprKind::Local(local) => self
+                .locals
+                .get(local.0 as usize)
+                .is_some_and(|l| self.types().is_raw(&l.ty) && self.ecj_forced_parameter(l.pos)),
+            _ => false,
+        }
+    }
+
+    fn ecj_forced_parameter(&self, pos: TextSize) -> bool {
+        let root = self.cx.sources.class_node(self.cx.index);
+        let root = root.and_then(|n| n.ancestors().last());
+        let token = root.and_then(|r| r.token_at_offset(pos).right_biased());
+        token
+            .and_then(|t| t.parent_ancestors().find_map(ast::Parameter::cast))
+            .is_some_and(|p| self.ecj_raw_in_supertype(p.syntax()))
+    }
+
+    pub(crate) fn ecj_raw_in_supertype(&self, declared: &SyntaxNode) -> bool {
+        let Some(types) = self.types().mt else {
+            return false;
+        };
+        let parameter = ast::Parameter::cast(declared.clone());
+        let method = declared.ancestors().find_map(ast::MethodDecl::cast);
+        let Some((name, method)) = method.and_then(|m| Some((m.name()?, m))) else {
+            return false;
+        };
+        let name = ast::token_name(&name).to_string();
+        let parameters: Vec<_> = method
+            .parameters()
+            .iter()
+            .flat_map(|p| p.params())
+            .collect();
+        let index = parameters
+            .iter()
+            .position(|p| Some(p) == parameter.as_ref());
+        if index.is_none() && parameter.is_some() {
+            return false;
+        }
+        fn leaf(t: &Type) -> &Type {
+            match t {
+                Type::Array(e) => leaf(e),
+                _ => t,
+            }
+        }
+        let closure = types.closure(&types.declared_type(self.cx.class));
+        let supers = closure.iter().filter_map(|t| t.class_id());
+        supers.filter(|c| *c != self.cx.class).any(|c| {
+            self.model().complete(c).is_ok_and(|info| {
+                info.methods.iter().any(|m| {
+                    m.name.as_str() == name
+                        && m.params.len() == parameters.len()
+                        && self
+                            .types()
+                            .is_raw(leaf(index.map_or(&m.ret, |i| &m.params[i])))
+                })
+            })
+        })
+    }
+
     fn ecj_id(&self, t: &Type) -> u32 {
         match t {
             Type::Primitive(p) => prim_id(*p),

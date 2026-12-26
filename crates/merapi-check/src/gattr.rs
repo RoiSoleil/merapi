@@ -1,8 +1,8 @@
 use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{ClassId, Type};
 use merapi_span::Span;
-use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
+use merapi_syntax::{SyntaxKind, SyntaxNode};
 
 use crate::attr::{Attr, start};
 use crate::generics::TypeOps;
@@ -690,7 +690,14 @@ impl Attr<'_, '_> {
                     Some(d) if phase < 3 || i + 1 < d.len() => d[i].clone(),
                     _ => t,
                 };
-                self.warn_unchecked_assign(at, &s, &shown_req);
+                let forced = nodes
+                    .as_ref()
+                    .and_then(|l| l.args().nth(i))
+                    .zip(args.get(i))
+                    .is_some_and(|(n, a)| self.ecj_forced_to_be_raw(a, n.syntax()));
+                if !forced {
+                    self.warn_unchecked_assign(at, &s, &shown_req);
+                }
             }
         }
         if anonymous.is_none()
@@ -1396,6 +1403,17 @@ impl Attr<'_, '_> {
         }
         let at = self.span_at(crate::lints::type_name_pos(node), node);
         if self.cx.sources.options.ecj.active {
+            if self.cx.sources.options.ecj.avoidable_generics_only {
+                let mut nodes = node.ancestors();
+                let declared = nodes
+                    .find(|n| !matches!(n.kind(), SyntaxKind::CLASS_TYPE | SyntaxKind::ARRAY_TYPE));
+                if declared.is_some_and(|d| {
+                    matches!(d.kind(), SyntaxKind::PARAMETER | SyntaxKind::METHOD_DECL)
+                        && self.ecj_raw_in_supertype(&d)
+                }) {
+                    return;
+                }
+            }
             let short = crate::unused::Short(self.model());
             let args = [short.raw_short(raw), short.short_class(raw)];
             let at = Span::new(self.cx.file, crate::unused::trimmed_range(node));

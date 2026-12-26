@@ -1,0 +1,138 @@
+true
+----------
+1. WARNING in A.java (at line 2)
+	class P { List raw; static List sraw; List get() { return null; } void m(List l, List<String> k) { } }
+	          ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+2. WARNING in A.java (at line 2)
+	class P { List raw; static List sraw; List get() { return null; } void m(List l, List<String> k) { } }
+	                           ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+3. WARNING in A.java (at line 2)
+	class P { List raw; static List sraw; List get() { return null; } void m(List l, List<String> k) { } }
+	                                      ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+4. WARNING in A.java (at line 2)
+	class P { List raw; static List sraw; List get() { return null; } void m(List l, List<String> k) { } }
+	                                                                         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+5. WARNING in A.java (at line 4)
+	List own; static final List NIL = null;
+	^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+6. WARNING in A.java (at line 4)
+	List own; static final List NIL = null;
+	                       ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+7. WARNING in A.java (at line 5)
+	List<String> a = Collections.EMPTY_LIST, b = NIL, c = raw, d = own, e = sraw, f = get(), g = P.sraw, h = (List) raw, i = new ArrayList();
+	                                             ^^^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+8. WARNING in A.java (at line 5)
+	List<String> a = Collections.EMPTY_LIST, b = NIL, c = raw, d = own, e = sraw, f = get(), g = P.sraw, h = (List) raw, i = new ArrayList();
+	                                                               ^^^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+9. WARNING in A.java (at line 5)
+	List<String> a = Collections.EMPTY_LIST, b = NIL, c = raw, d = own, e = sraw, f = get(), g = P.sraw, h = (List) raw, i = new ArrayList();
+	                                                                                  ^^^^^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+10. WARNING in A.java (at line 5)
+	List<String> a = Collections.EMPTY_LIST, b = NIL, c = raw, d = own, e = sraw, f = get(), g = P.sraw, h = (List) raw, i = new ArrayList();
+	                                                                                                         ^^^^^^^^^^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+11. WARNING in A.java (at line 5)
+	List<String> a = Collections.EMPTY_LIST, b = NIL, c = raw, d = own, e = sraw, f = get(), g = P.sraw, h = (List) raw, i = new ArrayList();
+	                                                                                                          ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+12. WARNING in A.java (at line 5)
+	List<String> a = Collections.EMPTY_LIST, b = NIL, c = raw, d = own, e = sraw, f = get(), g = P.sraw, h = (List) raw, i = new ArrayList();
+	                                                                                                                         ^^^^^^^^^^^^^^^
+Type safety: The expression of type ArrayList needs unchecked conversion to conform to List<String>
+----------
+13. WARNING in A.java (at line 5)
+	List<String> a = Collections.EMPTY_LIST, b = NIL, c = raw, d = own, e = sraw, f = get(), g = P.sraw, h = (List) raw, i = new ArrayList();
+	                                                                                                                             ^^^^^^^^^
+ArrayList is a raw type. References to generic type ArrayList<E> should be parameterized
+----------
+14. WARNING in A.java (at line 6)
+	void m(List l, List<String> k) { List<String> x = l; x = k == null ? Collections.EMPTY_LIST : k; x = k == null ? NIL : k; l.add(1); raw.add(1); own.add(1); get().add(1); Collections.EMPTY_LIST.add(1); }
+	                                              ^
+The value of the local variable x is not used
+----------
+15. WARNING in A.java (at line 6)
+	void m(List l, List<String> k) { List<String> x = l; x = k == null ? Collections.EMPTY_LIST : k; x = k == null ? NIL : k; l.add(1); raw.add(1); own.add(1); get().add(1); Collections.EMPTY_LIST.add(1); }
+	                                                                                                                 ^^^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+16. WARNING in A.java (at line 6)
+	void m(List l, List<String> k) { List<String> x = l; x = k == null ? Collections.EMPTY_LIST : k; x = k == null ? NIL : k; l.add(1); raw.add(1); own.add(1); get().add(1); Collections.EMPTY_LIST.add(1); }
+	                                                                                                                                                ^^^^^^^^^^
+Type safety: The method add(Object) belongs to the raw type List. References to generic type List<E> should be parameterized
+----------
+17. WARNING in A.java (at line 6)
+	void m(List l, List<String> k) { List<String> x = l; x = k == null ? Collections.EMPTY_LIST : k; x = k == null ? NIL : k; l.add(1); raw.add(1); own.add(1); get().add(1); Collections.EMPTY_LIST.add(1); }
+	                                                                                                                                                            ^^^^^^^^^^^^
+Type safety: The method add(Object) belongs to the raw type List. References to generic type List<E> should be parameterized
+----------
+18. WARNING in A.java (at line 7)
+	void n(List l) { List<String> x = l; q(l); q(raw); q(Collections.EMPTY_LIST); q(own); x = (List<String>) l; x = (List<String>) raw; x = (List<String>) Collections.EMPTY_LIST; Object o = l; x = (List<String>) o; }
+	       ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+19. WARNING in A.java (at line 7)
+	void n(List l) { List<String> x = l; q(l); q(raw); q(Collections.EMPTY_LIST); q(own); x = (List<String>) l; x = (List<String>) raw; x = (List<String>) Collections.EMPTY_LIST; Object o = l; x = (List<String>) o; }
+	                              ^
+The value of the local variable x is not used
+----------
+20. WARNING in A.java (at line 7)
+	void n(List l) { List<String> x = l; q(l); q(raw); q(Collections.EMPTY_LIST); q(own); x = (List<String>) l; x = (List<String>) raw; x = (List<String>) Collections.EMPTY_LIST; Object o = l; x = (List<String>) o; }
+	                                  ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+21. WARNING in A.java (at line 7)
+	void n(List l) { List<String> x = l; q(l); q(raw); q(Collections.EMPTY_LIST); q(own); x = (List<String>) l; x = (List<String>) raw; x = (List<String>) Collections.EMPTY_LIST; Object o = l; x = (List<String>) o; }
+	                                       ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+22. WARNING in A.java (at line 7)
+	void n(List l) { List<String> x = l; q(l); q(raw); q(Collections.EMPTY_LIST); q(own); x = (List<String>) l; x = (List<String>) raw; x = (List<String>) Collections.EMPTY_LIST; Object o = l; x = (List<String>) o; }
+	                                                                                ^^^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+23. WARNING in A.java (at line 7)
+	void n(List l) { List<String> x = l; q(l); q(raw); q(Collections.EMPTY_LIST); q(own); x = (List<String>) l; x = (List<String>) raw; x = (List<String>) Collections.EMPTY_LIST; Object o = l; x = (List<String>) o; }
+	                                                                                          ^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from List to List<String>
+----------
+24. WARNING in A.java (at line 7)
+	void n(List l) { List<String> x = l; q(l); q(raw); q(Collections.EMPTY_LIST); q(own); x = (List<String>) l; x = (List<String>) raw; x = (List<String>) Collections.EMPTY_LIST; Object o = l; x = (List<String>) o; }
+	                                                                                                                                                                                                 ^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to List<String>
+----------
+25. WARNING in A.java (at line 10)
+	List<String> s(List<String> l) { List<String>[] t = l.toArray(new List[1]); return b == null ? raw : own; }
+	                                                ^
+The value of the local variable t is not used
+----------
+26. WARNING in A.java (at line 10)
+	List<String> s(List<String> l) { List<String>[] t = l.toArray(new List[1]); return b == null ? raw : own; }
+	                                                                                                     ^^^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+27. WARNING in A.java (at line 12)
+	class R extends A { List<String> z = get(), y = own; }
+	                                     ^^^^^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+27 problems (27 warnings)

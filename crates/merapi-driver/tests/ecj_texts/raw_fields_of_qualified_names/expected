@@ -1,0 +1,58 @@
+true
+----------
+1. WARNING in A.java (at line 2)
+	class L { List f; static List sf; L n; }
+	          ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+2. WARNING in A.java (at line 2)
+	class L { List f; static List sf; L n; }
+	                         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+3. WARNING in A.java (at line 4)
+	List y; static L so = new L(); L o;
+	^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+4. WARNING in A.java (at line 6)
+	l.f.add(1);
+	^^^^^^^^^^
+Type safety: The method add(Object) belongs to the raw type List. References to generic type List<E> should be parameterized
+----------
+5. WARNING in A.java (at line 7)
+	o.f.add(1);
+	^^^^^^^^^^
+Type safety: The method add(Object) belongs to the raw type List. References to generic type List<E> should be parameterized
+----------
+6. WARNING in A.java (at line 8)
+	A.so.f.add(1);
+	^^^^^^^^^^^^^
+Type safety: The method add(Object) belongs to the raw type List. References to generic type List<E> should be parameterized
+----------
+7. WARNING in A.java (at line 9)
+	l.n.f.add(1);
+	^^^^^^^^^^^^
+Type safety: The method add(Object) belongs to the raw type List. References to generic type List<E> should be parameterized
+----------
+8. WARNING in A.java (at line 11)
+	this.y.add(1);
+	^^^^^^^^^^^^^
+Type safety: The method add(Object) belongs to the raw type List. References to generic type List<E> should be parameterized
+----------
+9. WARNING in A.java (at line 14)
+	s = l.f;
+	    ^^^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+10. WARNING in A.java (at line 16)
+	s = s == null ? l.f : y;
+	                ^^^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+11. WARNING in A.java (at line 16)
+	s = s == null ? l.f : y;
+	                      ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+11 problems (11 warnings)

@@ -4302,7 +4302,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !(self.cx.sources.options.ecj.active
             && self.ecj_decl_direct_param_missing(&cand, targs.is_some()))
         {
-            self.check_raw_call(&cand, node, deferred_args);
+            let forced = match (&site, &receiver_node) {
+                (Site::Value(v), Some(r)) => self.ecj_forced_to_be_raw(v, r.syntax()),
+                _ => false,
+            };
+            if !forced {
+                self.check_raw_call(&cand, node, deferred_args);
+            }
         }
         let resource_site = match &site {
             Site::Value(v) => match v.kind {
@@ -9307,7 +9313,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let hidden_cast_type = self.syms().ecj
             && (self.inaccessible_member_class(&target).is_some()
                 || self.inaccessible_member_class(&v.ty).is_some());
+        let forced = self.types().is_raw(&v.ty) && self.ecj_forced_to_be_raw(&v, inner.syntax());
         if !hidden_cast_type
+            && !forced
             && v.ty.is_reference()
             && target.is_reference()
             && !crate::enter::mentions_unresolved_class(self.model(), &v.ty)

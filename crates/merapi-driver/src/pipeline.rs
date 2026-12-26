@@ -1949,6 +1949,9 @@ fn attempt(
                             ]
                             .iter()
                             .any(|k| c.enabled(&problem(k))),
+                            avoidable_generics_only: c
+                                .get(&problem("unavoidableGenericTypeProblems"))
+                                == "disabled",
                             unused_type_arguments: c
                                 .enabled(&problem("unusedTypeArgumentsForMethodInvocation")),
                             deprecation_everywhere: c.get(&problem("deprecationInDeprecatedCode"))
