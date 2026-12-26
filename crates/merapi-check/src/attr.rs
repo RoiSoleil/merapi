@@ -4076,8 +4076,8 @@ pub fn attribute_with<'a>(
         let (extends, implements) = match decl {
             ast::TypeDecl::ClassDecl(d) => (d.extends_clause(), d.implements_clause()),
             ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None),
-            ast::TypeDecl::EnumDecl(d) if ecj => (None, d.implements_clause()),
-            ast::TypeDecl::RecordDecl(d) if ecj => (None, d.implements_clause()),
+            ast::TypeDecl::EnumDecl(d) => (None, d.implements_clause()),
+            ast::TypeDecl::RecordDecl(d) => (None, d.implements_clause()),
             _ => (None, None),
         };
         attr.signature_types = !ecj;
@@ -4099,17 +4099,29 @@ pub fn attribute_with<'a>(
             };
             attr.ecj_annotation_superinterfaces(&nodes);
         }
-        if ecj && let ast::TypeDecl::RecordDecl(d) = decl {
-            for component in d.header().iter().flat_map(|h| h.components()) {
-                let Some(ty) = component.ty() else {
-                    continue;
-                };
-                let mark = attr.diags.len();
+        if let ast::TypeDecl::RecordDecl(d) = decl {
+            attr.signature_types = !ecj;
+            let components = || d.header().into_iter().flat_map(|h| h.components());
+            let mark = attr.diags.len();
+            for ty in components().filter_map(|c| c.ty()) {
                 attr.validate_node(&ty, true);
-                let found = attr.diags.split_off(mark);
-                let raw = |d: &Diagnostic| d.key == messages::RAW_CLASS_USE;
-                attr.diags.extend(found.into_iter().filter(raw));
             }
+            let found = attr.diags.split_off(mark);
+            let raw = |d: &&Diagnostic| d.key == messages::RAW_CLASS_USE;
+            let bound = |d: &&Diagnostic| d.key == messages::NOT_WITHIN_BOUNDS;
+            let explicit = || {
+                let record = cx.header.record.as_ref();
+                let canonical = record.and_then(|r| r.canonical);
+                canonical.is_some_and(|(_, kind)| kind == crate::enter::CanonicalKind::Explicit)
+            };
+            let again: Vec<_> = match !ecj && found.iter().any(|d| raw(&d)) && !explicit() {
+                true => found.iter().filter(raw).cloned().collect(),
+                false => Vec::new(),
+            };
+            let kept = |d: &Diagnostic| !ecj || raw(&d) || bound(&d);
+            attr.diags.extend(found.into_iter().filter(kept));
+            attr.diags.extend(again);
+            attr.signature_types = false;
         }
         if defers {
             header_lints =

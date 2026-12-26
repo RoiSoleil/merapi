@@ -425,6 +425,7 @@ basic/record-pattern-captured-array
 basic/record-pattern-generic-components
 basic/record-pattern-int-components
 basic/record-pattern-type-var-bound
+basic/record-raw-components
 basic/recursion
 basic/release17
 basic/release8
@@ -1299,6 +1300,7 @@ errors/record-component-names
 errors/record-component-qualified-annotation
 errors/record-ctor-invocation
 errors/record-cyclic-type-var-order
+errors/record-enum-type-bounds
 errors/record-equals-erasure-clash
 errors/record-equals-erasure-clash-position
 errors/record-errors

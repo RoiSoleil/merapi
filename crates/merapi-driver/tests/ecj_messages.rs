@@ -27970,3 +27970,39 @@ fn ecj_finds_the_constructor_call_after_a_prologue() {
     let found = ecj_problems(&[("A.java", &unit("this(i);"))], &args).unwrap();
     assert_eq!(found, ["Recursive constructor invocation A(int)"]);
 }
+
+fn ecj_errors(unit: &str, args: &[&str]) -> Option<Vec<String>> {
+    let args = [args, &["-warn:none"]].concat();
+    ecj_problems(&[("Main.java", unit)], &args)
+}
+
+fn assert_ecj_errors(args: &[&str], cases: &[(&str, &[&str])]) {
+    for (unit, expected) in cases {
+        let Some(found) = ecj_errors(unit, args) else {
+            return;
+        };
+        assert_eq!(found, *expected, "{unit}");
+    }
+}
+
+#[test]
+fn ecj_bounds_of_record_components() {
+    let mismatch = "Bound mismatch: The type String is not a valid substitute for the bounded parameter <T extends Number> of the type A<T>";
+    assert_ecj_errors(
+        &["-21"],
+        &[
+            (
+                "interface A<T extends Number> { } record B(A<String> a) { }",
+                &[mismatch],
+            ),
+            (
+                "interface A<T extends Number> { } record B() implements A<String> { }",
+                &[mismatch],
+            ),
+            (
+                "interface A<T extends Number> { } record B(A<Integer> a) implements A<Long> { }",
+                &[],
+            ),
+        ],
+    );
+}
