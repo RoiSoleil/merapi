@@ -9810,6 +9810,62 @@ impl Sources {
         self.source_as_super_in(model, t, target, &mut seen)
     }
 
+    fn drops_outer_arguments(&self, class: usize) -> bool {
+        let outer = |&c: &usize| {
+            let inner = self.classes()[c].has_outer_this;
+            inner.then(|| self.instance_outer(c)).flatten()
+        };
+        std::iter::successors(outer(&class), outer).any(|o| !self.class_vars(o).is_empty())
+    }
+
+    fn class_file_as_super(
+        &self,
+        model: &Model,
+        t: &Type,
+        target: ClassId,
+        seen: &mut rustc_hash::FxHashSet<ClassId>,
+    ) -> Option<Type> {
+        let Type::Class(ct) = t else {
+            return None;
+        };
+        let info = model.complete(ct.class).ok()?;
+        let types = Types::new(model, &self.syms);
+        let raw = self.names_raw_class(model, ct);
+        let (from, to) = match &ct.outer {
+            Some(outer) => types.with_enclosing(ct, info, outer),
+            None => (info.type_params.to_vec(), ct.args.to_vec()),
+        };
+        let mut supers = info.superclass.iter().chain(info.interfaces.iter());
+        supers.find_map(|st| {
+            let st = match raw {
+                true => st.erasure(model),
+                false => crate::generics::TypeOps::subst(&types, st, &from, &to),
+            };
+            let found = self.source_as_super_in(model, &st, target, seen)?;
+            Some(if raw { found.erasure(model) } else { found })
+        })
+    }
+
+    fn names_raw_class(&self, model: &Model, t: &merapi_model::ClassType) -> bool {
+        let params = |c: ClassId| model.complete(c).map_or(0, |i| i.type_params.len());
+        if params(t.class) != t.args.len() {
+            return true;
+        }
+        if !self.has_outer_instance(model, t.class) {
+            return false;
+        }
+        match &t.outer {
+            Some(Type::Class(outer)) => self.names_raw_class(model, outer),
+            _ => {
+                let outer = |&c: &ClassId| {
+                    let inner = self.has_outer_instance(model, c);
+                    inner.then(|| self.outer_class(model, c)).flatten()
+                };
+                std::iter::successors(outer(&t.class), outer).any(|c| params(c) > 0)
+            }
+        }
+    }
+
     fn source_as_super_in(
         &self,
         model: &Model,
@@ -9826,7 +9882,10 @@ impl Sources {
         }
         let types = Types::new(model, &self.syms);
         let Some(i) = self.class_index(c) else {
-            return crate::generics::TypeOps::as_super(&types, t, target);
+            if self.options.ecj.active || target == self.syms.object {
+                return crate::generics::TypeOps::as_super(&types, t, target);
+            }
+            return self.class_file_as_super(model, t, target, seen);
         };
         if self.entering(i) {
             return None;
@@ -9850,6 +9909,10 @@ impl Sources {
             }
             level = match (&ct.outer, self.classes()[li].has_outer_this) {
                 (Some(o), true) => self.instance_outer(li).map(|oi| (o.clone(), oi)),
+                (None, true) if !self.options.ecj.active => {
+                    raw |= self.drops_outer_arguments(li);
+                    None
+                }
                 _ => None,
             };
         }
@@ -9871,7 +9934,10 @@ impl Sources {
                 crate::generics::TypeOps::subst(&types, st, &from, &to)
             };
             if let Some(found) = self.source_as_super_in(model, &st, target, seen) {
-                return Some(found);
+                return Some(match raw && !self.options.ecj.active {
+                    true => found.erasure(model),
+                    false => found,
+                });
             }
         }
         None
@@ -14707,10 +14773,14 @@ impl TypeScope<'_> {
             let resolved = self.resolve_generic_class(q, &mut Vec::new()).0;
             return resolved.is_parameterized().then_some(resolved);
         }
+        if !self.sources.options.ecj.active {
+            let qualifier = self.resolve_generic_class(q, &mut Vec::new()).0;
+            return self
+                .sources
+                .source_as_super(self.model, &qualifier, declared)
+                .filter(Type::is_parameterized);
+        }
         if self.param_count(site) != 0 || self.sources.has_outer_instance(self.model, site) {
-            if !self.sources.options.ecj.active {
-                return None;
-            }
             let this = match self.sources.class_index(site) {
                 Some(index) => self.sources.source_this_type(index),
                 None => {

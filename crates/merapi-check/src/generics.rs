@@ -144,7 +144,7 @@ impl Types<'_> {
         }
     }
 
-    fn with_enclosing(
+    pub(crate) fn with_enclosing(
         &self,
         c: &merapi_model::ClassType,
         info: &merapi_model::ClassInfo,

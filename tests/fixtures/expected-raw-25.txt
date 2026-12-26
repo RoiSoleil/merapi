@@ -486,6 +486,8 @@ basic/type-annotations-patterns
 basic/type-annotations-references
 basic/type-annotations-resource-foreach
 basic/type-import-on-demand-skips-inherited-types
+basic/types-named-through-class-files
+basic/types-named-through-subclasses
 basic/unchecked-call-poly-arg
 basic/unchecked-dropped-variable
 basic/unchecked-propagated-call
