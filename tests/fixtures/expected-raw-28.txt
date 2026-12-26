@@ -1462,6 +1462,7 @@ lints/classfile-todo-order-reverse
 lints/classfile-todo-order-shared
 lints/completion-order-annotations-permits
 lints/dangling-doc-comments
+lints/dangling-doc-comments-order
 lints/dangling-interface-header
 lints/deprecated-enum-constants
 lints/deprecated-override-generic-interface

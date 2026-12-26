@@ -645,9 +645,7 @@ pub fn dangling_doc_comments(
                     if !trivial {
                         let mut list: Vec<usize> =
                             taken.into_iter().filter(|c| Some(*c) != dc).collect();
-                        if legacy {
-                            list.sort_by_key(|&c| (scan.docs[c].before, std::cmp::Reverse(c)));
-                        }
+                        list.sort_by_key(|&c| (scan.docs[c].before, std::cmp::Reverse(c)));
                         saved.insert(dc, list);
                     }
                 }
