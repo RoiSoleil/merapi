@@ -2565,10 +2565,17 @@ impl<'a> Attr<'a, '_> {
         inferred: &[Type],
     ) -> Vec<Type> {
         let model = self.model();
+        let raw = !self.syms().ecj && self.types().mt.is_some_and(|mt| mt.is_raw(site));
         let declared = model.complete(sup).ok().and_then(|info| {
             let found = info.methods.iter().find(|m| {
-                m.name == ctor.name && m.descriptor == ctor.descriptor && !m.type_params.is_empty()
+                m.name == ctor.name
+                    && m.descriptor == ctor.descriptor
+                    && (raw || !m.type_params.is_empty())
             })?;
+            if raw {
+                let erased = found.params.iter().map(|p| self.types().erasure(p));
+                return Some(erased.collect());
+            }
             let of = |p| crate::generics::TypeOps::member_type(self.types(), site, sup, p);
             Some(found.params.iter().map(of).collect())
         });
