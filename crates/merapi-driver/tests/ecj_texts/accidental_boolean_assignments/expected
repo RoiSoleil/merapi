@@ -1,0 +1,63 @@
+true
+----------
+1. WARNING in A.java (at line 3)
+	if (b = c) { } while (b = true) { b = false; } boolean d = (b = c) ? b : c;
+	    ^^^^^
+Possible accidental assignment in place of a comparison. A condition expression should not be reduced to an assignment
+----------
+2. WARNING in A.java (at line 3)
+	if (b = c) { } while (b = true) { b = false; } boolean d = (b = c) ? b : c;
+	                      ^^^^^^^^
+Possible accidental assignment in place of a comparison. A condition expression should not be reduced to an assignment
+----------
+3. WARNING in A.java (at line 3)
+	if (b = c) { } while (b = true) { b = false; } boolean d = (b = c) ? b : c;
+	                                                       ^
+The value of the local variable d is not used
+----------
+4. WARNING in A.java (at line 3)
+	if (b = c) { } while (b = true) { b = false; } boolean d = (b = c) ? b : c;
+	                                                           ^^^^^^^
+Possible accidental assignment in place of a comparison. A condition expression should not be reduced to an assignment
+----------
+5. WARNING in A.java (at line 4)
+	if ((b = c)) { } if (w = c) { } if (b = w) { } if (b |= c) { } if (!(b = c)) { } if ((b = c) && c) { }
+	    ^^^^^^^
+Possible accidental assignment in place of a comparison. A condition expression should not be reduced to an assignment
+----------
+6. WARNING in A.java (at line 4)
+	if ((b = c)) { } if (w = c) { } if (b = w) { } if (b |= c) { } if (!(b = c)) { } if ((b = c) && c) { }
+	                                    ^^^^^
+Possible accidental assignment in place of a comparison. A condition expression should not be reduced to an assignment
+----------
+7. WARNING in A.java (at line 5)
+	for (; b = c; ) { } do { } while (b = c); assert b = c; boolean k = b = c ? 1 == 1 : c; this.z = b; if (this.z = b) { }
+	       ^^^^^
+Possible accidental assignment in place of a comparison. A condition expression should not be reduced to an assignment
+----------
+8. WARNING in A.java (at line 5)
+	for (; b = c; ) { } do { } while (b = c); assert b = c; boolean k = b = c ? 1 == 1 : c; this.z = b; if (this.z = b) { }
+	                                  ^^^^^
+Possible accidental assignment in place of a comparison. A condition expression should not be reduced to an assignment
+----------
+9. WARNING in A.java (at line 5)
+	for (; b = c; ) { } do { } while (b = c); assert b = c; boolean k = b = c ? 1 == 1 : c; this.z = b; if (this.z = b) { }
+	                                                 ^^^^^
+Possible accidental assignment in place of a comparison. A condition expression should not be reduced to an assignment
+----------
+10. WARNING in A.java (at line 5)
+	for (; b = c; ) { } do { } while (b = c); assert b = c; boolean k = b = c ? 1 == 1 : c; this.z = b; if (this.z = b) { }
+	                                                                ^
+The value of the local variable k is not used
+----------
+11. WARNING in A.java (at line 5)
+	for (; b = c; ) { } do { } while (b = c); assert b = c; boolean k = b = c ? 1 == 1 : c; this.z = b; if (this.z = b) { }
+	                                                                            ^^^^^^
+Comparing identical expressions
+----------
+12. WARNING in A.java (at line 5)
+	for (; b = c; ) { } do { } while (b = c); assert b = c; boolean k = b = c ? 1 == 1 : c; this.z = b; if (this.z = b) { }
+	                                                                                                        ^^^^^^^^^^
+Possible accidental assignment in place of a comparison. A condition expression should not be reduced to an assignment
+----------
+12 problems (12 warnings)

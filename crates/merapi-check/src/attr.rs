@@ -1018,9 +1018,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let value = self.value(e);
         self.expected = None;
+        self.ecj_accidental_assignment(&value, e);
         self.boolean_value(value, e)
     }
 
+    fn ecj_accidental_assignment(&mut self, value: &Expr, node: &ast::Expr) {
+        let assignment = ast::AssignExpr::cast(crate::lambda::strip_parens(node).syntax().clone());
+        if self.cx.sources.options.ecj.active
+            && !self.speculative
+            && value.ty == Type::Primitive(PrimitiveType::Boolean)
+            && assignment.is_some_and(|a| a.op() == Some(EQ))
+        {
+            let at = Span::new(self.cx.file, crate::unused::trimmed_range(node.syntax()));
+            self.diags.push(
+                Diagnostic::warning(crate::ecj_messages::ACCIDENTAL_BOOLEAN_ASSIGNMENT).at(at),
+            );
+        }
+    }
 
 
 
