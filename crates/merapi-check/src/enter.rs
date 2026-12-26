@@ -495,7 +495,7 @@ pub struct SourceClass {
     constants: OnceLock<Vec<OnceLock<Option<Const>>>>,
     class_vars: OnceLock<Vec<(Symbol, TypeVarId)>>,
     syntax_path: OnceLock<Option<Vec<TextRange>>>,
-    deprecation: OnceLock<u32>,
+    deprecation: Flags,
     absent_members: parking_lot::RwLock<FxHashSet<Symbol>>,
 }
 
@@ -1463,10 +1463,8 @@ impl Discover<'_> {
         outer_is_interface: bool,
     ) -> usize {
         let decl = ast::TypeDecl::cast(node.clone());
-        let (flags, sealed) = decl
-            .as_ref()
-            .map(|d| member_modifiers(decl_modifiers(d).as_ref()))
-            .unwrap_or_default();
+        let mods = decl.as_ref().and_then(decl_modifiers);
+        let (flags, sealed) = member_modifiers(mods.as_ref());
         let pos = match &decl {
             Some(d) => decl_keyword_pos(d),
             None => node.text_range().start(),
@@ -1512,15 +1510,13 @@ impl Discover<'_> {
                 self.diagnostics.extend(strictfp_warnings(
                     self.ecj,
                     self.source,
-                    decl.as_ref().and_then(decl_modifiers).as_ref(),
+                    mods.as_ref(),
                     flags,
                     decl_span,
                 ));
             }
-            self.diagnostics.extend(value_sealed_error(
-                decl.as_ref().and_then(decl_modifiers).as_ref(),
-                decl_span,
-            ));
+            self.diagnostics
+                .extend(value_sealed_error(mods.as_ref(), decl_span));
             if !self.ecj {
                 self.diagnostics
                     .extend(check_modifiers(target, Flags(checked), sealed, decl_span));
@@ -1628,7 +1624,7 @@ impl Discover<'_> {
             constants: OnceLock::new(),
             class_vars: OnceLock::new(),
             syntax_path: OnceLock::new(),
-            deprecation: OnceLock::new(),
+            deprecation: Flags(decl_deprecation(node, mods.as_ref(), self.ecj)),
             absent_members: Default::default(),
             lowered: 0,
         });
@@ -2208,7 +2204,8 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             };
             let pos = decl_keyword_pos(&decl);
             let decl_span = node_span(unit.file, pos, decl.syntax());
-            let (flags, sealed) = member_modifiers(decl_modifiers(&decl).as_ref());
+            let mods = decl_modifiers(&decl);
+            let (flags, sealed) = member_modifiers(mods.as_ref());
             let checked = match decl {
                 ast::TypeDecl::InterfaceDecl(_) => Flags(flags.0 | Flags::INTERFACE.0),
                 ast::TypeDecl::AnnotationTypeDecl(_) => {
@@ -2220,15 +2217,14 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 discover.diagnostics.extend(strictfp_warnings(
                     options.ecj.active,
                     options.source,
-                    decl_modifiers(&decl).as_ref(),
+                    mods.as_ref(),
                     flags,
                     decl_span,
                 ));
             }
-            discover.diagnostics.extend(value_sealed_error(
-                decl_modifiers(&decl).as_ref(),
-                decl_span,
-            ));
+            discover
+                .diagnostics
+                .extend(value_sealed_error(mods.as_ref(), decl_span));
             let target = ModTarget::TopClass {
                 enumeration: matches!(decl, ast::TypeDecl::EnumDecl(_)),
                 record: matches!(decl, ast::TypeDecl::RecordDecl(_)),
@@ -2909,17 +2905,10 @@ impl Sources {
     }
 
     pub(crate) fn class_deprecation(&self, model: &Model, class: ClassId) -> Flags {
-        let Some(i) = self.class_index(class) else {
-            return model.complete(class).map(|i| i.flags).unwrap_or_default();
-        };
-        let flags = self.classes()[i].deprecation.get_or_init(|| {
-            let Some(node) = self.class_node(i) else {
-                return model.complete(class).map_or(0, |i| i.flags.0);
-            };
-            let mods = self.decl(i).as_ref().and_then(decl_modifiers);
-            decl_deprecation(&node, mods.as_ref(), self.options.ecj.active)
-        });
-        Flags(*flags)
+        match self.class_index(class) {
+            Some(i) => self.classes()[i].deprecation,
+            None => model.complete(class).map(|i| i.flags).unwrap_or_default(),
+        }
     }
 
     pub(crate) fn declaration_annotations(&self, model: &Model, index: usize) -> Vec<ClassId> {

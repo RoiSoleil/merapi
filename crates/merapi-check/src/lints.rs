@@ -1724,15 +1724,6 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn class_deprecation(&self, class: ClassId) -> merapi_model::Flags {
-        if let Some(known) = self.cx.deprecations.borrow().get(&class) {
-            return *known;
-        }
-        let found = self.declared_deprecation(class);
-        self.cx.deprecations.borrow_mut().insert(class, found);
-        found
-    }
-
-    fn declared_deprecation(&self, class: ClassId) -> merapi_model::Flags {
         self.cx.sources.class_deprecation(self.model(), class)
     }
 

@@ -44,7 +44,6 @@ pub struct ClassCx<'a> {
     pub ids: std::cell::Cell<u32>,
     pub uses_assert: std::cell::Cell<bool>,
     pub(crate) label_refs: std::cell::RefCell<Vec<Expr>>,
-    pub(crate) deprecations: std::cell::RefCell<rustc_hash::FxHashMap<ClassId, Flags>>,
     pub(crate) label_classes: std::cell::RefCell<Vec<ClassId>>,
     pub this_type: Type,
     pub class_suppress: crate::lint::LintSet,
@@ -3564,7 +3563,6 @@ impl<'a> ClassCx<'a> {
             ids: std::cell::Cell::new(0),
             uses_assert: std::cell::Cell::new(false),
             label_refs: Default::default(),
-            deprecations: Default::default(),
             label_classes: Default::default(),
             this_type: sources.source_this_type(index),
             class_suppress: class_suppressions(sources, index)
