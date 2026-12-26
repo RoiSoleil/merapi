@@ -12444,3 +12444,27 @@ fn sealed_members_of_local_classes_need_no_subclass_like_ecj() {
         ],
     );
 }
+
+#[test]
+fn exceptions_of_anonymous_initializers_reach_the_inference_like_ecj() {
+    check(
+        r#"import java.io.*;
+class A {
+ interface Run<X extends Throwable> { void run() throws X; }
+ interface Get<T, X extends Throwable> { T get() throws X; }
+ static <X extends Throwable> void run(Run<X> r) throws X { r.run(); }
+ static <T, X extends Throwable> T get(Get<T, X> g) throws X { return g.get(); }
+ void m(boolean b) throws IOException {
+  run(() -> { new Object() { { if (b) throw new IOException(); } }; });
+  Object o = get(() -> new Object() { Reader r = new FileReader("f"); });
+  run(() -> { new Object() { { new Object() { { if (b) throw new IOException(); } }; } }; });
+ }
+ void n(boolean b) {
+  run(() -> { new Object() { { if (b) throw new IOException(); } }; });
+  run(() -> { new Object() { void f() throws IOException { throw new IOException(); } }; });
+ }
+}
+"#,
+        &[(13, "Unhandled exception type IOException")],
+    );
+}

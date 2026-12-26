@@ -888,6 +888,7 @@ pub(crate) fn lambda_thrown(
     file: FileId,
     types: &Types<'_>,
     body: &Block,
+    nested: &[ClassUnit],
     pending_calls: &FxHashMap<TextSize, Vec<Type>>,
 ) -> Vec<Type> {
     let facts = crate::flow::block_facts(file, body);
@@ -904,7 +905,7 @@ pub(crate) fn lambda_thrown(
         tables: Vec::new(),
         generated_ctor: false,
         scanning_inits: false,
-        anon_sites: &FxHashMap::default(),
+        anon_sites: &anon_sites(nested),
         pending_calls,
         pending_seen: Vec::new(),
     };

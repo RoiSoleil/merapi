@@ -3077,10 +3077,16 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
                     .or_default()
                     .extend(thrown);
             }
+            let nested = self.env.cx.nested.borrow();
+            let nested = match self.env.syms().ecj {
+                true => nested.as_slice(),
+                false => &[],
+            };
             let thrown = crate::exc::lambda_thrown(
                 self.env.cx.file,
                 self.env.types(),
                 &body.body,
+                nested,
                 &thrown_at,
             );
             cx.check_ex_constraints(&thrown, &desc.throws);
