@@ -4,6 +4,10 @@ use std::process::Command;
 use merapi_testkit::jdk;
 
 fn check(source: &str, expected: &[(usize, &str)]) {
+    check_with(&["-21"], source, expected);
+}
+
+fn check_with(options: &[&str], source: &str, expected: &[(usize, &str)]) {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
         return;
@@ -12,7 +16,9 @@ fn check(source: &str, expected: &[(usize, &str)]) {
     let path = work.path().join("C.java");
     fs::write(&path, source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
-        .args(["--mode=ecj", "-21", "-nowarn", "-proc:none", "-d"])
+        .arg("--mode=ecj")
+        .args(options)
+        .args(["-nowarn", "-proc:none", "-d"])
         .arg(work.path())
         .arg(&path)
         .env("JAVA_HOME", &jdk.home)
@@ -13167,6 +13173,246 @@ class A {
             (
                 23,
                 "Type mismatch: cannot convert from List<Object> to List<Integer>",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn exhaustive_sealed_switches_like_ecj() {
+    check(
+        r#"import java.util.List;
+class C {
+  sealed interface A<T> { }
+  record B<T>(int i) implements A<Integer> { }
+  record D(String s) implements A<String> { }
+  record W(A<?> a) { }
+  record P<U>(R<U> c0, A2<Integer> c1) { }
+  sealed interface A2<T> { }
+  non-sealed interface N<T> extends A2<T> { }
+  record R<T>(T t) implements A2<T> { }
+  int a(List<? extends A<?>> l) { return switch (l.get(0)) { case D d -> 1; }; }
+  int b(A<?> x) { return switch (x) { case D d -> 1; }; }
+  int c(A<?> x) { return switch (x) { case B(int i) -> i; case D(var s) -> 1; }; }
+  int d(List<? extends A<?>> l) { return switch (l.get(0)) { case B(int i) -> i; case D(var s) -> 1; }; }
+  int e(W w) { return switch (w) { case W(D d) -> 1; }; }
+  int f(W w) { return switch (w) { case W(B<?> d) -> 1; case W(D d) -> 2; }; }
+  int g(List<? extends W> l) { return switch (l.get(0)) { case W(var a) -> 1; }; }
+  int h(P<Object> p) { return switch (p) { case P(R<Object> x, N<Integer> y) -> 0; case P(R<Object> x, R<Integer>(Integer y)) -> 1; }; }
+  int i(P<Object> p) { return switch (p) { case P(R<Object>(Object x), N<Integer> y) -> 0; case P(R<Object> x, R<Integer> y) -> 1; }; }
+  int j(A<String> x) { return switch (x) { case D(var s) -> 1; }; }
+  int k(A<String> x) { return switch (x) { case D(var s) when s != null -> 1; }; }
+  void l(A<?> x) { switch (x) { case B<?> b -> { } } }
+  int m(A<?> x) { return switch (x) { case A<?> v -> 0; case A<?> w -> 1; }; }
+}
+"#,
+        &[
+            (11, "A switch expression should have a default case"),
+            (12, "A switch expression should have a default case"),
+            (15, "A switch expression should have a default case"),
+            (17, "A switch expression should have a default case"),
+            (19, "A switch expression should have a default case"),
+            (21, "A switch expression should have a default case"),
+            (
+                22,
+                "An enhanced switch statement should be exhaustive; a default label expected",
+            ),
+            (
+                23,
+                "This case label is dominated by one of the preceding case labels",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn record_patterns_are_inferred_like_ecj() {
+    check(
+        r#"class C {
+  interface A<T> { }
+  record K<T extends Comparable<T>>(int i) implements A<T> { }
+  record D(int i) implements A<Integer> { }
+  record E<T>(T t) implements A<T> { }
+  void a(A<?> o) { if (o instanceof K(var i)) { } }
+  void b(K<?> o) { if (o instanceof K(var i)) { } }
+  void c(K<String> o) { if (o instanceof K(var i)) { } }
+  int d(A<String> o) { return switch (o) { case K(int i) -> i; case E(var t) -> t.length(); default -> 0; }; }
+  int e(A<? extends Number> o) { return switch (o) { case E(var t) -> t.intValue(); default -> 0; }; }
+}
+"#,
+        &[(7, "Cannot infer record pattern types for K(var i)")],
+    );
+}
+
+#[test]
+fn patterns_apply_like_ecj() {
+    check(
+        r#"import java.util.List;
+class C {
+  sealed interface A<T> { }
+  record B<T>(T t) implements A<T> { }
+  record D() implements A<Integer> { }
+  record W<T>(A<T> a) { }
+  void a(Object o) { switch (o) { case A<String> a -> { } default -> { } } }
+  void b(Object o) { switch (o) { case W(A<String> a) -> { } default -> { } } }
+  void c(A<String> o) { switch (o) { case B<String> b -> { } default -> { } } }
+  void d(A<String> o) { switch (o) { case D b -> { } default -> { } } }
+  void e(A<String> o) { switch (o) { case B<Integer> b -> { } default -> { } } }
+  void f(W<String> o) { switch (o) { case W(D d) -> { } default -> { } } }
+  void g(W<String> o) { switch (o) { case W(B<String> d) -> { } default -> { } } }
+  void h(List<? extends A<String>> l) { if (l.get(0) instanceof B<String> b) { } }
+  void i(Object o) { if (o instanceof A<String> b) { } }
+  void j(A<? extends Number> o) { if (o instanceof D d) { } }
+}
+"#,
+        &[
+            (7, "Type Object cannot be safely cast to C.A<String>"),
+            (
+                8,
+                "Type C.A<capture#1-of ?> cannot be safely cast to C.A<String>",
+            ),
+            (10, "Type mismatch: cannot convert from C.A<String> to C.D"),
+            (
+                11,
+                "Incompatible operand types C.A<String> and C.B<Integer>",
+            ),
+            (
+                12,
+                "Record component with type C.A<String> is not compatible with type C.D",
+            ),
+            (
+                14,
+                "? extends C.A<String> cannot be safely cast to C.B<String>",
+            ),
+            (15, "Type Object cannot be safely cast to C.A<String>"),
+        ],
+    );
+}
+
+#[test]
+fn record_patterns_infer_bounded_wildcards_like_ecj() {
+    check(
+        r#"class C {
+  sealed interface A<T extends Comparable<T>> { }
+  record R<T extends Comparable<T>>(T t) implements A<T> { }
+  sealed interface F<T extends F<T>> { }
+  static final class G implements F<G> { }
+  record H<T extends F<T>>(T t) implements F<H<T>> { }
+  static int a(A<? extends String> a) { return switch (a) { case R(var x) -> 1; }; }
+  static int b(A<? super Integer> a) { return switch (a) { case R(var x) -> 1; }; }
+  static int c(F<?> a) { return switch (a) { case G f -> 1; case H(var x) -> 2; }; }
+  static boolean d(A<?> a) { return a instanceof R(var x); }
+  record B<T extends Comparable<T>>(A<? super T> a) { }
+  static boolean e(Object o) { return o instanceof B(R(var v)); }
+  static boolean f(B<?> o) { return o instanceof B<?>(R(var v)); }
+  interface I<T> { }
+  record J<T extends Comparable<T>>(T t) implements I<T> { }
+  static <Z> boolean g(boolean b, I<? super Z> x, I<? super Z> y) { return (b ? x : y) instanceof J(var v); }
+  static boolean h(boolean b, A<? super Integer> x, A<? super Integer> y) { var z = b ? x : y; return z instanceof R(var v); }
+  static int p(Object o) { return 0; }
+  static <X extends Comparable<? super X>> String p(X x) { return null; }
+  static boolean j(A<? super Integer>[] x, A<? extends String>[] y, boolean b) { return (b ? x : y)[0] instanceof R(var v); }
+  static boolean k(A<? super String> o) { for (var z : java.util.List.of(o)) if (z instanceof R(var v)) return true; return false; }
+  static boolean l(A<? super String> o) { var z = java.util.List.of(o).get(0); return z instanceof R(var v); }
+  static boolean m(A<? super String> o) { var z = java.util.List.of(o); return z.get(0) instanceof R(var v); }
+  static String i(R o) { return o instanceof R(var v) ? p(v) : null; }
+}
+"#,
+        &[
+            (10, "Cannot infer record pattern types for R(var x)"),
+            (13, "Cannot infer record pattern types for R(var v)"),
+            (17, "Cannot infer record pattern types for R(var v)"),
+        ],
+    );
+}
+
+#[test]
+fn patterns_keep_the_place_of_their_wildcards_like_ecj() {
+    check(
+        r#"import java.util.List;
+class C {
+  interface I<T> { }
+  interface J<T> extends I<List<T>> { }
+  interface K<T> extends I<T> { }
+  static boolean a(I<List<?>> a) { return a instanceof J<?> x; }
+  static boolean b(I<List<String>> a) { return a instanceof J<String> x; }
+  static boolean c(I<?> a) { return a instanceof K<?> x; }
+  interface L<T> extends I<List<? super T>> { }
+  static boolean d(I<? super List<String>> a) { return a instanceof L<?> x; }
+  static boolean e(I<? super List<Object>> a) { return a instanceof L<?> x; }
+  static boolean f(I<? super List<String>> a) { return a instanceof L x; }
+}
+"#,
+        &[
+            (
+                6,
+                "Incompatible conditional operand types C.I<List<?>> and C.J<?>",
+            ),
+            (
+                10,
+                "Incompatible conditional operand types C.I<capture#2-of ? super List<String>> and C.L<?>",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn primitive_patterns_cover_the_boxed_components_like_ecj() {
+    check_with(
+        &["-27", "--enable-preview"],
+        r#"class C {
+  record P<T>(T a) { }
+  record L(Integer a, long b) { }
+  static int a(P<Integer> o) { return switch (o) { case P(int v) -> v; }; }
+  static int b(P<Integer> o) { return switch (o) { case P(long v) -> 1; }; }
+  static int c(L o) { return switch (o) { case L(int v, Long w) -> v; }; }
+  static int d(P<P<Integer>> o) { return switch (o) { case P(P(int v)) -> v; }; }
+  static <Z extends Integer> int e(P<Z> o) { return switch (o) { case P(int v) -> v; }; }
+  static int f(P<Integer> o) { return switch (o) { case P(float v) -> 1; }; }
+}
+"#,
+        &[(9, "A switch expression should have a default case")],
+    );
+}
+
+#[test]
+fn unconditional_patterns_dominate_the_next_patterns_like_ecj() {
+    let dominated = "This case label is dominated by one of the preceding case labels";
+    check(
+        r#"class C {
+  static int a(Integer v) { return switch (v) { case Integer z -> 1; case Object z -> 2; }; }
+  static int b(String v) { return switch (v) { case CharSequence z -> 1; case Comparable<?> z -> 2; }; }
+  static int c(Integer v) { return switch (v) { case Integer z when z > 1 -> 1; case Object z -> 2; }; }
+  static int d(Object v) { return switch (v) { case Integer z -> 1; case Object z -> 2; }; }
+  static int e(Integer v) { return switch (v) { case Integer z -> 1; case Number z -> 2; case Object z -> 3; }; }
+}
+"#,
+        &[
+            (2, dominated),
+            (3, dominated),
+            (6, dominated),
+            (6, dominated),
+        ],
+    );
+}
+
+#[test]
+fn unsafe_patterns_show_the_captured_conditional_like_ecj() {
+    check(
+        r#"import java.util.*;
+class C {
+  static boolean a(List<?> x, List<?> y, boolean b) { return (b ? x : y) instanceof ArrayList<String> z; }
+  static boolean b(List<?>[] x) { return x[0] instanceof ArrayList<String> z; }
+}
+"#,
+        &[
+            (
+                3,
+                "Type List<capture#1-of ?> cannot be safely cast to ArrayList<String>",
+            ),
+            (
+                4,
+                "Type List<capture#3-of ?> cannot be safely cast to ArrayList<String>",
             ),
         ],
     );

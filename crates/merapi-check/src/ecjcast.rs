@@ -1930,11 +1930,15 @@ impl Attr<'_, '_> {
         if x.args.len() != y.args.len() {
             return Some(true);
         }
-        let mut distinct = false;
+        let mut known = true;
         for (p, q) in x.args.iter().zip(y.args.iter()) {
-            distinct |= self.ecj_distinct_arg(p, q)?;
+            match self.ecj_distinct_arg(p, q) {
+                Some(true) => return Some(true),
+                Some(false) => {}
+                None => known = false,
+            }
         }
-        Some(distinct)
+        known.then_some(false)
     }
 
     fn ecj_arg_bounds(&self, t: &Type) -> Option<EcjArgBounds> {

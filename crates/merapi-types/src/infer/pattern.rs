@@ -23,6 +23,14 @@ impl Projection {
     }
 }
 
+struct PatternInference {
+    ic: InferenceContext,
+    vars: Vec<InferVar>,
+    captured: usize,
+    pattern: Type,
+    selectors: Vec<Type>,
+}
+
 struct TypeProjection<'a, 'm> {
     types: &'a Types<'m>,
     vars: &'a [Type],
@@ -34,6 +42,29 @@ impl Types<'_> {
         if expr.class_id() == Some(pattern) {
             return Some(expr.clone());
         }
+        self.resolved_pattern(&self.pattern_inference(expr, pattern)?)
+    }
+
+    pub fn ecj_pattern_type(&self, expr: &Type, pattern: ClassId) -> Option<Type> {
+        match self.pattern_inference(expr, pattern) {
+            Some(found)
+                if self.ecj_pattern_unresolved(&found, pattern)
+                    || self.ecj_lower_bound_misses(expr, pattern) =>
+            {
+                None
+            }
+            Some(found) => self.resolved_pattern(&found),
+            None => (expr.class_id() == Some(pattern)).then(|| expr.clone()),
+        }
+    }
+
+    fn resolved_pattern(&self, found: &PatternInference) -> Option<Type> {
+        let fresh = found.ic.instantiate_pattern_vars(self, &found.vars).ok()?;
+        let substituted = found.ic.as_inst_type(self, &found.pattern);
+        Some(self.upward(&substituted, &fresh))
+    }
+
+    fn pattern_inference(&self, expr: &Type, pattern: ClassId) -> Option<PatternInference> {
         let declared = self.declared_type(pattern);
         let mut origins = all_params(&declared);
         let mut captured = 0;
@@ -89,7 +120,8 @@ impl Types<'_> {
         for &v in &vars[..captured] {
             ic.set_normal(v);
         }
-        let pattern_type = self.subst(&declared, &origins, &undets);
+        let pattern = self.subst(&declared, &origins, &undets);
+        let mut selectors = Vec::new();
         for e in &exprs {
             let Type::Class(c) = e else {
                 continue;
@@ -97,19 +129,142 @@ impl Types<'_> {
             if !has_any_params(e) {
                 continue;
             }
-            let sup = self.as_super(&pattern_type, c.class)?;
-            if !self.is_same_type_in(
-                &sup,
-                &self.subst(e, &origins[..shared], &undets[..shared]),
-                &[&ic],
-            ) {
+            let sup = self.as_super(&pattern, c.class)?;
+            let selector = self.subst(e, &origins[..shared], &undets[..shared]);
+            if !self.is_same_type_in(&sup, &selector, &[&ic]) {
                 return None;
             }
+            selectors.push(selector);
         }
         ic.do_incorporation(self, &mut Warner::new()).ok()?;
-        let fresh = ic.instantiate_pattern_vars(self, &vars).ok()?;
-        let substituted = ic.as_inst_type(self, &pattern_type);
-        Some(self.upward(&substituted, &fresh))
+        Some(PatternInference {
+            ic,
+            vars,
+            captured,
+            pattern,
+            selectors,
+        })
+    }
+
+    fn ecj_pattern_unresolved(&self, found: &PatternInference, pattern: ClassId) -> bool {
+        let open = |v: InferVar| found.ic.filtered_bounds(v, BoundKind::Eq).is_empty();
+        let linked = |a: InferVar, b: InferVar| {
+            let same = |x, y| {
+                let bounds = found.ic.bound_list(x, BoundKind::Eq);
+                bounds.contains(&Type::Infer(y))
+            };
+            same(a, b) || same(b, a)
+        };
+        let (betas, alphas) = found.vars.split_at(found.captured);
+        let own = all_params(&self.declared_type(pattern));
+        let undets: Vec<Type> = alphas.iter().map(|&v| Type::Infer(v)).collect();
+        found.selectors.iter().any(|selector| {
+            let Type::Class(c) = selector else {
+                return false;
+            };
+            let formals: Vec<Type> = self
+                .own_type_params(c.class)
+                .iter()
+                .map(|v| Type::TypeVar(*v))
+                .collect();
+            c.args.iter().zip(&formals).any(|(arg, formal)| {
+                let Type::Infer(beta) = arg else {
+                    return false;
+                };
+                betas.contains(beta) && open(*beta) && {
+                    let theirs = self.subst_all(&self.get_bounds(formal), &formals, &c.args);
+                    alphas.iter().zip(&own).any(|(alpha, param)| {
+                        linked(*alpha, *beta) && open(*alpha) && {
+                            let ours = self.subst_all(&self.get_bounds(param), &own, &undets);
+                            let known = found.ic.filtered_bounds(*alpha, BoundKind::Upper);
+                            let others: Vec<Type> = undets
+                                .iter()
+                                .filter(|u| **u != Type::Infer(*alpha))
+                                .cloned()
+                                .collect();
+                            let implied = |a: &Type| {
+                                a.class_id().is_some_and(|class| {
+                                    !contains_any(a, &others)
+                                        && known.iter().any(|k| {
+                                            !theirs.contains(k) && self.as_super(k, class).is_some()
+                                        })
+                                })
+                            };
+                            ours.iter()
+                                .filter(|a| !implied(a))
+                                .any(|a| theirs.iter().any(|b| self.bounds_clash(a, b)))
+                        }
+                    })
+                }
+            })
+        })
+    }
+
+    fn ecj_lower_bound_misses(&self, expr: &Type, pattern: ClassId) -> bool {
+        let own = all_params(&self.declared_type(pattern));
+        let selector = match expr {
+            Type::Intersection(_) => {
+                let mut parts = self.direct_supertypes(expr).into_iter();
+                return parts.any(|t| self.ecj_lower_bound_misses(&t, pattern));
+            }
+            Type::TypeVar(_) | Type::Captured(_) => {
+                let upper = self.skip_type_vars(expr);
+                return upper != *expr && self.ecj_lower_bound_misses(&upper, pattern);
+            }
+            Type::Class(c) => c,
+            _ => return false,
+        };
+        let declared = self.declared_type(pattern);
+        let Some(Type::Class(found)) = self.as_super(&declared, selector.class) else {
+            return false;
+        };
+        let wildcard = |t: &Type| matches!(t, Type::Wildcard(_));
+        found.args.iter().zip(&selector.args).any(|(formal, arg)| {
+            let lower = match arg {
+                Type::Wildcard(w) => match &**w {
+                    Wildcard::Super(b) => b,
+                    _ => return false,
+                },
+                Type::Captured(c) => match &c.wildcard {
+                    Wildcard::Super(b) => b,
+                    _ => return false,
+                },
+                _ => return false,
+            };
+            let Type::Class(formal) = formal else {
+                return false;
+            };
+            let Some(Type::Class(lower)) = self.as_super(lower, formal.class) else {
+                return false;
+            };
+            let mut formals = formal.args.iter().filter(|f| contains_any(f, &own));
+            if lower.args.is_empty() {
+                return formals.next().is_some();
+            }
+            formal.args.iter().zip(&lower.args).any(|(f, l)| {
+                contains_any(f, &own)
+                    && match f {
+                        Type::Wildcard(f) => {
+                            matches!(&**f, Wildcard::Super(_))
+                                && matches!(l, Type::Wildcard(l)
+                                    if !matches!(&**l, Wildcard::Super(_)))
+                        }
+                        _ => wildcard(l),
+                    }
+            })
+        })
+    }
+
+    fn bounds_clash(&self, a: &Type, b: &Type) -> bool {
+        let (Some(x), Some(y)) = (a.class_id(), b.class_id()) else {
+            return false;
+        };
+        let (a, b) = match (self.as_super(a, y), self.as_super(b, x)) {
+            (Some(a), _) => (a, b.clone()),
+            (_, Some(b)) => (a.clone(), b),
+            _ => return false,
+        };
+        has_any_params(&a) && has_any_params(&b) && a != b
     }
 
     pub fn upward(&self, t: &Type, vars: &[Type]) -> Type {

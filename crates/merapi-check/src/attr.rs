@@ -262,6 +262,8 @@ pub struct Attr<'a, 'c> {
     pub(crate) anon_created: Option<Type>,
     pub(crate) lambda_is_argument: bool,
     pub(crate) untyped_vars: Vec<(Symbol, Span)>,
+    pub(crate) inferred_locals: Vec<LocalId>,
+    pub(crate) loose_selector: bool,
     pub(crate) varargs_call: bool,
     pub(crate) explicit_mismatch: Option<(ast::LambdaExpr, Type, Type, usize)>,
     pub(crate) missing_lookup: Option<(usize, MissingLookup)>,
@@ -531,6 +533,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             anon_created: None,
             lambda_is_argument: false,
             untyped_vars: Vec::new(),
+            inferred_locals: Vec::new(),
+            loose_selector: false,
             varargs_call: false,
             explicit_mismatch: None,
             missing_lookup: None,
@@ -2233,6 +2237,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                         kind: VarKind::Local,
                     },
                 );
+                let written = decl.as_ref().and_then(|d| d.ty());
+                if written.is_some_and(|t| self.is_var_local(&t)) {
+                    self.inferred_locals.push(id);
+                }
                 if let Some(d) = &decl
                     && let Some(t) = d.ty()
                     && !matches!(&t, ast::Type::ClassType(c) if self.is_var_type(c))
@@ -2587,6 +2595,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let at = self.identity_var_pos(t.syntax(), decl.syntax());
                 self.identity_decl_at(&ty, at, outer, decl.syntax());
             }
+            let from_call = init.as_ref().is_some_and(called);
             let local = self.declare_local(
                 name,
                 ty,
@@ -2599,6 +2608,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     kind: VarKind::Local,
                 },
             );
+            if from_call {
+                self.inferred_locals.push(local);
+            }
             out.push(Stmt {
                 kind: StmtKind::Local { local, init },
                 pos: name_pos,
@@ -4942,6 +4954,14 @@ pub(crate) fn mentions_captured(t: &Type) -> bool {
             }
         },
         Type::Intersection(i) => i.components.iter().any(mentions_captured),
+        _ => false,
+    }
+}
+
+fn called(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Invoke { .. } | ExprKind::New { .. } | ExprKind::Local(_) => true,
+        ExprKind::CheckCast(e) => called(e),
         _ => false,
     }
 }

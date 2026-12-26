@@ -6,6 +6,7 @@ use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::{Attr, LocalInfo, is_var, pref, start};
+use crate::ecj_pattern::PatternSite;
 use crate::enter::node_span;
 use crate::generics::{Conversion, TypeOps};
 use crate::ir::*;
@@ -704,6 +705,16 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
     scan.flipped
 }
 
+fn joins_wildcards(args: &[Expr]) -> bool {
+    let wild = |e: &Expr| !crate::infer::capture_identity(&e.ty);
+    let several = |found: &[Expr]| found.iter().filter(|e| wild(e)).count() > 1;
+    several(args)
+        || args.iter().any(|a| match &a.kind {
+            ExprKind::ArrayLiteral { elements } => several(elements),
+            _ => false,
+        })
+}
+
 impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn take_bindings(&mut self) -> Bindings {
         std::mem::take(&mut self.bindings)
@@ -959,6 +970,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Expr::new(ExprKind::Error, bool_ty, pos);
         }
+        self.loose_selector = self.inferred_operand(&v);
         let pattern = self.pattern(pat, &expr_ty);
         if !v.is_error() && !matches!(pattern.ty, Type::Error) {
             let range = || crate::expr::ecj_instanceof_range(node);
@@ -989,7 +1001,27 @@ impl<'a, 'c> Attr<'a, 'c> {
             target = Type::Error;
             failed = true;
         }
+        let applies = match self.syms().ecj && !failed && !hidden_target {
+            true => {
+                let at = Span::new(self.cx.file, crate::expr::ecj_instanceof_range(node));
+                let operand = e.syntax();
+                self.ecj_pattern_applies(
+                    at,
+                    &expr_ty,
+                    pat,
+                    &target,
+                    operand,
+                    PatternSite::Instanceof,
+                )
+            }
+            false => None,
+        };
+        if applies == Some(false) {
+            target = Type::Error;
+            failed = true;
+        }
         if !failed
+            && applies.is_none()
             && !hidden_target
             && !target.is_primitive()
             && !self.types().is_reifiable(&target)
@@ -1020,7 +1052,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             self.types().is_castable(&expr_ty, &target)
         };
-        if !failed && !castable {
+        if !failed && applies.is_none() && !castable {
             if self.permitted_misses(&expr_ty, &target, pos, node) {
                 return Expr::error(pos);
             }
@@ -1158,7 +1190,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return false;
             }
             let args = [self.display(&shown(self)), self.display(patt_ty)];
-            self.error(messages::INSTANCEOF_REIFIABLE_NOT_SAFE, at, &args);
+            let key = match self.syms().ecj && self.cx.sources.options.source >= 16 {
+                true => messages::UNSAFE_CAST,
+                false => messages::INSTANCEOF_REIFIABLE_NOT_SAFE,
+            };
+            self.error(key, at, &args);
             return false;
         }
         true
@@ -1431,6 +1467,31 @@ impl<'a, 'c> Attr<'a, 'c> {
         );
     }
 
+    fn ecj_pattern_text(&self, node: &SyntaxNode) -> String {
+        let mut out = String::new();
+        let mut previous: Option<merapi_syntax::SyntaxKind> = None;
+        let tokens = node
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| !t.kind().is_trivia());
+        for t in tokens {
+            let text = t.text();
+            let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '?');
+            let spaced = match previous {
+                Some(COMMA) => true,
+                Some(GT | R_BRACK) => text.starts_with(word),
+                Some(_) => out.ends_with(word) && text.starts_with(word),
+                None => false,
+            };
+            if spaced {
+                out.push(' ');
+            }
+            out.push_str(text);
+            previous = Some(t.kind());
+        }
+        out
+    }
+
     fn record_pattern(&mut self, rp: &ast::RecordPattern, target: &Type, pos: TextSize) -> Pattern {
         let node = rp.syntax();
         let nested = rp.components();
@@ -1438,6 +1499,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.syms().ecj && !self.speculative {
             self.ecj_record_pattern_annotations(rp);
         }
+        let mut inferred = false;
         let ty = match rp.ty() {
             Some(ast::Type::ClassType(c)) if is_var(&c) => {
                 self.error(messages::DECONSTRUCTION_PATTERN_VAR_NOT_ALLOWED, at, &[]);
@@ -1447,9 +1509,31 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let ty = self.resolve_type_node(&t);
                 match ty.class_id() {
                     Some(c) if self.types().is_generic(c) && self.types().is_raw(&ty) => {
-                        match self.instantiate_pattern_type(target, c) {
+                        inferred = self.syms().ecj;
+                        let found = match self.syms().ecj {
+                            true => self.ecj_record_type(target, c),
+                            false => self.instantiate_pattern_type(target, c),
+                        };
+                        let found = found.or_else(|| self.lenient_pattern_type(target, c));
+                        match found {
                             Some(t) => t,
                             None => {
+                                if self.syms().ecj {
+                                    let shown = self.ecj_pattern_text(node);
+                                    self.error(messages::PATTERN_TYPE_CANNOT_INFER, at, &[shown]);
+                                    if let Some(outer) = node
+                                        .ancestors()
+                                        .skip(1)
+                                        .find(|p| p.kind() == RECORD_PATTERN)
+                                    {
+                                        self.ecj_component_mismatch(at, target, c, &outer);
+                                    }
+                                    return Pattern {
+                                        kind: PatternKind::Binding(None),
+                                        ty: Type::Error,
+                                        pos,
+                                    };
+                                }
                                 self.error(messages::PATTERN_TYPE_CANNOT_INFER, at, &[]);
                                 ty
                             }
@@ -1469,19 +1553,26 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .is_ok_and(|i| i.flags.contains(Flags::RECORD))
         });
         let mut components = Vec::new();
+        let mut declared = Vec::new();
         let expected: Vec<(Symbol, Symbol, Type)> = match record {
             Some(r) => {
                 let site = match self.types().mt {
                     Some(mt) => mt.capture(&ty),
                     None => ty.clone(),
                 };
+                let raw = inferred && target.class_id() == Some(r) && self.types().is_raw(target);
                 let info = self.model().complete(r).ok();
                 info.map(|i| {
                     i.record_components
                         .iter()
                         .map(|rc| {
-                            let mty = self.types().member_type(&site, r, &rc.ty);
-                            (rc.name, rc.descriptor, self.upward_type(&mty))
+                            let mty = match &rc.ty {
+                                Type::TypeVar(_) if raw => self.types().erasure(&rc.ty),
+                                _ => self.types().member_type(&site, r, &rc.ty),
+                            };
+                            let shown = self.upward_type(&mty);
+                            declared.push(mty);
+                            (rc.name, rc.descriptor, shown)
                         })
                         .collect()
                 })
@@ -1519,7 +1610,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 None => (Type::Error, None),
             };
             let saved = std::mem::take(&mut self.pattern_bindings);
-            let p = self.pattern_inner(np, &cty, false);
+            let nested = match np {
+                ast::Pattern::RecordPattern(_) if inferred => declared
+                    .get(i)
+                    .and_then(|c| self.ecj_nested_target(&ty, c, i)),
+                _ => None,
+            };
+            let p = self.pattern_inner(np, nested.as_ref().unwrap_or(&cty), false);
             let inner = std::mem::replace(&mut self.pattern_bindings, saved);
             if expected.get(i).is_some()
                 && !matches!(p.ty, Type::Error)
@@ -1527,16 +1624,30 @@ impl<'a, 'c> Attr<'a, 'c> {
             {
                 let pat_at = self.span_at(start(np.syntax()), np.syntax());
                 let primitive = p.ty.is_primitive() || cty.is_primitive();
+                let applies = match self.syms().ecj && !primitive {
+                    true => self.ecj_pattern_applies(
+                        pat_at,
+                        &declared[i],
+                        np,
+                        &p.ty,
+                        node,
+                        PatternSite::Component,
+                    ),
+                    false => None,
+                };
                 if self.syms().ecj {
                     let applicable = match primitive {
                         true => p.ty == cty || self.ecj_primitive_route(&cty, &p.ty),
-                        false => self.types().is_castable_conv(&cty, &p.ty) != Conversion::No,
+                        false => {
+                            applies.is_some()
+                                || self.types().is_castable_conv(&cty, &p.ty) != Conversion::No
+                        }
                     };
                     if !applicable {
                         let args = [self.display(&cty), self.display(&p.ty)];
                         let key = crate::ecj_messages::RECORD_COMPONENT_MISMATCH;
                         self.error(key, pat_at, &args);
-                    } else if !primitive {
+                    } else if !primitive && applies.is_none() {
                         self.castable_pattern_from(pat_at, &cty, &p.ty, false);
                     }
                 } else if !primitive {
@@ -1608,14 +1719,46 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn instantiate_pattern_type(&self, expr: &Type, record: ClassId) -> Option<Type> {
+        match self.types().mt {
+            Some(mt) => mt.instantiate_pattern_type(expr, record),
+            None => self.declared_pattern_type(expr, record),
+        }
+    }
+
+    pub(crate) fn inferred_operand(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::ArrayElement { array, .. } => match &array.kind {
+                ExprKind::Local(local) => self.inferred_locals.contains(local),
+                ExprKind::Field { .. } => false,
+                _ => true,
+            },
+            ExprKind::CheckCast(e) => self.inferred_operand(e),
+            ExprKind::Local(local) => self.inferred_locals.contains(local),
+            ExprKind::Field { receiver, .. } => self.inferred_operand(receiver),
+            ExprKind::Invoke { receiver, args, .. } => {
+                joins_wildcards(args) || receiver.as_ref().is_some_and(|r| self.inferred_operand(r))
+            }
+            _ => false,
+        }
+    }
+
+    fn lenient_pattern_type(&self, expr: &Type, record: ClassId) -> Option<Type> {
+        if !self.syms().ecj || !self.loose_selector {
+            return None;
+        }
+        let found = self.declared_pattern_type(expr, record)?;
+        let safe = match self.types().is_castable_conv(expr, &found) {
+            Conversion::Ok => true,
+            Conversion::Unchecked => self.types().is_reifiable(&found),
+            Conversion::No => false,
+        };
+        safe.then_some(found)
+    }
+
+    fn declared_pattern_type(&self, expr: &Type, record: ClassId) -> Option<Type> {
         let types = self.types();
         if expr.class_id() == Some(record) {
             return Some(expr.clone());
-        }
-        if let Some(mt) = types.mt
-            && !self.syms().ecj
-        {
-            return mt.instantiate_pattern_type(expr, record);
         }
         let params: Vec<_> = types.type_params(record).to_vec();
         let declared = types.this_type(record);

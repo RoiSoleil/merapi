@@ -1093,6 +1093,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             if ecj_void && let Some(scope) = self.scopes.last_mut() {
                 scope.retain(|&x| x != id);
             }
+            let written = p
+                .ty()
+                .is_some_and(|t| !matches!(&t, ast::Type::ClassType(c) if self.is_lambda_var(c)));
+            if !written {
+                self.inferred_locals.push(id);
+            }
             self.locals[id.index()].annos = param_annos;
             self.locals[id.index()].decl_annos = decl_annos;
             params.push(id);

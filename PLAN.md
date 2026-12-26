@@ -236,6 +236,8 @@ Known gaps of `ecj` mode: `mx(same(Collections.emptyList()))` with `<T extends C
 
 Still refused by mistake in `ecj` mode: `run(() -> { new Object() { { throw new IOException(); } }; })` with `<E extends Exception> void run(Runner<E> r) throws E`. ECJ infers `E` from the initializers of the anonymous classes of the lambda, Merapi from its statements only ([anon-init-lambda-inference](tests/fixtures/errors/anon-init-lambda-inference)).
 
+Accepted by mistake in `ecj` mode: a record pattern without type arguments whose type ECJ cannot infer, when the type of the selector is itself inferred by a call or a join of array types. With `interface A<T extends Comparable<T>>` and `record R<T extends Comparable<T>>(T t) implements A<T>`, ECJ refuses `z instanceof R(var v)` with an `A<?> o` and `var z = id(o)`. ECJ knows more about some of these types than Merapi, so `Attr::lenient_pattern_type` keeps the simple inference there: a valid program must not be refused. This covers the variables without a written type of an enhanced `for`, of a lambda or initialized by a call, their members, the calls with several wildcard arguments, and the elements of an array which is not a variable or a field.
+
 ECJ behaviors that depend on the order, or that fail, and are not replicated in `ecj` mode:
 
 - `SwitchStatement.TNode.addPattern` throws a `NullPointerException` when no permitted subtype fits the type of a sealed component: with `sealed interface A<T> { }`, `final class B implements A<String> { }` and `record W<T>(A<T> a, A<?> b) { }`, ECJ fails on `case W(var a, B b)` for a `W<Integer>`. Merapi keeps the type of the component as its only case.

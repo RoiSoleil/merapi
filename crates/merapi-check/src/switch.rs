@@ -994,6 +994,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             let Some(p) = cp.pattern() else {
                                 continue;
                             };
+                            self.loose_selector = self.inferred_operand(&selector);
                             let pattern = self.pattern(&p, &seltype);
                             let bindings = std::mem::take(&mut self.pattern_bindings);
                             let pat_at = self.span_at(start(p.syntax()), p.syntax());
@@ -1023,9 +1024,25 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 if primary.is_primitive() && primary != seltype {
                                     self.check_preview_primitive(p.syntax());
                                 }
-                                let missing = !self.types().is_castable(&seltype, &primary)
+                                let applies = match self.syms().ecj {
+                                    true => {
+                                        let operand =
+                                            selector_node.as_ref().map_or(node, |e| e.syntax());
+                                        self.ecj_pattern_applies(
+                                            pat_at,
+                                            &seltype,
+                                            &p,
+                                            &primary,
+                                            operand,
+                                            crate::ecj_pattern::PatternSite::Case,
+                                        )
+                                    }
+                                    false => None,
+                                };
+                                let missing = applies.is_none()
+                                    && !self.types().is_castable(&seltype, &primary)
                                     && self.permitted_misses(&seltype, &primary, start(node), node);
-                                if !missing {
+                                if !missing && applies.is_none() {
                                     let _ = self.castable_written_pattern(
                                         pat_at, &seltype, &primary, &p, uncaptured,
                                     );
