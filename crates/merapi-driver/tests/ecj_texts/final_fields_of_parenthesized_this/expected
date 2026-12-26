@@ -1,0 +1,23 @@
+false
+----------
+1. ERROR in A.java (at line 5)
+	A(int v) {
+	^^^^^^^^
+The blank final field a may not have been initialized
+----------
+2. ERROR in A.java (at line 6)
+	(this).a = v;
+	       ^
+The final field A.a cannot be assigned
+----------
+3. ERROR in A.java (at line 16)
+	final int c;
+	          ^
+The blank final field c may not have been initialized
+----------
+4. ERROR in A.java (at line 19)
+	((this)).c = 1;
+	         ^
+The final field B.c cannot be assigned
+----------
+4 problems (4 errors)
