@@ -1,0 +1,58 @@
+false
+----------
+1. WARNING in A.java (at line 2)
+	void a0(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { Object x = (Serializable & Cloneable) o; }
+	                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Serializable & Cloneable
+----------
+2. WARNING in A.java (at line 3)
+	void a1(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { Object x = (Cloneable & Serializable) o; }
+	                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Serializable & Cloneable
+----------
+3. WARNING in A.java (at line 4)
+	void a2(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { Object x = (Cloneable & Serializable) oa; }
+	                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object[] to Serializable & Cloneable
+----------
+4. WARNING in A.java (at line 5)
+	void a3(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { Object x = (Serializable & Cloneable) oa; }
+	                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object[] to Serializable & Cloneable
+----------
+5. WARNING in A.java (at line 6)
+	void a4(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { Object x = (List<String> & Serializable & Cloneable) o; }
+	                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to Serializable & Cloneable & List<String>
+----------
+6. WARNING in A.java (at line 6)
+	void a4(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { Object x = (List<String> & Serializable & Cloneable) o; }
+	                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Serializable & Cloneable & List<String>
+----------
+7. WARNING in A.java (at line 7)
+	void a5(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { Object x = (Serializable & Cloneable) t; }
+	                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from T to Serializable & Cloneable
+----------
+8. ERROR in A.java (at line 8)
+	void a6(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { Object x = (Serializable & Comparable<String> & Cloneable) (Integer) o; }
+	                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot cast from Integer to Serializable & Cloneable & Comparable<String>
+----------
+9. WARNING in A.java (at line 8)
+	void a6(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { Object x = (Serializable & Comparable<String> & Cloneable) (Integer) o; }
+	                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Integer to Serializable & Cloneable & Comparable<String>
+----------
+10. WARNING in A.java (at line 9)
+	void a7(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { Object x = (Runnable & Serializable) c; }
+	                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Cloneable to Serializable & Runnable
+----------
+11. WARNING in A.java (at line 10)
+	void a8(Cloneable c, Serializable s, Object o, Object[] oa, Cloneable[] ca, T t) { Object x = (Serializable & Runnable) c; }
+	                                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Cloneable to Serializable & Runnable
+----------
+11 problems (1 error, 10 warnings)

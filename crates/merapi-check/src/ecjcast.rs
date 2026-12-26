@@ -616,7 +616,11 @@ impl Attr<'_, '_> {
                 let is_class =
                     |t: &Type| t.class_id().is_some_and(|c| !self.types().is_interface(c));
                 if !comps.first().is_some_and(|t| is_class(t)) {
-                    comps.sort_by_key(|t| (!is_class(t), self.display(t)));
+                    comps.sort_by_cached_key(|t| {
+                        let class = t.class_id().map(|c| self.model().class_name(c));
+                        let name = class.map(|n| n.as_str().replace(['/', '$'], "."));
+                        (!is_class(t), name, self.display(t))
+                    });
                 }
                 comps
                     .iter()
