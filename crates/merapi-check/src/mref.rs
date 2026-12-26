@@ -3174,7 +3174,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     || mt.is_assignable(&captured, &desc.ret, None, &mut w));
             if ok
                 && w.has_non_silent_unchecked()
-                && !(self.cx.sources.options.ecj.active && lookup.kind == Kind::Ctor)
+                && !self.syms().ecj
                 && !self.checked_in_argument(node)
             {
                 self.warn_unchecked_assign(at, &res_ty, &desc.ret);
