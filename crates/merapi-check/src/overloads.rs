@@ -191,10 +191,10 @@ impl Attr<'_, '_> {
             return;
         }
         let site = mt.make_intersection(bounds.to_vec());
-        if lints & crate::lint::category_bit("overloads") != 0 {
+        if lints & const { crate::lint::category_bit("overloads") } != 0 {
             self.lint_intersection_overloads(mt, &site, bounds, at);
         }
-        if lints & crate::lint::category_bit("try") != 0 {
+        if lints & const { crate::lint::category_bit("try") } != 0 {
             self.lint_intersection_close(&site, at);
         }
     }
@@ -342,7 +342,7 @@ impl Attr<'_, '_> {
                 false
             })
         };
-        let bit = crate::lint::category_bit("overloads");
+        let bit = const { crate::lint::category_bit("overloads") };
         let header = cx.header;
         let suppressed = |m: MethodId| -> bool {
             if m.class != site {

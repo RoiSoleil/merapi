@@ -67,14 +67,37 @@ pub const CATEGORIES: &[Category] = &[
 
 pub const ALL: LintSet = (1 << CATEGORIES.len()) - 1;
 
-pub fn index(name: &str) -> Option<usize> {
-    CATEGORIES
-        .iter()
-        .position(|c| c.name == name || c.aliases.contains(&name))
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut i = 0;
+    while i < a.len() && i < b.len() && a[i] == b[i] {
+        i += 1;
+    }
+    i == a.len() && i == b.len()
 }
 
-pub fn category_bit(name: &str) -> LintSet {
-    index(name).map_or(0, |i| 1 << i)
+pub const fn index(name: &str) -> Option<usize> {
+    let mut i = 0;
+    while i < CATEGORIES.len() {
+        let mut found = same(CATEGORIES[i].name, name);
+        let mut alias = 0;
+        while alias < CATEGORIES[i].aliases.len() {
+            found |= same(CATEGORIES[i].aliases[alias], name);
+            alias += 1;
+        }
+        if found {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+pub const fn category_bit(name: &str) -> LintSet {
+    match index(name) {
+        Some(i) => 1 << i,
+        None => 0,
+    }
 }
 
 pub fn get(bit: LintSet) -> Option<&'static Category> {

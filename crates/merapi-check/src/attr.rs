@@ -2186,7 +2186,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 let suppressed = decl.as_ref().and_then(|d| d.modifiers()).is_some_and(|m| {
                     crate::lint::variable_suppressions(Some(&m))
-                        & crate::lint::category_bit("unchecked")
+                        & const { crate::lint::category_bit("unchecked") }
                         != 0
                 });
                 if !suppressed {
@@ -2727,7 +2727,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             crate::lint_messages::ACCESS_TO_MEMBER_FROM_SERIALIZABLE_ELEMENT
         };
-        if self.suppress & crate::lint::category_bit("serial") != 0 {
+        if self.suppress & const { crate::lint::category_bit("serial") } != 0 {
             return;
         }
         let mut d = Diagnostic::warning(key).lint("serial").at(at);
@@ -4127,7 +4127,7 @@ pub fn attribute_with<'a>(
     } else if sources.classes()[index].kind == crate::enter::NestKind::Anonymous {
         diagnostics.extend(crate::identity::anonymous(&cx));
     }
-    if sources.options.lints & crate::lint::category_bit("overloads") != 0 {
+    if sources.options.lints & const { crate::lint::category_bit("overloads") } != 0 {
         let mut attr = Attr::new(&cx, false);
         attr.lint_overloads(&cx, cx.members());
         diagnostics.extend(attr.diags);
@@ -4649,7 +4649,7 @@ pub fn attribute_with<'a>(
             attr.ecj_api_leaks(&cx, members);
             diagnostics.extend(attr.diags);
         }
-    } else if sources.options.lints & crate::lint::category_bit("exports") != 0 {
+    } else if sources.options.lints & const { crate::lint::category_bit("exports") } != 0 {
         let mut attr = Attr::new(&cx, false);
         attr.lint_exports(&cx, members);
         diagnostics.extend(attr.diags);

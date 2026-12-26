@@ -245,7 +245,7 @@ impl<'a> Analyzer<'a> {
     }
 
     fn suppressed(&self, pos: TextSize) -> bool {
-        let bit = crate::lint::category_bit("this-escape");
+        let bit = const { crate::lint::category_bit("this-escape") };
         self.ranges
             .iter()
             .any(|(range, set)| set & bit != 0 && (range.start() == pos || range.contains(pos)))

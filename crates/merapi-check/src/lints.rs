@@ -30,7 +30,7 @@ fn integral_value(c: &Const) -> Option<i64> {
 
 fn is_reported_class(cx: &crate::attr::ClassCx<'_>, class: ClassId) -> bool {
     use merapi_model::Flags;
-    let auxiliary = crate::lint::category_bit("auxiliaryclass");
+    let auxiliary = const { crate::lint::category_bit("auxiliaryclass") };
     let model = cx.model;
     let deprecated = Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0);
     let preview = Flags(Flags::PREVIEW_API.0 | Flags::PREVIEW_REFLECTIVE.0);
@@ -656,7 +656,7 @@ pub(crate) fn class_lints(
 ) -> Vec<merapi_diag::Diagnostic> {
     let mut attr = Attr::new(cx, false);
     let at = attr.span_at(decl_pos, class_node);
-    if cx.sources.options.lints & crate::lint::category_bit("serial") != 0 {
+    if cx.sources.options.lints & const { crate::lint::category_bit("serial") } != 0 {
         attr.lint_serial(members, at, class_node, first_reference);
     }
     attr.diags
@@ -668,7 +668,8 @@ impl Attr<'_, '_> {
         let cx = self.cx;
         let info = cx.info;
         let model = self.model();
-        if cx.sources.options.lints & crate::lint::category_bit("missing-explicit-ctor") == 0
+        if cx.sources.options.lints & const { crate::lint::category_bit("missing-explicit-ctor") }
+            == 0
             || cx.sources.options.source < 9
             || info.flags.contains(Flags::ENUM)
             || info
@@ -2000,7 +2001,7 @@ impl Attr<'_, '_> {
 
     fn check_auxiliary(&mut self, class: ClassId, pos: merapi_span::TextSize, node: &SyntaxNode) {
         use merapi_model::Flags;
-        let bit = crate::lint::category_bit("auxiliaryclass");
+        let bit = const { crate::lint::category_bit("auxiliaryclass") };
         let options = &self.cx.sources.options;
         if self.constant_only || options.lints & bit == 0 {
             return;

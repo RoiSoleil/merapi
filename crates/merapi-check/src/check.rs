@@ -946,7 +946,7 @@ impl<'a> ClassCx<'a> {
             if self.sources.options.javac >= 25 {
                 out.push(d.lint("overrides"));
             } else {
-                let bit = crate::lint::category_bit("overrides");
+                let bit = const { crate::lint::category_bit("overrides") };
                 if self.sources.options.lints & bit != 0 {
                     let green = &self.sources.files[self.sources.classes()[self.index].file].green;
                     let suppressed = crate::lint::suppression_ranges(green)
