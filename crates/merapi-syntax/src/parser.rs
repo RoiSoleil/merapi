@@ -850,6 +850,13 @@ impl<'t> Parser<'t> {
         balance == 0
     }
 
+    pub(crate) fn suspect_ecj(&mut self, suspicious: bool) {
+        if self.ecj && suspicious {
+            let range = self.current_range();
+            self.push_error_force_args(range, messages::ECJ_GRAMMAR_CHECK, Vec::new());
+        }
+    }
+
     pub(crate) fn push_error_force(&mut self, range: TextRange, key: MessageKey) {
         self.push_error_force_args(range, key, Vec::new());
     }

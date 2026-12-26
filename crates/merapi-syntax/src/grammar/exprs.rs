@@ -765,6 +765,7 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
                 let m = p.start();
                 p.bump(L_PAREN);
                 p.ecj_cast_head = p.ecj;
+                let primitive = p.current().is_primitive_type() && p.nth_at(1, R_PAREN);
                 let ty = parse_type(p);
                 p.ecj_cast_head = false;
                 if let Some(ty) = ty
@@ -777,6 +778,7 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
                     i.complete(p, INTERSECTION_TYPE);
                 }
                 p.expect(R_PAREN);
+                p.suspect_ecj(!primitive && matches!(p.current(), PLUS | MINUS | PLUS2 | MINUS2));
                 with_expr_completion(p, |p| unary(p, ctx));
                 return Some(m.complete(p, CAST_EXPR));
             }
@@ -889,6 +891,10 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
             par_expr(p);
             switch_block(p, true);
             p.term_done = !p.ecj;
+            p.suspect_ecj(matches!(
+                p.current(),
+                DOT | L_BRACK | COLON2 | PLUS2 | MINUS2
+            ));
             m.complete(p, SWITCH_EXPR)
         }
         _ => {
@@ -1379,6 +1385,10 @@ fn term3_rest(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {
                     type_arguments(p, true);
                 }
                 if p.at(NEW_KW) {
+                    p.suspect_ecj(!matches!(
+                        cm.kind(),
+                        NAME_EXPR | FIELD_ACCESS | CLASS_TYPE | ARRAY_TYPE | PRIMITIVE_TYPE
+                    ));
                     p.bump(NEW_KW);
                 } else {
                     ident_or_error(p);

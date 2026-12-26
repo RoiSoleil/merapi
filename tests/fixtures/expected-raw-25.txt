@@ -880,6 +880,7 @@ errors/enclosing-instance-not-reference
 errors/enclosing-instance-void
 errors/enum-and-record-constructor-errors
 errors/enum-constant-body-position
+errors/enum-constant-type-arguments
 errors/enum-label-qualified
 errors/enum-label-qualified-release17
 errors/enum-static-ref-in-lambda

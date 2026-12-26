@@ -12793,6 +12793,46 @@ class A {
 }
 
 #[test]
+fn the_grammar_of_ecj_rejects_what_javac_reads() {
+    let refused = [
+        (
+            "class A { int m(int n) { return switch (n) { default -> \"b\"; }.length(); } }",
+            1,
+        ),
+        ("class A { Object o = (Comparable<Integer>) -1; }", 1),
+        (
+            "class A { java.util.function.Supplier<Object> s = this::new; }",
+            1,
+        ),
+        (
+            "class A { java.util.function.Supplier<Object> s = super::new; }",
+            1,
+        ),
+        (
+            "class A { void m() { final default record R(int a) { } } }",
+            1,
+        ),
+        ("enum A { <T> X }", 4),
+        ("record A(int a) { <T> A { } }", 2),
+    ];
+    for (source, count) in refused {
+        check(source, &vec![(1, "Syntax error"); count]);
+    }
+    check(
+        "class A { java.util.function.IntConsumer c = (final default int i) -> { }; }",
+        &[(1, "misplaced construct"), (1, "delete these tokens")],
+    );
+    let accepted = [
+        "class A { int m(int n) { return (switch (n) { default -> \"b\"; }).length(); } }",
+        "class A { Object o = (Comparable<Integer>) (-1); long l = (long) -1; }",
+        "class A { java.util.function.IntFunction<int[]> s = int[]::new; }",
+    ];
+    for source in accepted {
+        check(source, &[]);
+    }
+}
+
+#[test]
 fn type_annotations_are_placed_like_ecj() {
     check(
         r#"import java.lang.annotation.*;

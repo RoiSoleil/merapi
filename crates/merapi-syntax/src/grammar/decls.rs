@@ -52,7 +52,7 @@ impl<'t> BodyCtx<'t> {
     }
 }
 
-fn modifier_flag(kind: SyntaxKind) -> u32 {
+pub(super) fn modifier_flag(kind: SyntaxKind) -> u32 {
     match kind {
         PUBLIC_KW => 1,
         PROTECTED_KW => 1 << 1,
@@ -1249,6 +1249,10 @@ fn enum_constant(p: &mut Parser<'_>) {
         mods.abandon(p);
     }
     if p.at(LT) {
+        p.suspect_ecj(true);
+        if !p.ecj {
+            p.error_here(messages::ILLEGAL_START_OF_TYPE);
+        }
         super::types::type_arguments(p, false);
     }
     ident_or_error(p);
@@ -2858,6 +2862,7 @@ pub(crate) fn member_rest(
         return;
     }
     if is_record && p.at(IDENT) && p.nth_at(1, L_BRACE) {
+        p.suspect_ecj(has_type_params);
         compact_constructor_name(p, ctx.name);
         p.bump(IDENT);
         block_named(p, "MethodBody", "MethodBody");
@@ -4702,6 +4707,12 @@ fn formal_parameter(
     };
     let mods = modifiers(p);
     let has_mods = mods.is_some();
+    p.suspect_ecj(
+        ctx == ParamCtx::Lambda
+            && mods
+                .as_ref()
+                .is_some_and(|m| m.flags & modifier_flag(DEFAULT_KW) != 0),
+    );
     if let Some(mods) = &mods
         && mods.flags & !modifier_flag(FINAL_KW) != 0
         && !p.ecj

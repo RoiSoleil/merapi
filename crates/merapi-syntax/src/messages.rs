@@ -872,6 +872,14 @@ pub const ILLEGAL_MODIFIERS_FOR_ELIDED_TYPE: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const ECJ_GRAMMAR_CHECK: MessageKey = MessageKey {
+    code: "M4205",
+    merapi: "Syntax error",
+    javac: "Syntax error",
+    ecj: "Syntax error",
+    raw: "",
+};
+
 pub const TYPE_ANNOTATIONS_ILLEGAL_HERE: MessageKey = MessageKey {
     code: "M1188",
     merapi: "type annotations are not allowed here",
@@ -1018,4 +1026,5 @@ pub const ALL: &[MessageKey] = &[
     INSERT_RPAREN_TO_COMPLETE,
     ILLEGAL_MODIFIERS_FOR_ELIDED_TYPE,
     TYPE_ANNOTATIONS_ILLEGAL_HERE,
+    ECJ_GRAMMAR_CHECK,
 ];

@@ -157,6 +157,18 @@ pub fn rediagnose(
     text: &str,
     options: Options,
     diagnostics: Vec<Diagnostic>,
+    reparse: impl FnMut(&[Repair]) -> (SyntaxNode, Vec<Diagnostic>),
+) -> Vec<Diagnostic> {
+    let mut found = diagnose(file, text, options, diagnostics, reparse);
+    found.retain(|d| d.key != messages::ECJ_GRAMMAR_CHECK);
+    found
+}
+
+fn diagnose(
+    file: FileId,
+    text: &str,
+    options: Options,
+    diagnostics: Vec<Diagnostic>,
     mut reparse: impl FnMut(&[Repair]) -> (SyntaxNode, Vec<Diagnostic>),
 ) -> Vec<Diagnostic> {
     if !diagnostics.iter().any(replaced) {

@@ -322,6 +322,7 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
         kind if matches!(kind, AT | FINAL_KW) || modified_local(p, 0) => {
             let m = p.start();
             modifiers(p);
+            suspect_default(p);
             if is_declaration(p) {
                 return Some(type_decl(p, m).kind());
             }
@@ -337,6 +338,7 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
         ABSTRACT_KW | STRICTFP_KW | INTERFACE_KW | CLASS_KW | ENUM_KW => {
             let m = p.start();
             modifiers(p);
+            suspect_default(p);
             if is_declaration(p) {
                 return Some(type_decl(p, m).kind());
             }
@@ -361,6 +363,7 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
             if sealed_local {
                 let m = p.start();
                 modifiers(p);
+                suspect_default(p);
                 if is_declaration(p) {
                     return Some(type_decl(p, m).kind());
                 }
@@ -372,6 +375,7 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
     if is_record_start(p) {
         let m = p.start();
         modifiers(p);
+        suspect_default(p);
         return Some(type_decl(p, m).kind());
     }
     if (matches!(p.current(), IDENT | UNDERSCORE) || p.at(THIS_KW) && !p.ecj) && p.nth_at(1, COLON)
@@ -483,6 +487,11 @@ fn starts_with_generic_name(p: &Parser<'_>) -> bool {
         n += 2;
     }
     p.nth_at(n, LT)
+}
+
+fn suspect_default(p: &mut Parser<'_>) {
+    let default = super::decls::modifier_flag(DEFAULT_KW);
+    p.suspect_ecj(p.last_modifier_flags & default != 0);
 }
 
 fn local_class_follows(p: &Parser<'_>, mut n: usize) -> bool {
