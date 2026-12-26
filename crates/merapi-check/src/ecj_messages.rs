@@ -130,6 +130,8 @@ pub const CONST_NON_NULL_FIELD_COMPARISON: MessageKey = ecj(
     "W4532",
     "Null comparison always yields false: The field {0} is a nonnull constant",
 );
+pub const ASSIGNMENT_NO_EFFECT: MessageKey =
+    ecj("W4697", "The assignment to variable {0} has no effect");
 pub const COMPARING_IDENTICAL: MessageKey = ecj("W4533", "Comparing identical expressions");
 pub const NON_STATIC_ACCESS_TO_STATIC_FIELD: MessageKey = ecj(
     "W4534",

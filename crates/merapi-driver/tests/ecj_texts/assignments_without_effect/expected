@@ -1,0 +1,78 @@
+true
+----------
+1. WARNING in A.java (at line 8)
+	f = f;
+	^^^^^
+The assignment to variable f has no effect
+----------
+2. WARNING in A.java (at line 13)
+	f = f;
+	^^^^^
+The assignment to variable f has no effect
+----------
+3. WARNING in A.java (at line 14)
+	this.f = f;
+	^^^^^^^^^^
+The assignment to variable f has no effect
+----------
+4. WARNING in A.java (at line 15)
+	f = this.f;
+	^^^^^^^^^^
+The assignment to variable f has no effect
+----------
+5. WARNING in A.java (at line 16)
+	this.f = this.f;
+	^^^^^^^^^^^^^^^
+The assignment to variable f has no effect
+----------
+6. WARNING in A.java (at line 17)
+	(f) = (f);
+	^^^^^^^^^
+The assignment to variable f has no effect
+----------
+7. WARNING in A.java (at line 27)
+	s = s;
+	^^^^^
+The assignment to variable s has no effect
+----------
+8. WARNING in A.java (at line 28)
+	A.s = s;
+	^^^^^^^
+The assignment to variable s has no effect
+----------
+9. WARNING in A.java (at line 29)
+	s = A.s;
+	^^^^^^^
+The assignment to variable s has no effect
+----------
+10. WARNING in A.java (at line 33)
+	p = p;
+	^^^^^
+The assignment to variable p has no effect
+----------
+11. WARNING in A.java (at line 35)
+	x = x = 2;
+	^^^^^^^^^
+The assignment to variable x has no effect
+----------
+12. WARNING in A.java (at line 36)
+	x = ++x;
+	^^^^^^^
+The assignment to variable x has no effect
+----------
+13. WARNING in A.java (at line 40)
+	for (int i = 0; i < x; i = i) {
+	                       ^^^^^
+The assignment to variable i has no effect
+----------
+14. WARNING in A.java (at line 43)
+	f = f;
+	^^^^^
+The assignment to variable f has no effect
+----------
+15. WARNING in A.java (at line 51)
+	f = f;
+	^^^^^
+The assignment to variable f has no effect
+----------
+15 problems (15 warnings)

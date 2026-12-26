@@ -11075,6 +11075,92 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_direct_reference(e: &ast::Expr) -> Option<(ast::Expr, SyntaxToken)> {
+        match crate::lambda::strip_parens(e) {
+            ast::Expr::NameExpr(n) => {
+                let token = n.name()?;
+                Some((ast::Expr::NameExpr(n), token))
+            }
+            ast::Expr::FieldAccess(f) => {
+                let token = f.name()?;
+                Some((ast::Expr::FieldAccess(f), token))
+            }
+            ast::Expr::AssignExpr(a) if a.op() == Some(EQ) => Self::ecj_direct_reference(&a.lhs()?),
+            ast::Expr::PrefixExpr(p) if matches!(p.op(), Some(PLUS2 | MINUS2)) => {
+                Self::ecj_direct_reference(&p.operand()?)
+            }
+            _ => None,
+        }
+    }
+
+    fn ecj_assignment_without_effect(
+        &mut self,
+        target: &Expr,
+        l: &ast::Expr,
+        r: &ast::Expr,
+        node: &SyntaxNode,
+    ) {
+        let (Some((assigned, name)), Some((read, other))) =
+            (Self::ecj_direct_reference(l), Self::ecj_direct_reference(r))
+        else {
+            return;
+        };
+        if ast::token_name(&name) != ast::token_name(&other) {
+            return;
+        }
+        let dotted = std::iter::successors(node.first_token(), |t| t.prev_token())
+            .skip(1)
+            .find(|t| !t.kind().is_trivia())
+            .is_some_and(|t| t.kind() == DOT);
+        if dotted {
+            return;
+        }
+        let mut fork = self.fork();
+        fork.speculative = true;
+        let source = fork.expr(&read);
+        let direct = |node: &ast::Expr, e: &Expr| match node {
+            ast::Expr::FieldAccess(f) => {
+                let this = matches!(
+                    f.receiver().as_ref().map(crate::lambda::strip_parens),
+                    Some(ast::Expr::ThisExpr(t)) if t.qualifier().is_none()
+                );
+                this || matches!(e.kind, ExprKind::StaticField { .. })
+            }
+            _ => true,
+        };
+        let same = match (&target.kind, &source.kind) {
+            (ExprKind::Local(a), ExprKind::Local(b)) => a == b,
+            (
+                ExprKind::Captured { frame, local, .. },
+                ExprKind::Captured {
+                    frame: f, local: o, ..
+                },
+            ) => frame == f && local == o,
+            (ExprKind::Field { field: a, .. }, ExprKind::Field { field: b, .. })
+            | (ExprKind::StaticField { field: a, .. }, ExprKind::StaticField { field: b, .. }) => {
+                a.owner == b.owner
+                    && self
+                        .field_flags(a)
+                        .is_some_and(|(_, flags)| !flags.contains(Flags::VOLATILE))
+            }
+            _ => false,
+        };
+        let broken = || {
+            let mut members = node.ancestors();
+            members
+                .find(|a| matches!(a.kind(), METHOD_DECL | CONSTRUCTOR_DECL | CLASS_BODY))
+                .is_some_and(|m| m.descendants().any(|d| d.kind() == ERROR))
+        };
+        if same && direct(&assigned, target) && direct(&read, &source) && !broken() {
+            let at = Span::new(self.cx.file, crate::unused::trimmed_range(node));
+            self.cx.sources.ecj_warn(
+                merapi_diag::Diagnostic::warning(crate::ecj_messages::ASSIGNMENT_NO_EFFECT)
+                    .arg(ast::token_name(&name).to_string())
+                    .at(at),
+            );
+        }
+    }
+
     fn assign(&mut self, a: &ast::AssignExpr) -> Expr {
         let node = a.syntax();
         let pos = pref(node);
@@ -11148,6 +11234,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     &r,
                     l.syntax(),
                 );
+            }
+            if self.syms().ecj && !self.speculative {
+                self.ecj_assignment_without_effect(&target, &l, &r, node);
             }
             let Some(target) = self.lvalue(target, l.syntax()) else {
                 return self.failed_assignment(target_ty, pos);
