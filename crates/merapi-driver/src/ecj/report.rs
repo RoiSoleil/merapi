@@ -625,7 +625,18 @@ impl EcjReport {
                 } else if d.key == merapi_check::ecj_messages::METHOD_CAN_BE_STATIC
                     || d.key == merapi_check::ecj_messages::METHOD_CAN_POTENTIALLY_BE_STATIC
                 {
+                    6
+                } else if d.key == merapi_check::ecj_messages::JAVADOC_MISSING {
                     4
+                } else if [
+                    merapi_check::ecj_messages::UNUSED_PRIVATE_FIELD,
+                    merapi_check::ecj_messages::UNUSED_PRIVATE_METHOD,
+                    merapi_check::ecj_messages::UNUSED_PRIVATE_CONSTRUCTOR,
+                    merapi_check::ecj_messages::UNUSED_PRIVATE_TYPE,
+                ]
+                .contains(&d.key)
+                {
+                    5
                 } else {
                     2
                 },

@@ -953,6 +953,8 @@ pub const MISSING_NULL_DEFAULT_ON_TYPE: MessageKey = ecj(
     "W4992",
     "A default nullness annotation has not been specified for the type {0}",
 );
+pub const JAVADOC_MISSING: MessageKey =
+    ecj("W4993", "Javadoc: Missing comment for {0} declaration");
 pub const EMULATED_REFERENCE: MessageKey = ecj(
     "W4990",
     "Access to {1}({2}) from the type {0} is emulated by a synthetic accessor method",

@@ -1989,7 +1989,10 @@ fn attempt(
             .any(|k| c.enabled(&format!("org.eclipse.jdt.core.compiler.problem.{k}")))
         });
         let ecj_analyses = options.ecj.as_ref().map_or_else(Default::default, |c| {
-            let on = |k: &str| c.enabled(&format!("org.eclipse.jdt.core.compiler.problem.{k}"));
+            let key = |k: &str| format!("org.eclipse.jdt.core.compiler.problem.{k}");
+            let on = |k: &str| c.enabled(&key(k));
+            let documentation =
+                c.get("org.eclipse.jdt.core.compiler.doc.comment.support") == "enabled";
             merapi_check::ecj_analyses::Options {
                 parameter_assignment: on("parameterAssignment"),
                 boxing: on("autoboxing"),
@@ -1999,8 +2002,14 @@ fn attempt(
                     || on("reportMethodCanBePotentiallyStatic"),
                 synthetic_access: on("syntheticAccessEmulation"),
                 nestmates: levels.target >= 11,
-                documentation: c.get("org.eclipse.jdt.core.compiler.doc.comment.support")
-                    == "enabled",
+                missing_comments: merapi_check::ecj_javadoc::MissingComments {
+                    enabled: documentation && on("missingJavadocComments"),
+                    overriding: c.get(&key("missingJavadocCommentsOverriding")) == "enabled",
+                    visibility: merapi_check::ecj_javadoc::Visibility::named(
+                        c.get(&key("missingJavadocCommentsVisibility")),
+                    ),
+                },
+                documentation,
             }
         });
         let entered = merapi_check::enter(
@@ -2856,6 +2865,11 @@ fn attempt(
             c.enabled("org.eclipse.jdt.core.compiler.problem.nonExternalizedStringLiteral")
         }) {
             reporter.emit(&merapi_check::ecj_analyses::string_literals(&sources_db));
+        }
+        if ecj_analyses.missing_comments.enabled {
+            reporter.emit(&merapi_check::ecj_javadoc::missing_module_comments(
+                &sources_db,
+            ));
         }
         if let Some(env) = &null_env
             && options.ecj.as_ref().is_some_and(|c| {

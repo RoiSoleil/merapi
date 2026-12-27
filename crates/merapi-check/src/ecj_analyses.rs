@@ -25,6 +25,7 @@ pub struct Options {
     pub synthetic_access: bool,
     pub documentation: bool,
     pub nestmates: bool,
+    pub missing_comments: crate::ecj_javadoc::MissingComments,
 }
 
 impl Options {
@@ -33,6 +34,7 @@ impl Options {
             || self.boxing
             || self.redundant_superinterface
             || self.missing_deprecated
+            || self.missing_comments.enabled
             || self.synthetic_access
     }
 
@@ -120,6 +122,11 @@ pub fn analyse(
     if options.missing_deprecated {
         for unit in units {
             a.missing_deprecated(unit);
+        }
+    }
+    if options.missing_comments.enabled {
+        for unit in units {
+            a.missing_comments(unit, options.missing_comments);
         }
     }
     if options.synthetic_access {

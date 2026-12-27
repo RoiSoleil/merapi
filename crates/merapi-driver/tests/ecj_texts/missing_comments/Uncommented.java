@@ -1,0 +1,9 @@
+public class Uncommented { int a; public int b, c; protected int d; private int e; /** x */ int f; /* x */ public int g; public /** x */ int h; @Deprecated /** x */ public int i;
+ public void m() { } protected void n(int x) throws Error { } private void o() { } void p() { } /** x */ public void q() { } public Uncommented() { } Uncommented(int z) { } static { } { } public String toString() { return ""; } public native void nat(); public abstract static class Abs implements Runnable, Comparable<Abs> { public abstract void z(); public int compareTo(Abs o) { return 0; } }
+ public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+ public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+ void loc() { class L { public int z; public void w() { } class M { public int y; } } new Object() { public int k; }; } /** a */ // b
+ public int j; public int k() [] { return null; } /** x */ ; public int l; }
+class Jn { public int z; interface Jo { } } /** ok */ class Jp { public Jp() { } } @Deprecated /** late */ class Jq { }
+sealed interface Js permits Jt, Ju { } final class Jt implements Js { } non-sealed class Ju implements Js { }
+class Jv { public static void s(int a) { } /** x */ public int f1, f2; /** y */ int g1 = 1, g2 = 2, g3; } class Jw extends Jv { public static void s(int a) { } static void t(int b) { } }

@@ -50,7 +50,13 @@ pub(crate) fn render(
     } else {
         range.end() - TextSize::from(1)
     };
-    let last_line = file.line_range(file.line_index(last_char));
+    let ends_line = !range.is_empty()
+        && usize::from(range.end()) < text.len()
+        && text.as_bytes()[usize::from(last_char)] == b'\n';
+    let last_line = match ends_line {
+        true => file.line_range(file.line_index(range.end())),
+        false => file.line_range(file.line_index(last_char)),
+    };
     let begin = usize::from(first_line.start());
     let begin = begin
         + text[begin..]

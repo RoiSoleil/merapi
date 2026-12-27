@@ -1,0 +1,8 @@
+true
+----------
+1. WARNING in module-info.java (at line 1)
+	@Deprecated /* c */ module a { requires java.base; }
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Missing comment for module declaration
+----------
+1 problem (1 warning)

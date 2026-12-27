@@ -128,11 +128,12 @@ fn by_template() -> &'static FxHashMap<String, Vec<&'static Problem>> {
 }
 
 pub fn problem_for_template(template: &str) -> Option<&'static Problem> {
-    let candidates = by_template().get(&template_key(template))?;
+    let documented = template.strip_prefix("Javadoc: ");
+    let candidates = by_template().get(&template_key(documented.unwrap_or(template)))?;
     let relevant: Vec<&'static Problem> = candidates
         .iter()
         .copied()
-        .filter(|p| !p.name.starts_with("Javadoc"))
+        .filter(|p| p.name.starts_with("Javadoc") == documented.is_some())
         .collect();
     let pool = if relevant.is_empty() {
         candidates.clone()

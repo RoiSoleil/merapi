@@ -82,12 +82,12 @@ fn links_instance(
 }
 
 impl Analysis<'_> {
-    fn class_node(&self, class: ClassId) -> Option<SyntaxNode> {
+    pub(crate) fn class_node(&self, class: ClassId) -> Option<SyntaxNode> {
         let index = self.sources.class_index(class)?;
         self.sources.class_node(index)
     }
 
-    fn member(&self, pos: TextSize) -> Option<SyntaxNode> {
+    pub(crate) fn member(&self, pos: TextSize) -> Option<SyntaxNode> {
         let token = self.root.token_at_offset(pos).right_biased()?;
         token.parent_ancestors().find(|n| {
             matches!(

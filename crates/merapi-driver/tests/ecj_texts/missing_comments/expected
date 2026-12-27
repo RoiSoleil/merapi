@@ -1,0 +1,434 @@
+true
+----------
+1. WARNING in Described.java (at line 1)
+	public record Described(int a) { /** a */ public static final int A = 1; public static final int B = 1; /** b */ public void m() { } public void n() { } }
+	              ^^^^^^^^^
+Javadoc: Missing comment for public declaration
+----------
+2. WARNING in Described.java (at line 1)
+	public record Described(int a) { /** a */ public static final int A = 1; public static final int B = 1; /** b */ public void m() { } public void n() { } }
+	                                                                  ^
+Javadoc: Missing comment for public declaration
+----------
+3. WARNING in Described.java (at line 1)
+	public record Described(int a) { /** a */ public static final int A = 1; public static final int B = 1; /** b */ public void m() { } public void n() { } }
+	                                                                                                 ^
+Javadoc: Missing comment for public declaration
+----------
+4. WARNING in Described.java (at line 1)
+	public record Described(int a) { /** a */ public static final int A = 1; public static final int B = 1; /** b */ public void m() { } public void n() { } }
+	                                                                                                                                                 ^^^
+Javadoc: Missing comment for public declaration
+----------
+----------
+5. WARNING in Uncommented.java (at line 1)
+	public class Uncommented { int a; public int b, c; protected int d; private int e; /** x */ int f; /* x */ public int g; public /** x */ int h; @Deprecated /** x */ public int i;
+	             ^^^^^^^^^^^
+Javadoc: Missing comment for public declaration
+----------
+6. WARNING in Uncommented.java (at line 1)
+	public class Uncommented { int a; public int b, c; protected int d; private int e; /** x */ int f; /* x */ public int g; public /** x */ int h; @Deprecated /** x */ public int i;
+	                               ^
+Javadoc: Missing comment for default declaration
+----------
+7. WARNING in Uncommented.java (at line 1)
+	public class Uncommented { int a; public int b, c; protected int d; private int e; /** x */ int f; /* x */ public int g; public /** x */ int h; @Deprecated /** x */ public int i;
+	                                             ^
+Javadoc: Missing comment for public declaration
+----------
+8. WARNING in Uncommented.java (at line 1)
+	public class Uncommented { int a; public int b, c; protected int d; private int e; /** x */ int f; /* x */ public int g; public /** x */ int h; @Deprecated /** x */ public int i;
+	                                                ^
+Javadoc: Missing comment for public declaration
+----------
+9. WARNING in Uncommented.java (at line 1)
+	public class Uncommented { int a; public int b, c; protected int d; private int e; /** x */ int f; /* x */ public int g; public /** x */ int h; @Deprecated /** x */ public int i;
+	                                                                 ^
+Javadoc: Missing comment for protected declaration
+----------
+10. WARNING in Uncommented.java (at line 1)
+	public class Uncommented { int a; public int b, c; protected int d; private int e; /** x */ int f; /* x */ public int g; public /** x */ int h; @Deprecated /** x */ public int i;
+	                                                                                ^
+Javadoc: Missing comment for private declaration
+----------
+11. WARNING in Uncommented.java (at line 1)
+	public class Uncommented { int a; public int b, c; protected int d; private int e; /** x */ int f; /* x */ public int g; public /** x */ int h; @Deprecated /** x */ public int i;
+	                                                                                                                      ^
+Javadoc: Missing comment for public declaration
+----------
+12. WARNING in Uncommented.java (at line 1)
+	public class Uncommented { int a; public int b, c; protected int d; private int e; /** x */ int f; /* x */ public int g; public /** x */ int h; @Deprecated /** x */ public int i;
+	                                                                                                                                             ^
+Javadoc: Missing comment for public declaration
+----------
+13. WARNING in Uncommented.java (at line 2)
+	public void m() { } protected void n(int x) throws Error { } private void o() { } void p() { } /** x */ public void q() { } public Uncommented() { } Uncommented(int z) { } static { } { } public String toString() { return ""; } public native void nat(); public abstract static class Abs implements Runnable, Comparable<Abs> { public abstract void z(); public int compareTo(Abs o) { return 0; } }
+	            ^^^
+Javadoc: Missing comment for public declaration
+----------
+14. WARNING in Uncommented.java (at line 2)
+	public void m() { } protected void n(int x) throws Error { } private void o() { } void p() { } /** x */ public void q() { } public Uncommented() { } Uncommented(int z) { } static { } { } public String toString() { return ""; } public native void nat(); public abstract static class Abs implements Runnable, Comparable<Abs> { public abstract void z(); public int compareTo(Abs o) { return 0; } }
+	                                   ^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Missing comment for protected declaration
+----------
+15. WARNING in Uncommented.java (at line 2)
+	public void m() { } protected void n(int x) throws Error { } private void o() { } void p() { } /** x */ public void q() { } public Uncommented() { } Uncommented(int z) { } static { } { } public String toString() { return ""; } public native void nat(); public abstract static class Abs implements Runnable, Comparable<Abs> { public abstract void z(); public int compareTo(Abs o) { return 0; } }
+	                                         ^
+The value of the parameter x is not used
+----------
+16. WARNING in Uncommented.java (at line 2)
+	public void m() { } protected void n(int x) throws Error { } private void o() { } void p() { } /** x */ public void q() { } public Uncommented() { } Uncommented(int z) { } static { } { } public String toString() { return ""; } public native void nat(); public abstract static class Abs implements Runnable, Comparable<Abs> { public abstract void z(); public int compareTo(Abs o) { return 0; } }
+	                                                                          ^^^
+Javadoc: Missing comment for private declaration
+----------
+17. WARNING in Uncommented.java (at line 2)
+	public void m() { } protected void n(int x) throws Error { } private void o() { } void p() { } /** x */ public void q() { } public Uncommented() { } Uncommented(int z) { } static { } { } public String toString() { return ""; } public native void nat(); public abstract static class Abs implements Runnable, Comparable<Abs> { public abstract void z(); public int compareTo(Abs o) { return 0; } }
+	                                                                                       ^^^
+Javadoc: Missing comment for default declaration
+----------
+18. WARNING in Uncommented.java (at line 2)
+	public void m() { } protected void n(int x) throws Error { } private void o() { } void p() { } /** x */ public void q() { } public Uncommented() { } Uncommented(int z) { } static { } { } public String toString() { return ""; } public native void nat(); public abstract static class Abs implements Runnable, Comparable<Abs> { public abstract void z(); public int compareTo(Abs o) { return 0; } }
+	                                                                                                                                   ^^^^^^^^^^^^^
+Javadoc: Missing comment for public declaration
+----------
+19. WARNING in Uncommented.java (at line 2)
+	public void m() { } protected void n(int x) throws Error { } private void o() { } void p() { } /** x */ public void q() { } public Uncommented() { } Uncommented(int z) { } static { } { } public String toString() { return ""; } public native void nat(); public abstract static class Abs implements Runnable, Comparable<Abs> { public abstract void z(); public int compareTo(Abs o) { return 0; } }
+	                                                                                                                                                     ^^^^^^^^^^^^^^^^^^
+Javadoc: Missing comment for default declaration
+----------
+20. WARNING in Uncommented.java (at line 2)
+	public void m() { } protected void n(int x) throws Error { } private void o() { } void p() { } /** x */ public void q() { } public Uncommented() { } Uncommented(int z) { } static { } { } public String toString() { return ""; } public native void nat(); public abstract static class Abs implements Runnable, Comparable<Abs> { public abstract void z(); public int compareTo(Abs o) { return 0; } }
+	                                                                                                                                                                     ^
+The value of the parameter z is not used
+----------
+21. WARNING in Uncommented.java (at line 2)
+	public void m() { } protected void n(int x) throws Error { } private void o() { } void p() { } /** x */ public void q() { } public Uncommented() { } Uncommented(int z) { } static { } { } public String toString() { return ""; } public native void nat(); public abstract static class Abs implements Runnable, Comparable<Abs> { public abstract void z(); public int compareTo(Abs o) { return 0; } }
+	                                                                                                                                                                                                                                                      ^^^^^
+Javadoc: Missing comment for public declaration
+----------
+22. WARNING in Uncommented.java (at line 2)
+	public void m() { } protected void n(int x) throws Error { } private void o() { } void p() { } /** x */ public void q() { } public Uncommented() { } Uncommented(int z) { } static { } { } public String toString() { return ""; } public native void nat(); public abstract static class Abs implements Runnable, Comparable<Abs> { public abstract void z(); public int compareTo(Abs o) { return 0; } }
+	                                                                                                                                                                                                                                                                                          ^^^
+Javadoc: Missing comment for public declaration
+----------
+23. WARNING in Uncommented.java (at line 2)
+	public void m() { } protected void n(int x) throws Error { } private void o() { } void p() { } /** x */ public void q() { } public Uncommented() { } Uncommented(int z) { } static { } { } public String toString() { return ""; } public native void nat(); public abstract static class Abs implements Runnable, Comparable<Abs> { public abstract void z(); public int compareTo(Abs o) { return 0; } }
+	                                                                                                                                                                                                                                                                                                                                                          ^^^
+Javadoc: Missing comment for public declaration
+----------
+24. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                    ^^^
+Javadoc: Missing comment for public declaration
+----------
+25. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                     ^
+Javadoc: Missing comment for public declaration
+----------
+26. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                      ^
+Javadoc: Missing comment for protected declaration
+----------
+27. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                ^^^^^
+Javadoc: Missing comment for public declaration
+----------
+28. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                 ^
+Javadoc: Missing comment for protected declaration
+----------
+29. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                ^
+Javadoc: Missing comment for protected declaration
+----------
+30. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                               ^^^
+Javadoc: Missing comment for protected declaration
+----------
+31. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                        ^^^
+Javadoc: Missing comment for default declaration
+----------
+32. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                                         ^
+Javadoc: Missing comment for default declaration
+----------
+33. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                                                        ^^^
+Javadoc: Missing comment for default declaration
+----------
+34. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                                                                             ^
+Javadoc: Missing comment for default declaration
+----------
+35. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                                                                                            ^
+Javadoc: Missing comment for default declaration
+----------
+36. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                                                                                                                 ^^^
+Javadoc: Missing comment for private declaration
+----------
+37. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                                                                                                                 ^^^
+The type Uncommented.Pri is never used locally
+----------
+38. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                                                                                                                                  ^
+Javadoc: Missing comment for private declaration
+----------
+39. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                                                                                                                                  ^
+The value of the field Uncommented.Pri.a is not used
+----------
+40. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                                                                                                                                            ^^^^^
+Javadoc: Missing comment for private declaration
+----------
+41. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                                                                                                                                            ^^^^^
+The constructor Uncommented.Pri() is never used locally
+----------
+42. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                                                                                                                                                           ^^^
+Javadoc: Missing comment for private declaration
+----------
+43. WARNING in Uncommented.java (at line 3)
+	public static class Pub { public int a; protected int b; public Pub() { } protected static class Q { public int z; public void z() { } } } static class Def { public int a; public void z() { } public class R { public int k; } } private class Pri { public int a; public Pri() { } void w() { } }
+	                                                                                                                                                                                                                                                                                           ^^^
+The method w() from the type Uncommented.Pri is never used locally
+----------
+44. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                 ^
+Javadoc: Missing comment for public declaration
+----------
+45. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                         ^
+Javadoc: Missing comment for public declaration
+----------
+46. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                     ^^^
+Javadoc: Missing comment for public declaration
+----------
+47. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                       ^^^
+Javadoc: Missing comment for public declaration
+----------
+48. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                     ^
+Javadoc: Missing comment for public declaration
+----------
+49. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                    ^
+Javadoc: Missing comment for default declaration
+----------
+50. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                      ^^^^
+Javadoc: Missing comment for private declaration
+----------
+51. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                      ^^^^
+The method pv() from the type Uncommented.I is never used locally
+----------
+52. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                                           ^^^
+Javadoc: Missing comment for public declaration
+----------
+53. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                                                                     ^
+Javadoc: Missing comment for public declaration
+----------
+54. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                                                                        ^
+Javadoc: Missing comment for public declaration
+----------
+55. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                                                                                                           ^
+The value of the field new Uncommented.E(){}.k is not used
+----------
+56. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                                                                                                                 ^^^
+Javadoc: Missing comment for private declaration
+----------
+57. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                                                                                                                                     ^^^
+Javadoc: Missing comment for public declaration
+----------
+58. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                                                                                                                                                                 ^^
+Javadoc: Missing comment for public declaration
+----------
+59. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                                                                                                                                                                          ^^^
+Javadoc: Missing comment for public declaration
+----------
+60. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                                                                                                                                                                                                         ^^
+Javadoc: Missing comment for public declaration
+----------
+61. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                                                                                                                                                                                                                                   ^^
+Javadoc: Missing comment for public declaration
+----------
+62. WARNING in Uncommented.java (at line 4)
+	public interface I { int K = 1; void m(); default void d() { } class C { public int z; } private void pv() { } static void s() { } } public enum E { A, B { public void w() { } public int k; }; E() { } public void w() { } } public @interface An { int v() default 1; } public record Re(int x, int y) { public Re { } public Re(int q) { this(q, 1); } public int x() { return x; } }
+	                                                                                                                                                                                                                                                                                                                                 ^^^^^^^^^
+Javadoc: Missing comment for public declaration
+----------
+63. WARNING in Uncommented.java (at line 5)
+	void loc() { class L { public int z; public void w() { } class M { public int y; } } new Object() { public int k; }; } /** a */ // b
+	     ^^^^^
+Javadoc: Missing comment for default declaration
+----------
+64. WARNING in Uncommented.java (at line 5)
+	void loc() { class L { public int z; public void w() { } class M { public int y; } } new Object() { public int k; }; } /** a */ // b
+	                   ^
+The type L is never used locally
+----------
+65. WARNING in Uncommented.java (at line 5)
+	void loc() { class L { public int z; public void w() { } class M { public int y; } } new Object() { public int k; }; } /** a */ // b
+	                                  ^
+The value of the field L.z is not used
+----------
+66. WARNING in Uncommented.java (at line 5)
+	void loc() { class L { public int z; public void w() { } class M { public int y; } } new Object() { public int k; }; } /** a */ // b
+	                                                 ^^^
+The method w() from the type L is never used locally
+----------
+67. WARNING in Uncommented.java (at line 5)
+	void loc() { class L { public int z; public void w() { } class M { public int y; } } new Object() { public int k; }; } /** a */ // b
+	                                                               ^
+The type L.M is never used locally
+----------
+68. WARNING in Uncommented.java (at line 5)
+	void loc() { class L { public int z; public void w() { } class M { public int y; } } new Object() { public int k; }; } /** a */ // b
+	                                                                              ^
+The value of the field L.M.y is not used
+----------
+69. WARNING in Uncommented.java (at line 5)
+	void loc() { class L { public int z; public void w() { } class M { public int y; } } new Object() { public int k; }; } /** a */ // b
+	                                                                                                               ^
+The value of the field new Object(){}.k is not used
+----------
+70. WARNING in Uncommented.java (at line 6)
+	public int j; public int k() [] { return null; } /** x */ ; public int l; }
+	                         ^^^^^^
+Javadoc: Missing comment for public declaration
+----------
+71. WARNING in Uncommented.java (at line 6)
+	public int j; public int k() [] { return null; } /** x */ ; public int l; }
+	                                                                       ^
+Javadoc: Missing comment for public declaration
+----------
+72. WARNING in Uncommented.java (at line 7)
+	class Jn { public int z; interface Jo { } } /** ok */ class Jp { public Jp() { } } @Deprecated /** late */ class Jq { }
+	      ^^
+Javadoc: Missing comment for default declaration
+----------
+73. WARNING in Uncommented.java (at line 7)
+	class Jn { public int z; interface Jo { } } /** ok */ class Jp { public Jp() { } } @Deprecated /** late */ class Jq { }
+	                      ^
+Javadoc: Missing comment for default declaration
+----------
+74. WARNING in Uncommented.java (at line 7)
+	class Jn { public int z; interface Jo { } } /** ok */ class Jp { public Jp() { } } @Deprecated /** late */ class Jq { }
+	                                   ^^
+Javadoc: Missing comment for default declaration
+----------
+75. WARNING in Uncommented.java (at line 7)
+	class Jn { public int z; interface Jo { } } /** ok */ class Jp { public Jp() { } } @Deprecated /** late */ class Jq { }
+	                                                                        ^^^^
+Javadoc: Missing comment for default declaration
+----------
+76. WARNING in Uncommented.java (at line 8)
+	sealed interface Js permits Jt, Ju { } final class Jt implements Js { } non-sealed class Ju implements Js { }
+	                                                   ^^
+Javadoc: Missing comment for default declaration
+----------
+77. WARNING in Uncommented.java (at line 8)
+	sealed interface Js permits Jt, Ju { } final class Jt implements Js { } non-sealed class Ju implements Js { }
+	                                                                                         ^^
+Javadoc: Missing comment for default declaration
+----------
+78. WARNING in Uncommented.java (at line 9)
+	class Jv { public static void s(int a) { } /** x */ public int f1, f2; /** y */ int g1 = 1, g2 = 2, g3; } class Jw extends Jv { public static void s(int a) { } static void t(int b) { } }
+	      ^^
+Javadoc: Missing comment for default declaration
+----------
+79. WARNING in Uncommented.java (at line 9)
+	class Jv { public static void s(int a) { } /** x */ public int f1, f2; /** y */ int g1 = 1, g2 = 2, g3; } class Jw extends Jv { public static void s(int a) { } static void t(int b) { } }
+	                              ^^^^^^^^
+Javadoc: Missing comment for default declaration
+----------
+80. WARNING in Uncommented.java (at line 9)
+	class Jv { public static void s(int a) { } /** x */ public int f1, f2; /** y */ int g1 = 1, g2 = 2, g3; } class Jw extends Jv { public static void s(int a) { } static void t(int b) { } }
+	                                    ^
+The value of the parameter a is not used
+----------
+81. WARNING in Uncommented.java (at line 9)
+	class Jv { public static void s(int a) { } /** x */ public int f1, f2; /** y */ int g1 = 1, g2 = 2, g3; } class Jw extends Jv { public static void s(int a) { } static void t(int b) { } }
+	                                                                   ^^
+Javadoc: Missing comment for default declaration
+----------
+82. WARNING in Uncommented.java (at line 9)
+	class Jv { public static void s(int a) { } /** x */ public int f1, f2; /** y */ int g1 = 1, g2 = 2, g3; } class Jw extends Jv { public static void s(int a) { } static void t(int b) { } }
+	                                                                                            ^^
+Javadoc: Missing comment for default declaration
+----------
+83. WARNING in Uncommented.java (at line 9)
+	class Jv { public static void s(int a) { } /** x */ public int f1, f2; /** y */ int g1 = 1, g2 = 2, g3; } class Jw extends Jv { public static void s(int a) { } static void t(int b) { } }
+	                                                                                                    ^^
+Javadoc: Missing comment for default declaration
+----------
+84. WARNING in Uncommented.java (at line 9)
+	class Jv { public static void s(int a) { } /** x */ public int f1, f2; /** y */ int g1 = 1, g2 = 2, g3; } class Jw extends Jv { public static void s(int a) { } static void t(int b) { } }
+	                                                                                                                ^^
+Javadoc: Missing comment for default declaration
+----------
+85. WARNING in Uncommented.java (at line 9)
+	class Jv { public static void s(int a) { } /** x */ public int f1, f2; /** y */ int g1 = 1, g2 = 2, g3; } class Jw extends Jv { public static void s(int a) { } static void t(int b) { } }
+	                                                                                                                                                                            ^^^^^^^^
+Javadoc: Missing comment for default declaration
+----------
+86. WARNING in Uncommented.java (at line 9)
+	class Jv { public static void s(int a) { } /** x */ public int f1, f2; /** y */ int g1 = 1, g2 = 2, g3; } class Jw extends Jv { public static void s(int a) { } static void t(int b) { } }
+	                                                                                                                                                                                  ^
+The value of the parameter b is not used
+----------
+86 problems (86 warnings)
