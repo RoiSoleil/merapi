@@ -1573,6 +1573,39 @@ impl<'a> Attr<'a, '_> {
         )
     }
 
+    fn constructor_warning(&self, mark: usize, at: Span) -> Option<usize> {
+        if self.syms().ecj || self.speculative || self.diags.len() <= mark {
+            return None;
+        }
+        let found = self.diags[mark..].iter().position(|d| {
+            d.primary.as_ref().is_some_and(|label| label.span == at)
+                && (d.key == messages::HAS_BEEN_DEPRECATED
+                    || d.key == messages::HAS_BEEN_DEPRECATED_FOR_REMOVAL)
+        });
+        found.map(|i| mark + i)
+    }
+
+    fn warn_anonymous_constructor(&mut self, mark: usize, at: Span, body: &ast::ClassBody) {
+        if let Some(i) = self.constructor_warning(mark, at) {
+            let start = self.span_of(body.syntax());
+            self.diags.push(self.diags[i].clone().at(start));
+        }
+    }
+
+    pub(crate) fn show_diamond_constructor(&mut self, mark: usize, at: Span, class: ClassId) {
+        let Some(i) = self.constructor_warning(mark, at) else {
+            return;
+        };
+        let params = crate::generics::TypeOps::type_params(self.types(), class).to_vec();
+        let params: Vec<Type> = params.into_iter().map(Type::TypeVar).collect();
+        let shown = self.types().display_list(&params);
+        let constructor = &mut self.diags[i].args[0];
+        *constructor = match constructor.strip_prefix('<') {
+            Some(rest) => format!("<{shown},{rest}"),
+            None => format!("<{shown}>{constructor}"),
+        };
+    }
+
     pub fn anonymous_new(
         &mut self,
         n: &ast::NewExpr,
@@ -1961,6 +1994,7 @@ impl<'a> Attr<'a, '_> {
             self.error(messages::ANON_CLASS_IMPL_INTF_NO_TYPEARGS, at, &[]);
             return Expr::error(pos);
         }
+        let ctor_mark = self.diags.len();
         let final_base = !self.syms().ecj
             && !static_qualified
             && !sup_info.is_interface()
@@ -2001,6 +2035,8 @@ impl<'a> Attr<'a, '_> {
             else {
                 return Expr::error(pos);
             };
+            self.warn_anonymous_constructor(ctor_mark, at, body);
+            self.show_diamond_constructor(ctor_mark, at, sup);
             let mut allparams = Vec::new();
             let inferred_args = match &inferred {
                 Type::Class(c) => c.args.to_vec(),
@@ -2159,6 +2195,7 @@ impl<'a> Attr<'a, '_> {
             else {
                 return Expr::error(pos);
             };
+            self.warn_anonymous_constructor(ctor_mark, at, body);
             info.superclass = Some(created.clone());
             info.ctor_params = self.generic_ctor_params(&created, sup, &method, &param_types);
             info.ctor_throws = thrown.to_vec();

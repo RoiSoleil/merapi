@@ -252,7 +252,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast::Expr::ClassType(_) | ast::Expr::ArrayType(_) | ast::Expr::PrimitiveType(_) => {
                 let t = ast::Type::cast(q.syntax().clone())?;
                 let ty = self.resolve_type_node(&t);
-                if self.syms().ecj {
+                if self.syms().ecj || crate::lints::is_reported_type(self.cx, &ty) {
                     self.deprecated_in(&t, &ty);
                 }
                 if let Type::Array(element) = &ty
@@ -351,9 +351,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.error(messages::NON_STATIC_CLASS, at, &[shown]);
                     return None;
                 }
-                if self.syms().ecj {
-                    self.check_class_ref(c, start(q.syntax()), q.syntax());
-                }
+                self.check_class_ref(c, start(q.syntax()), q.syntax());
                 let outer = self.ident_outer(c, q.syntax());
                 Some(Qual::Type(Type::parameterized(c, Vec::new(), outer)))
             }
@@ -422,7 +420,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn names_type(&mut self, q: &ast::Expr) -> bool {
         let mark = self.diags.len();
         let named = self.type_named(q);
-        if self.syms().ecj && matches!(named, Some(Resolved::Type(_))) {
+        if matches!(named, Some(Resolved::Type(_))) {
             self.diags.truncate(mark);
         }
         matches!(

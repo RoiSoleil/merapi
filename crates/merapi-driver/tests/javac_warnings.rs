@@ -352,3 +352,36 @@ class Main {
 ";
     compare_since(21, source, &["-Xlint:deprecation"]);
 }
+
+#[test]
+fn deprecated_constructors_of_anonymous_classes_are_reported_twice() {
+    let source = "import java.util.function.*;
+
+class C { @Deprecated C() { } @Deprecated(forRemoval = true) C(int i) { } }
+
+@Deprecated class K { }
+
+abstract class G<T> { @Deprecated G() { } }
+
+class Main {
+    Object a = new C() { }, b = new C(1) { }, c = new G<String>() { }, d = new G<>() { };
+
+    @SuppressWarnings(\"deprecation\") Object e = new C() { };
+
+    @Deprecated Object f = new C() { };
+
+    Supplier<Object> g = K::new, h = C::new;
+
+    Function<Integer, Object> i = C::new;
+
+    IntFunction<Object> j = K[]::new, k = N.I[]::new;
+
+    Supplier<Object> l = N.I::new;
+
+    @SuppressWarnings(\"deprecation\") IntFunction<Object> m = K[]::new;
+}
+
+@Deprecated class N { static class I { } }
+";
+    compare(source, &["-Xlint:deprecation,removal"]);
+}

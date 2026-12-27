@@ -8714,6 +8714,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let allocated = self.syms().ecj.then(|| site_ty.clone());
         let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, hidden_site);
+        let mark = self.diags.len();
         let (call, created) = self.resolve_ctor_call_typed(
             class,
             &site_ty,
@@ -8725,6 +8726,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             at,
         );
         self.suppress_ctor_errors = prev_suppress;
+        if diamond {
+            self.show_diamond_constructor(mark, at, class);
+        }
         if let Some(allocated) = allocated
             && call.is_error()
             && !diamond
