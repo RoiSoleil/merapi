@@ -1,15 +1,16 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{ClassId, Flags, Nesting};
+use merapi_model::{ClassId, Flags, Nesting, Type};
 use merapi_span::{Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
 use merapi_syntax::{SyntaxNode, SyntaxToken};
 
-use crate::ecj_analyses::Analysis;
+use crate::ecj_analyses::{Analysis, type_name_range};
+use crate::ecj_doc_parser::{self, Argument, Doc, Param, Target, TypeName};
 use crate::ecj_messages as em;
 use crate::enter::Sources;
 use crate::ir::ClassUnit;
-use crate::unused::{header_end, method_id, overridden};
+use crate::unused::{header_end, method_id, overridden, trimmed_range};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub enum Visibility {
@@ -56,6 +57,14 @@ pub struct MissingComments {
     pub visibility: Visibility,
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct MissingTags {
+    pub enabled: bool,
+    pub overriding: bool,
+    pub type_parameters: bool,
+    pub visibility: Visibility,
+}
+
 pub(crate) fn comment_of(decl: &SyntaxNode) -> Option<SyntaxToken> {
     let modifiers = decl.children().find(|n| n.kind() == MODIFIERS);
     let annotated: Vec<TextRange> = modifiers
@@ -75,6 +84,99 @@ pub(crate) fn comment_of(decl: &SyntaxNode) -> Option<SyntaxToken> {
             t.kind().is_trivia() || annotated.iter().any(|r| r.contains_range(t.text_range()))
         })
         .find(|t| t.kind() == DOC_COMMENT)
+}
+
+fn name_of(node: &SyntaxNode) -> Option<SyntaxToken> {
+    node.children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| t.kind() == IDENT)
+        .last()
+}
+
+fn type_parameter_names(decl: &SyntaxNode) -> Vec<SyntaxToken> {
+    decl.children()
+        .filter(|n| n.kind() == TYPE_PARAMETERS)
+        .flat_map(|n| n.children())
+        .filter_map(|n| ast::TypeParameter::cast(n)?.name())
+        .collect()
+}
+
+fn overrides(modifiers: &SyntaxNode) -> bool {
+    modifiers
+        .children()
+        .filter(|n| n.kind() == ANNOTATION)
+        .filter_map(|a| a.children().next())
+        .any(|n| {
+            matches!(
+                n.text().to_string().trim(),
+                "Override" | "java.lang.Override"
+            )
+        })
+}
+
+fn dotted(nodes: impl Iterator<Item = SyntaxToken>) -> String {
+    nodes
+        .filter(|t| !t.kind().is_trivia())
+        .map(|t| t.text().to_string())
+        .collect()
+}
+
+pub fn missing_module_tags(sources: &Sources) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for (index, file) in sources.files.iter().enumerate() {
+        let info = file.path.file_name();
+        if info.is_none_or(|name| name != "module-info.java") {
+            continue;
+        }
+        let root = sources.root(index);
+        let modules = root.syntax().children().filter(|n| n.kind() == MODULE_DECL);
+        for module in modules {
+            let Some(comment) = comment_of(&module).filter(|c| !c.text().starts_with("///")) else {
+                continue;
+            };
+            let level = sources.options.source.min(255) as u8;
+            let doc = ecj_doc_parser::parse(comment.text(), "", level);
+            let directives = module
+                .descendants()
+                .filter(|n| matches!(n.kind(), USES_DIRECTIVE | PROVIDES_DIRECTIVE));
+            for directive in directives {
+                let uses = directive.kind() == USES_DIRECTIVE;
+                let Some(service) = directive.children().next() else {
+                    continue;
+                };
+                let tokens = service.descendants_with_tokens();
+                let service = dotted(tokens.filter_map(|e| e.into_token()));
+                let found = match uses {
+                    true => &doc.uses,
+                    false => &doc.provides,
+                };
+                let named = |t: &TypeName| {
+                    let written: Vec<&str> = t.names.iter().map(|n| n.text.as_str()).collect();
+                    let written = written.join(".");
+                    written == service
+                        || service.ends_with(&format!(".{written}"))
+                        || written.ends_with(&format!(".{service}"))
+                };
+                if found.iter().any(named) {
+                    continue;
+                }
+                let key = match uses {
+                    true => em::JAVADOC_MISSING_USES,
+                    false => em::JAVADOC_MISSING_PROVIDES,
+                };
+                let last = directive
+                    .descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .filter(|t| !t.kind().is_trivia() && t.kind() != SEMICOLON)
+                    .last();
+                let start = trimmed_range(&directive).start();
+                let end = last.map_or(start, |t| t.text_range().end());
+                let range = TextRange::new(start, end);
+                out.push(Diagnostic::warning(key).at(Span::new(file.file, range)));
+            }
+        }
+    }
+    out
 }
 
 pub fn missing_module_comments(sources: &Sources) -> Vec<Diagnostic> {
@@ -149,14 +251,7 @@ impl Analysis<'_> {
             Nesting::Member { outer } => self.outermost_visibility(outer),
             _ => None,
         };
-        let modifiers = class.children().find_map(ast::Modifiers::cast);
-        let sealed = modifiers.is_some_and(|m| m.has(SEALED_KW))
-            || class
-                .children()
-                .filter(|n| n.kind() == ENUM_BODY)
-                .flat_map(|b| b.children())
-                .filter(|n| n.kind() == ENUM_CONSTANT)
-                .any(|c| c.children().any(|n| n.kind() == CLASS_BODY));
+        let sealed = self.sealed(&class);
         if comment_of(&class).is_none()
             && (options.overriding || !sealed)
             && let Some(name) = crate::check::ecj_type_name_range(&class)
@@ -208,6 +303,180 @@ impl Analysis<'_> {
             let range = self.header(&decl, m.pos);
             self.missing_comment(Visibility::of(m.flags).min(around), range, options);
         }
+    }
+
+    fn sealed(&self, class: &SyntaxNode) -> bool {
+        let modifiers = class.children().find_map(ast::Modifiers::cast);
+        modifiers.is_some_and(|m| m.has(SEALED_KW))
+            || class
+                .children()
+                .filter(|n| n.kind() == ENUM_BODY)
+                .flat_map(|b| b.children())
+                .filter(|n| n.kind() == ENUM_CONSTANT)
+                .any(|c| c.children().any(|n| n.kind() == CLASS_BODY))
+    }
+
+    fn document(&self, decl: &SyntaxNode, implicit: &str) -> Option<Doc> {
+        let comment = comment_of(decl)?;
+        if comment.text().starts_with("///") {
+            return None;
+        }
+        let level = self.sources.options.source.min(255) as u8;
+        Some(ecj_doc_parser::parse(comment.text(), implicit, level))
+    }
+
+    pub(crate) fn missing_tags(&mut self, unit: &ClassUnit, options: MissingTags) {
+        let model = self.types.model;
+        let (Some(class), Ok(info)) = (self.class_node(unit.class), model.complete(unit.class))
+        else {
+            return;
+        };
+        if self.tainted.unparsed.contains(&self.file) {
+            return;
+        }
+        let simple = info.simple_name.to_string();
+        let shown = |v: Visibility| v >= options.visibility;
+        if let Some(doc) = self.document(&class, &simple) {
+            if shown(Visibility::of(info.flags)) && (options.overriding || !self.sealed(&class)) {
+                self.missing_params(&doc.type_params, type_parameter_names(&class));
+            }
+            let components = class.children().filter(|n| n.kind() == RECORD_HEADER);
+            let components = components.flat_map(|h| h.children());
+            let names: Vec<SyntaxToken> = components.filter_map(|c| name_of(&c)).collect();
+            if shown(self.declared_visibility(unit.class)) {
+                self.missing_params(&doc.params, names);
+            }
+        }
+        let local = self.outermost_visibility(unit.class).is_none();
+        for m in &unit.methods {
+            let Some(decl) = self.member(m.pos).filter(|_| !local) else {
+                continue;
+            };
+            if !shown(Visibility::of(m.flags)) || decl.kind() == COMPACT_CONSTRUCTOR_DECL {
+                continue;
+            }
+            let Some(doc) = self.document(&decl, &simple) else {
+                continue;
+            };
+            let accessor =
+                m.params.is_empty() && info.record_components.iter().any(|c| c.name == m.name);
+            let id = method_id(model, unit, m).zip(self.types.mt);
+            let overriding =
+                accessor || id.is_some_and(|(id, mt)| overridden(model, mt, id) != (false, false));
+            let instance = !m.flags.contains(Flags::STATIC);
+            if overriding
+                && (!options.overriding
+                    || instance && !doc.inherited.is_empty()
+                    || decl
+                        .children()
+                        .any(|c| c.kind() == MODIFIERS && overrides(&c)))
+                || self.refers_to_super(&doc, unit, m, overriding && instance)
+            {
+                continue;
+            }
+            let parameters = decl.children().filter(|n| n.kind() == PARAMETER_LIST);
+            let parameters = parameters.flat_map(|l| l.children());
+            let names = parameters.filter(|p| p.kind() == PARAMETER);
+            let names: Vec<SyntaxToken> = names.filter_map(|p| name_of(&p)).collect();
+            self.missing_params(&doc.params, names);
+            if options.type_parameters {
+                self.missing_params(&doc.type_params, type_parameter_names(&decl));
+            }
+            if doc.returns.is_none()
+                && !matches!(m.ret, Type::Void)
+                && m.name.as_str() != "<init>"
+                && !info.flags.contains(Flags::ANNOTATION)
+                && let Some(ty) = decl.children().find(|n| ast::Type::can_cast(n.kind()))
+            {
+                let range = type_name_range(&ty);
+                self.report(Diagnostic::warning(em::JAVADOC_MISSING_RETURN), range);
+            }
+            let clause = decl.children().find_map(ast::ThrowsClause::cast);
+            let nodes: Vec<ast::Type> = clause.map(|c| c.types().collect()).unwrap_or_default();
+            for (node, ty) in nodes.iter().zip(&m.throws) {
+                let variable = matches!(ty, Type::TypeVar(_));
+                let shown = crate::unused::Short(model).short_type(ty);
+                let name = shown.rsplit('.').next().unwrap_or_default().to_string();
+                let named = |t: &TypeName| t.names.last().is_some_and(|n| n.text == name);
+                if matches!(ty, Type::Error)
+                    || variable && !doc.throws.is_empty()
+                    || doc.throws.iter().any(named)
+                {
+                    continue;
+                }
+                let d = Diagnostic::warning(em::JAVADOC_MISSING_THROWS).arg(name);
+                self.report(d, trimmed_range(node.syntax()));
+            }
+        }
+    }
+
+    fn missing_params(&mut self, found: &[Param], declared: Vec<SyntaxToken>) {
+        for name in declared {
+            if !found.iter().any(|p| p.name.text == name.text()) {
+                let d = Diagnostic::warning(em::JAVADOC_MISSING_PARAM).arg(name.text());
+                self.report(d, name.text_range());
+            }
+        }
+    }
+
+    fn refers_to_super(
+        &self,
+        doc: &Doc,
+        unit: &ClassUnit,
+        m: &crate::ir::MethodUnit,
+        overriding: bool,
+    ) -> bool {
+        let model = self.types.model;
+        let Some(mt) = self.types.mt else {
+            return false;
+        };
+        doc.references.iter().any(|r| {
+            let (arguments, name) = match &r.target {
+                Target::Method(name, arguments) if overriding && name.text == m.name.as_str() => {
+                    (arguments, m.name.as_str())
+                }
+                Target::Constructor(_, arguments) if m.name.as_str() == "<init>" => {
+                    (arguments, "<init>")
+                }
+                _ => return false,
+            };
+            let Some(receiver) = &r.receiver else {
+                return false;
+            };
+            let supers = mt.closure(&mt.declared_type(unit.class));
+            let mut supers = supers.iter().filter_map(Type::class_id);
+            supers.any(|sup| {
+                let full = model.class_name(sup).as_str().replace(['/', '$'], ".");
+                let written: Vec<&str> = receiver.names.iter().map(|n| n.text.as_str()).collect();
+                let written = written.join(".");
+                let same = full == written || full.ends_with(&format!(".{written}"));
+                sup != unit.class
+                    && same
+                    && model.complete(sup).is_ok_and(|info| {
+                        info.methods.iter().any(|o| {
+                            o.name.as_str() == name
+                                && o.params.len() == arguments.len()
+                                && m.params.len() == arguments.len()
+                                && std::iter::zip(&o.params, arguments)
+                                    .all(|(p, a)| self.same_written(p, a))
+                        })
+                    })
+            })
+        })
+    }
+
+    fn same_written(&self, declared: &Type, written: &Argument) -> bool {
+        let mut element = declared;
+        let mut dims = 0;
+        while let Type::Array(e) = element {
+            element = e;
+            dims += 1;
+        }
+        let erased = self.types.erasure(element);
+        let shown = crate::unused::Short(self.types.model).short_type(&erased);
+        let shown = shown.split('<').next().unwrap_or_default();
+        dims == written.dims
+            && shown.rsplit('.').next() == written.ty.names.last().map(|n| n.text.as_str())
     }
 
     pub(crate) fn header(&self, decl: &SyntaxNode, name: TextSize) -> TextRange {

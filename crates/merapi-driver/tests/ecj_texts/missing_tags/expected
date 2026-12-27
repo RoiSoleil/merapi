@@ -1,0 +1,323 @@
+true
+----------
+1. WARNING in Tagged.java (at line 4)
+	public class Tagged<A, B> implements Comparable<Tagged<A, B>> {
+	                       ^
+Javadoc: Missing tag for parameter B
+----------
+2. WARNING in Tagged.java (at line 5)
+	/** none */ public int a(int x, String... y) throws IOException, RuntimeException { return 1; }
+	                   ^^^
+Javadoc: Missing tag for return type
+----------
+3. WARNING in Tagged.java (at line 5)
+	/** none */ public int a(int x, String... y) throws IOException, RuntimeException { return 1; }
+	                             ^
+Javadoc: Missing tag for parameter x
+----------
+4. WARNING in Tagged.java (at line 5)
+	/** none */ public int a(int x, String... y) throws IOException, RuntimeException { return 1; }
+	                                          ^
+Javadoc: Missing tag for parameter y
+----------
+5. WARNING in Tagged.java (at line 5)
+	/** none */ public int a(int x, String... y) throws IOException, RuntimeException { return 1; }
+	                                                    ^^^^^^^^^^^
+Javadoc: Missing tag for declared exception IOException
+----------
+6. WARNING in Tagged.java (at line 5)
+	/** none */ public int a(int x, String... y) throws IOException, RuntimeException { return 1; }
+	                                                                 ^^^^^^^^^^^^^^^^
+Javadoc: Missing tag for declared exception RuntimeException
+----------
+7. WARNING in Tagged.java (at line 6)
+	/** @param x d */ public int b(int x, int y) { return 1; }
+	                         ^^^
+Javadoc: Missing tag for return type
+----------
+8. WARNING in Tagged.java (at line 6)
+	/** @param x d */ public int b(int x, int y) { return 1; }
+	                                          ^
+Javadoc: Missing tag for parameter y
+----------
+9. WARNING in Tagged.java (at line 8)
+	* @throws IOException d */ public List<String> c(final int[] x) throws IOException, FileNotFoundException { return null; }
+	                                                             ^
+Javadoc: Missing tag for parameter x
+----------
+10. WARNING in Tagged.java (at line 8)
+	* @throws IOException d */ public List<String> c(final int[] x) throws IOException, FileNotFoundException { return null; }
+	                                                                                    ^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Missing tag for declared exception FileNotFoundException
+----------
+11. WARNING in Tagged.java (at line 9)
+	/** none */ public List<String> d() { return null; }
+	                   ^^^^
+Javadoc: Missing tag for return type
+----------
+12. WARNING in Tagged.java (at line 10)
+	/** none */ public int[] e() { return null; }
+	                   ^^^^^
+Javadoc: Missing tag for return type
+----------
+13. WARNING in Tagged.java (at line 11)
+	/** none */ public int f()[] { return null; }
+	                   ^^^
+Javadoc: Missing tag for return type
+----------
+14. WARNING in Tagged.java (at line 12)
+	/** none */ public Map.Entry<String, int[]>[] g() { return null; }
+	                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Missing tag for return type
+----------
+15. WARNING in Tagged.java (at line 13)
+	/** none */ public <T, U extends Exception> T h(T t) throws U { return null; }
+	                    ^
+Javadoc: Missing tag for parameter T
+----------
+16. WARNING in Tagged.java (at line 13)
+	/** none */ public <T, U extends Exception> T h(T t) throws U { return null; }
+	                       ^
+Javadoc: Missing tag for parameter U
+----------
+17. WARNING in Tagged.java (at line 13)
+	/** none */ public <T, U extends Exception> T h(T t) throws U { return null; }
+	                                            ^
+Javadoc: Missing tag for return type
+----------
+18. WARNING in Tagged.java (at line 13)
+	/** none */ public <T, U extends Exception> T h(T t) throws U { return null; }
+	                                                  ^
+Javadoc: Missing tag for parameter t
+----------
+19. WARNING in Tagged.java (at line 13)
+	/** none */ public <T, U extends Exception> T h(T t) throws U { return null; }
+	                                                            ^
+Javadoc: Missing tag for declared exception U
+----------
+20. WARNING in Tagged.java (at line 16)
+	* @throws U d */ public <T, U extends Exception> void i(T t) throws U, java.io.IOException { }
+	                            ^
+Javadoc: Missing tag for parameter U
+----------
+21. WARNING in Tagged.java (at line 16)
+	* @throws U d */ public <T, U extends Exception> void i(T t) throws U, java.io.IOException { }
+	                                                                       ^^^^^^^^^^^^^^^^^^^
+Javadoc: Missing tag for declared exception IOException
+----------
+22. WARNING in Tagged.java (at line 18)
+	/** none */ public String toString() { return ""; }
+	                   ^^^^^^
+Javadoc: Missing tag for return type
+----------
+23. WARNING in Tagged.java (at line 21)
+	/** none */ public Tagged(int x) { } /** none */ protected Tagged(long x) { } /** none */ Tagged(char x) { } /** none */ private Tagged(byte x) { }
+	                              ^
+Javadoc: Missing tag for parameter x
+----------
+24. WARNING in Tagged.java (at line 21)
+	/** none */ public Tagged(int x) { } /** none */ protected Tagged(long x) { } /** none */ Tagged(char x) { } /** none */ private Tagged(byte x) { }
+	                                                                       ^
+Javadoc: Missing tag for parameter x
+----------
+25. WARNING in Tagged.java (at line 21)
+	/** none */ public Tagged(int x) { } /** none */ protected Tagged(long x) { } /** none */ Tagged(char x) { } /** none */ private Tagged(byte x) { }
+	                                                                                                      ^
+Javadoc: Missing tag for parameter x
+----------
+26. WARNING in Tagged.java (at line 21)
+	/** none */ public Tagged(int x) { } /** none */ protected Tagged(long x) { } /** none */ Tagged(char x) { } /** none */ private Tagged(byte x) { }
+	                                                                                                                                             ^
+Javadoc: Missing tag for parameter x
+----------
+27. WARNING in Tagged.java (at line 23)
+	* @param x late */ public void j(int x) throws IOException { }
+	                                     ^
+Javadoc: Missing tag for parameter x
+----------
+28. WARNING in Tagged.java (at line 24)
+	/** @param */ public void k(int x) { }
+	                                ^
+Javadoc: Missing tag for parameter x
+----------
+29. WARNING in Tagged.java (at line 25)
+	/** @param x*/ public void l(int x) { }
+	                                 ^
+Javadoc: Missing tag for parameter x
+----------
+30. WARNING in Tagged.java (at line 30)
+	/** {@inheritDoc} */ public void o(int x) { }
+	                                       ^
+Javadoc: Missing tag for parameter x
+----------
+31. WARNING in Tagged.java (at line 32)
+	/** text @param x */ public void q(int x) { }
+	                                       ^
+Javadoc: Missing tag for parameter x
+----------
+32. WARNING in Tagged.java (at line 35)
+	* @param x} */ public void s(int x) { }
+	                                 ^
+Javadoc: Missing tag for parameter x
+----------
+33. WARNING in Tagged.java (at line 37)
+	/** none */ public static class N<Z> { /** none */ public N(int q) { } /** none */ void v(int x) { } } /** none */ static class P<Z> { /** none */ public int w(int x) { return 1; } }
+	                                  ^
+Javadoc: Missing tag for parameter Z
+----------
+34. WARNING in Tagged.java (at line 37)
+	/** none */ public static class N<Z> { /** none */ public N(int q) { } /** none */ void v(int x) { } } /** none */ static class P<Z> { /** none */ public int w(int x) { return 1; } }
+	                                                                ^
+Javadoc: Missing tag for parameter q
+----------
+35. WARNING in Tagged.java (at line 37)
+	/** none */ public static class N<Z> { /** none */ public N(int q) { } /** none */ void v(int x) { } } /** none */ static class P<Z> { /** none */ public int w(int x) { return 1; } }
+	                                                                                              ^
+Javadoc: Missing tag for parameter x
+----------
+36. WARNING in Tagged.java (at line 37)
+	/** none */ public static class N<Z> { /** none */ public N(int q) { } /** none */ void v(int x) { } } /** none */ static class P<Z> { /** none */ public int w(int x) { return 1; } }
+	                                                                                                                                  ^
+Javadoc: Missing tag for parameter Z
+----------
+37. WARNING in Tagged.java (at line 37)
+	/** none */ public static class N<Z> { /** none */ public N(int q) { } /** none */ void v(int x) { } } /** none */ static class P<Z> { /** none */ public int w(int x) { return 1; } }
+	                                                                                                                                                          ^^^
+Javadoc: Missing tag for return type
+----------
+38. WARNING in Tagged.java (at line 37)
+	/** none */ public static class N<Z> { /** none */ public N(int q) { } /** none */ void v(int x) { } } /** none */ static class P<Z> { /** none */ public int w(int x) { return 1; } }
+	                                                                                                                                                                    ^
+Javadoc: Missing tag for parameter x
+----------
+39. WARNING in Tagged.java (at line 38)
+	/** none */ public record R(int x, int y) { /** none */ public R { } /** none */ public R(int z) { this(z, 1); } /** none */ public int x() { return x; } } /** @param x d */ record S(int x, int y) { }
+	                                ^
+Javadoc: Missing tag for parameter x
+----------
+40. WARNING in Tagged.java (at line 38)
+	/** none */ public record R(int x, int y) { /** none */ public R { } /** none */ public R(int z) { this(z, 1); } /** none */ public int x() { return x; } } /** @param x d */ record S(int x, int y) { }
+	                                       ^
+Javadoc: Missing tag for parameter y
+----------
+41. WARNING in Tagged.java (at line 38)
+	/** none */ public record R(int x, int y) { /** none */ public R { } /** none */ public R(int z) { this(z, 1); } /** none */ public int x() { return x; } } /** @param x d */ record S(int x, int y) { }
+	                                                                                              ^
+Javadoc: Missing tag for parameter z
+----------
+42. WARNING in Tagged.java (at line 38)
+	/** none */ public record R(int x, int y) { /** none */ public R { } /** none */ public R(int z) { this(z, 1); } /** none */ public int x() { return x; } } /** @param x d */ record S(int x, int y) { }
+	                                                                                                                                    ^^^
+Javadoc: Missing tag for return type
+----------
+43. WARNING in Tagged.java (at line 38)
+	/** none */ public record R(int x, int y) { /** none */ public R { } /** none */ public R(int z) { this(z, 1); } /** none */ public int x() { return x; } } /** @param x d */ record S(int x, int y) { }
+	                                                                                                                                                                                                  ^
+Javadoc: Missing tag for parameter y
+----------
+44. WARNING in Tagged.java (at line 39)
+	/** none */ public interface I<Q> { /** none */ int m(int x); /** none */ default void d(int y) { } } /** none */ public @interface An { /** none */ int v(); } /** none */ public enum E { /** none */ A; /** none */ E() { } /** none */ public int z(int y) { return 1; } }
+	                               ^
+Javadoc: Missing tag for parameter Q
+----------
+45. WARNING in Tagged.java (at line 39)
+	/** none */ public interface I<Q> { /** none */ int m(int x); /** none */ default void d(int y) { } } /** none */ public @interface An { /** none */ int v(); } /** none */ public enum E { /** none */ A; /** none */ E() { } /** none */ public int z(int y) { return 1; } }
+	                                                ^^^
+Javadoc: Missing tag for return type
+----------
+46. WARNING in Tagged.java (at line 39)
+	/** none */ public interface I<Q> { /** none */ int m(int x); /** none */ default void d(int y) { } } /** none */ public @interface An { /** none */ int v(); } /** none */ public enum E { /** none */ A; /** none */ E() { } /** none */ public int z(int y) { return 1; } }
+	                                                          ^
+Javadoc: Missing tag for parameter x
+----------
+47. WARNING in Tagged.java (at line 39)
+	/** none */ public interface I<Q> { /** none */ int m(int x); /** none */ default void d(int y) { } } /** none */ public @interface An { /** none */ int v(); } /** none */ public enum E { /** none */ A; /** none */ E() { } /** none */ public int z(int y) { return 1; } }
+	                                                                                             ^
+Javadoc: Missing tag for parameter y
+----------
+48. WARNING in Tagged.java (at line 39)
+	/** none */ public interface I<Q> { /** none */ int m(int x); /** none */ default void d(int y) { } } /** none */ public @interface An { /** none */ int v(); } /** none */ public enum E { /** none */ A; /** none */ E() { } /** none */ public int z(int y) { return 1; } }
+	                                                                                                                                                                                                                                                  ^^^
+Javadoc: Missing tag for return type
+----------
+49. WARNING in Tagged.java (at line 39)
+	/** none */ public interface I<Q> { /** none */ int m(int x); /** none */ default void d(int y) { } } /** none */ public @interface An { /** none */ int v(); } /** none */ public enum E { /** none */ A; /** none */ E() { } /** none */ public int z(int y) { return 1; } }
+	                                                                                                                                                                                                                                                            ^
+Javadoc: Missing tag for parameter y
+----------
+50. WARNING in Tagged.java (at line 40)
+	void loc() { /** none */ class L<Z> { /** none */ public int m(int x) { return 1; } } new Object() { /** none */ public int m(int x) { return 1; } }; }
+	                               ^
+The type L<Z> is never used locally
+----------
+51. WARNING in Tagged.java (at line 40)
+	void loc() { /** none */ class L<Z> { /** none */ public int m(int x) { return 1; } } new Object() { /** none */ public int m(int x) { return 1; } }; }
+	                                 ^
+Javadoc: Missing tag for parameter Z
+----------
+52. WARNING in Tagged.java (at line 40)
+	void loc() { /** none */ class L<Z> { /** none */ public int m(int x) { return 1; } } new Object() { /** none */ public int m(int x) { return 1; } }; }
+	                                                             ^^^^^^^^
+The method m(int) from the type L<Z> is never used locally
+----------
+53. WARNING in Tagged.java (at line 40)
+	void loc() { /** none */ class L<Z> { /** none */ public int m(int x) { return 1; } } new Object() { /** none */ public int m(int x) { return 1; } }; }
+	                                                                                                                            ^^^^^^^^
+The method m(int) from the type new Object(){} is never used locally
+----------
+54. WARNING in Tagged.java (at line 41)
+	/** none */ public void rcv(Tagged<A, B> this, @Deprecated final int x) { } /** none */ public native int nat(int x); /** none */ public void unn(Object $a, int é) { } /** @param é d */ public void acc(int é) { }
+	                                                                     ^
+Javadoc: Missing tag for parameter x
+----------
+55. WARNING in Tagged.java (at line 41)
+	/** none */ public void rcv(Tagged<A, B> this, @Deprecated final int x) { } /** none */ public native int nat(int x); /** none */ public void unn(Object $a, int é) { } /** @param é d */ public void acc(int é) { }
+	                                                                                                      ^^^
+Javadoc: Missing tag for return type
+----------
+56. WARNING in Tagged.java (at line 41)
+	/** none */ public void rcv(Tagged<A, B> this, @Deprecated final int x) { } /** none */ public native int nat(int x); /** none */ public void unn(Object $a, int é) { } /** @param é d */ public void acc(int é) { }
+	                                                                                                                  ^
+Javadoc: Missing tag for parameter x
+----------
+57. WARNING in Tagged.java (at line 41)
+	/** none */ public void rcv(Tagged<A, B> this, @Deprecated final int x) { } /** none */ public native int nat(int x); /** none */ public void unn(Object $a, int é) { } /** @param é d */ public void acc(int é) { }
+	                                                                                                                                                         ^^
+Javadoc: Missing tag for parameter $a
+----------
+58. WARNING in Tagged.java (at line 41)
+	/** none */ public void rcv(Tagged<A, B> this, @Deprecated final int x) { } /** none */ public native int nat(int x); /** none */ public void unn(Object $a, int é) { } /** @param é d */ public void acc(int é) { }
+	                                                                                                                                                                 ^
+Javadoc: Missing tag for parameter é
+----------
+59. WARNING in Tagged.java (at line 43)
+	/** none */ class TaggedToo extends Tagged<String, String> { /** none */ public int a(int x, String... y) { return 1; } /** @see Tagged#Tagged(int) */ public TaggedToo(int x) { super(x); } /** {@link Tagged#b(int, int)} */ public int b(int x, int y) { return 2; } /** {@link #b} */ public int[] e() { return null; } /** @see #d() */ public List<String> d() { return null; } }
+	                                                                                ^^^
+Javadoc: Missing tag for return type
+----------
+60. WARNING in Tagged.java (at line 43)
+	/** none */ class TaggedToo extends Tagged<String, String> { /** none */ public int a(int x, String... y) { return 1; } /** @see Tagged#Tagged(int) */ public TaggedToo(int x) { super(x); } /** {@link Tagged#b(int, int)} */ public int b(int x, int y) { return 2; } /** {@link #b} */ public int[] e() { return null; } /** @see #d() */ public List<String> d() { return null; } }
+	                                                                                          ^
+Javadoc: Missing tag for parameter x
+----------
+61. WARNING in Tagged.java (at line 43)
+	/** none */ class TaggedToo extends Tagged<String, String> { /** none */ public int a(int x, String... y) { return 1; } /** @see Tagged#Tagged(int) */ public TaggedToo(int x) { super(x); } /** {@link Tagged#b(int, int)} */ public int b(int x, int y) { return 2; } /** {@link #b} */ public int[] e() { return null; } /** @see #d() */ public List<String> d() { return null; } }
+	                                                                                                       ^
+Javadoc: Missing tag for parameter y
+----------
+62. WARNING in Tagged.java (at line 43)
+	/** none */ class TaggedToo extends Tagged<String, String> { /** none */ public int a(int x, String... y) { return 1; } /** @see Tagged#Tagged(int) */ public TaggedToo(int x) { super(x); } /** {@link Tagged#b(int, int)} */ public int b(int x, int y) { return 2; } /** {@link #b} */ public int[] e() { return null; } /** @see #d() */ public List<String> d() { return null; } }
+	                                                                                                                                                                                                                                                                                                 ^^^^^
+Javadoc: Missing tag for return type
+----------
+63. WARNING in Tagged.java (at line 43)
+	/** none */ class TaggedToo extends Tagged<String, String> { /** none */ public int a(int x, String... y) { return 1; } /** @see Tagged#Tagged(int) */ public TaggedToo(int x) { super(x); } /** {@link Tagged#b(int, int)} */ public int b(int x, int y) { return 2; } /** {@link #b} */ public int[] e() { return null; } /** @see #d() */ public List<String> d() { return null; } }
+	                                                                                                                                                                                                                                                                                                                                                    ^^^^
+Javadoc: Missing tag for return type
+----------
+64. WARNING in Tagged.java (at line 44)
+	/** none */ sealed class TaggedSealed<T> permits TaggedFinal { } /** none */ final class TaggedFinal extends TaggedSealed<String> { }
+	                                      ^
+Javadoc: Missing tag for parameter T
+----------
+64 problems (64 warnings)

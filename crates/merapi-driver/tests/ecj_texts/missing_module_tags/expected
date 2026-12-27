@@ -1,0 +1,8 @@
+true
+----------
+1. WARNING in module-info.java (at line 2)
+	module a { uses java.lang.Runnable; uses java . util . concurrent.Callable; }
+	                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Missing uses tag
+----------
+1 problem (1 warning)

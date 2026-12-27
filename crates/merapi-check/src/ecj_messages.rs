@@ -955,6 +955,13 @@ pub const MISSING_NULL_DEFAULT_ON_TYPE: MessageKey = ecj(
 );
 pub const JAVADOC_MISSING: MessageKey =
     ecj("W4993", "Javadoc: Missing comment for {0} declaration");
+pub const JAVADOC_MISSING_PARAM: MessageKey =
+    ecj("W4994", "Javadoc: Missing tag for parameter {0}");
+pub const JAVADOC_MISSING_RETURN: MessageKey = ecj("W4995", "Javadoc: Missing tag for return type");
+pub const JAVADOC_MISSING_THROWS: MessageKey =
+    ecj("W4996", "Javadoc: Missing tag for declared exception {0}");
+pub const JAVADOC_MISSING_USES: MessageKey = ecj("W4997", "Javadoc: Missing uses tag");
+pub const JAVADOC_MISSING_PROVIDES: MessageKey = ecj("W4998", "Javadoc: Missing provides tag");
 pub const EMULATED_REFERENCE: MessageKey = ecj(
     "W4990",
     "Access to {1}({2}) from the type {0} is emulated by a synthetic accessor method",

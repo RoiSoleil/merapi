@@ -2002,6 +2002,15 @@ fn attempt(
                     || on("reportMethodCanBePotentiallyStatic"),
                 synthetic_access: on("syntheticAccessEmulation"),
                 nestmates: levels.target >= 11,
+                missing_tags: merapi_check::ecj_javadoc::MissingTags {
+                    enabled: documentation && on("missingJavadocTags"),
+                    overriding: c.get(&key("missingJavadocTagsOverriding")) == "enabled",
+                    type_parameters: c.get(&key("missingJavadocTagsMethodTypeParameters"))
+                        == "enabled",
+                    visibility: merapi_check::ecj_javadoc::Visibility::named(
+                        c.get(&key("missingJavadocTagsVisibility")),
+                    ),
+                },
                 missing_comments: merapi_check::ecj_javadoc::MissingComments {
                     enabled: documentation && on("missingJavadocComments"),
                     overriding: c.get(&key("missingJavadocCommentsOverriding")) == "enabled",
@@ -2865,6 +2874,9 @@ fn attempt(
             c.enabled("org.eclipse.jdt.core.compiler.problem.nonExternalizedStringLiteral")
         }) {
             reporter.emit(&merapi_check::ecj_analyses::string_literals(&sources_db));
+        }
+        if ecj_analyses.missing_tags.enabled {
+            reporter.emit(&merapi_check::ecj_javadoc::missing_module_tags(&sources_db));
         }
         if ecj_analyses.missing_comments.enabled {
             reporter.emit(&merapi_check::ecj_javadoc::missing_module_comments(

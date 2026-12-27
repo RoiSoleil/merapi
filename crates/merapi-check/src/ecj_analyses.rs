@@ -26,6 +26,7 @@ pub struct Options {
     pub documentation: bool,
     pub nestmates: bool,
     pub missing_comments: crate::ecj_javadoc::MissingComments,
+    pub missing_tags: crate::ecj_javadoc::MissingTags,
 }
 
 impl Options {
@@ -35,6 +36,7 @@ impl Options {
             || self.redundant_superinterface
             || self.missing_deprecated
             || self.missing_comments.enabled
+            || self.missing_tags.enabled
             || self.synthetic_access
     }
 
@@ -124,6 +126,11 @@ pub fn analyse(
             a.missing_deprecated(unit);
         }
     }
+    if options.missing_tags.enabled {
+        for unit in units {
+            a.missing_tags(unit, options.missing_tags);
+        }
+    }
     if options.missing_comments.enabled {
         for unit in units {
             a.missing_comments(unit, options.missing_comments);
@@ -164,7 +171,7 @@ pub(crate) fn outer_parens(node: &SyntaxNode) -> SyntaxNode {
     node
 }
 
-fn type_name_range(ty: &SyntaxNode) -> TextRange {
+pub(crate) fn type_name_range(ty: &SyntaxNode) -> TextRange {
     let range = trimmed_range(ty);
     let arguments = ty.children().filter(|n| n.kind() == TYPE_ARGUMENTS).last();
     let end = arguments
