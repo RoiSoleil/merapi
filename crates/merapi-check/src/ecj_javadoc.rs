@@ -284,7 +284,10 @@ impl Analysis<'_> {
             }
         }
         for m in &unit.methods {
-            let Some(decl) = self.member(m.pos).filter(|d| comment_of(d).is_none()) else {
+            let Some(decl) = self
+                .member(&class, m.pos)
+                .filter(|d| comment_of(d).is_none())
+            else {
                 continue;
             };
             let overrides = || {
@@ -349,7 +352,7 @@ impl Analysis<'_> {
         }
         let local = self.outermost_visibility(unit.class).is_none();
         for m in &unit.methods {
-            let Some(decl) = self.member(m.pos).filter(|_| !local) else {
+            let Some(decl) = self.member(&class, m.pos).filter(|_| !local) else {
                 continue;
             };
             if !shown(Visibility::of(m.flags)) || decl.kind() == COMPACT_CONSTRUCTOR_DECL {

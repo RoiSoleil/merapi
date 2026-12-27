@@ -95,9 +95,10 @@ impl Analysis<'_> {
         self.sources.class_node(index)
     }
 
-    pub(crate) fn member(&self, pos: TextSize) -> Option<SyntaxNode> {
+    pub(crate) fn member(&self, class: &SyntaxNode, pos: TextSize) -> Option<SyntaxNode> {
         let token = self.root.token_at_offset(pos).right_biased()?;
-        token.parent_ancestors().find(|n| {
+        let mut within = token.parent_ancestors().take_while(|n| n != class);
+        within.find(|n| {
             matches!(
                 n.kind(),
                 METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
@@ -141,7 +142,7 @@ impl Analysis<'_> {
             }
         }
         for m in &unit.methods {
-            let Some(decl) = self.member(m.pos).filter(undocumented) else {
+            let Some(decl) = self.member(&class, m.pos).filter(undocumented) else {
                 continue;
             };
             let Some(id) = method_id(model, unit, m) else {

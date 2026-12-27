@@ -13806,3 +13806,37 @@ fn methods_of_types_in_local_classes_stay_instance_methods_like_ecj() {
     ];
     assert_eq!(found, expected, "{text}");
 }
+
+#[test]
+fn deprecated_methods_with_anonymous_classes_are_reported_once_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let source = r#"class C {
+  /** @deprecated */ void a() { Runnable r = new Runnable() { public void run() { } }; }
+  /** @deprecated */ void b() { new Object() { record M(int y) { } }; class L { } enum E { A } }
+  /** @deprecated */ C() { Runnable q = () -> { new Object() { int z() { return 1; } }; }; }
+}
+"#;
+    fs::write(work.path().join("C.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .args(["--mode=ecj", "-21", "-warn:dep-ann", "-proc:none"])
+        .args(["-cp", ".", "-d", "none", "C.java"])
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
+    let found: Vec<&str> = text
+        .lines()
+        .filter(|l| l.starts_with("The deprecated"))
+        .collect();
+    let expected = [
+        "The deprecated method a() of type C should be annotated with @Deprecated",
+        "The deprecated method b() of type C should be annotated with @Deprecated",
+        "The deprecated method <init>() of type C should be annotated with @Deprecated",
+    ];
+    assert_eq!(found, expected, "{text}");
+}
