@@ -3819,12 +3819,17 @@ fn attempt(
                 model.close_class_path();
             }
             let garbage = (todo, entered, sources_db, model, parsed_cache);
-            let _ = std::thread::Builder::new()
-                .name("merapi-teardown".to_string())
-                .spawn(move || drop(garbage));
+            let _ = tear_down(garbage);
         }
         return code;
     }
+}
+
+fn tear_down(garbage: impl Send + 'static) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("merapi-teardown".to_string())
+        .stack_size(crate::WORKER_STACK_SIZE)
+        .spawn(move || drop(garbage))
 }
 
 thread_local! {
@@ -4475,6 +4480,16 @@ mod tests {
             });
             assert_eq!((threads, sum), (jobs, 499_500));
         }
+    }
+
+    #[test]
+    fn deep_trees_are_torn_down() {
+        let sum = vec!["a"; 100_000].join(" + ");
+        let (green, errors, depth) =
+            merapi_syntax::parse(&format!("class C {{ String s = {sum}; }}")).into_parts();
+        assert!(errors.is_empty());
+        assert!(depth > 99_999);
+        tear_down(green).unwrap().join().unwrap();
     }
 
     #[test]
