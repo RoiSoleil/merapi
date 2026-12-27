@@ -29,7 +29,7 @@ Level 3: a real `javac` competitor.
 | Platforms | Linux x86_64 and aarch64, macOS (x86_64, aarch64), Windows x86_64. |
 | Dependencies | Proven crates allowed (rayon, salsa, jni, clap, miette/ariadne, memchr, ...). |
 | Rust | Latest stable edition, Cargo workspace. |
-| Rusty-JavaC | Audited, not reused: start from scratch (section 9). |
+| Rusty-JavaC | Audited, not reused: start from scratch (section 8). |
 
 ## 3. Architecture
 
@@ -255,20 +255,7 @@ Compatibility checks to retain from earlier triage: type annotations in method b
 
 Milestones overlap: once M1 lands, front-end, type system, codegen and test corpora progress in parallel worktrees.
 
-## 7. Working mode
-
-- Claude works autonomously and continuously on this plan, self-relaunching, using the full Max 5x quota; the user follows through commits.
-- Direct commits on `main`, each reviewed with `/code-review` before push.
-- Parallel agents in isolated git worktrees, one per crate/area, never two on the same files.
-- Every design decision and language rule is grounded in the sources, cited in the commit message, with any deliberate divergence stated:
-  - the JLS and JVMS of the targeted versions (docs.oracle.com/javase/specs);
-  - `javac`: `~/git/jdk` (sparse clone of openjdk/jdk: `src/jdk.compiler`, `src/java.compiler`, `test/langtools`);
-  - ECJ: `~/git/eclipse.jdt.core` (compiler and `org.eclipse.jdt.core.tests.compiler`);
-  - the tests of both, which show the edge cases and the expected diagnostics.
-- From M1 on, ecj-non-regression-test gets a `merapi` label, and its results drive the priorities: the most frequent failure families first.
-- Progress is tracked in this file: each milestone gets a status and the measured pass rates.
-
-## 8. Risks
+## 7. Risks
 
 - Scope: level 3 is very large; the milestones keep the compiler usable at every step.
 - JLS 18 inference and overload resolution are the main compatibility risk: ported carefully from the specification, cross-checked with `javac` and ECJ.
@@ -276,7 +263,7 @@ Milestones overlap: once M1 lands, front-end, type system, codegen and test corp
 - JNI: JVM discovery (`JAVA_HOME`, `libjvm` location) differs per OS.
 - Usage limits may throttle progress; work is split into small, resumable tasks.
 
-## 9. Rusty-JavaC audit
+## 8. Rusty-JavaC audit
 
 [Rusty-JavaC](https://github.com/Eatgrapes/Rusty-JavaC) (MIT, 0.2.3, ~17.6k lines, 119 commits in May 2026, inactive since) was audited on 2026-11-27, built and tested, and run on small programs compared with `javac`.
 
