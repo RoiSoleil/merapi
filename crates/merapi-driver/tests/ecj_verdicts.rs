@@ -13539,6 +13539,34 @@ fn packages_of_the_class_path_and_of_a_module_conflict_like_ecj() {
 }
 
 #[test]
+fn lambdas_of_anonymous_classes_read_blank_finals_like_ecj() {
+    let blank = "The blank final field X may not have been initialized";
+    check(
+        r#"class C {
+  static final int X;
+  static Object a = new Object() { Runnable r = () -> System.out.println(X); };
+  static Object b = new Object() { Object c = new Object() { int y = X; }; };
+  static Runnable d = () -> { new Object() { Runnable r = () -> System.out.println(X); }; };
+  static Object e = new Object() { void m() { System.out.println(X); } };
+  static { X = 1; }
+  static Object f = new Object() { Runnable r = () -> System.out.println(X); };
+  final int y;
+  Object g = new Object() { int z = C.this.y; Runnable r = () -> System.out.println((C.this).y); };
+  Runnable h = () -> System.out.println((C.this).y);
+  Object i = new Object() { Runnable r = () -> System.out.println(y); };
+  C() { y = 1; }
+}
+"#,
+        &[
+            (3, blank),
+            (4, blank),
+            (5, blank),
+            (12, "The blank final field y may not have been initialized"),
+        ],
+    );
+}
+
+#[test]
 fn deprecated_annotations_are_placed_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

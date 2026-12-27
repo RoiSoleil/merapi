@@ -742,7 +742,7 @@ pub fn flow_nest(
         diagnostics.append(&mut alive);
         diagnostics.append(&mut resources);
     }
-    let anon_reads = crate::assign::anon_outer_reads(units);
+    let anon_reads = crate::assign::AnonReads::new(units);
     let nulls = null.map(|(sources, env)| {
         crate::ecjflow::nulls::Nulls::new(types.model, sources, env, types.mt)
     });

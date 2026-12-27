@@ -50,57 +50,99 @@ enum FlowKind {
     SpeculativeLoop,
 }
 
-pub type AnonReads = FxHashMap<merapi_model::ClassId, Vec<(MemberRef, TextSize)>>;
+type Reads = Vec<(MemberRef, TextSize)>;
 
-pub fn anon_outer_reads(units: &[ClassUnit]) -> AnonReads {
-    fn collect(e: &Expr, class: merapi_model::ClassId, out: &mut Vec<(MemberRef, TextSize)>) {
-        if let ExprKind::Field {
-            field,
-            named,
-            receiver,
-            ..
-        } = &e.kind
-            && field.owner != class
-            && (*named
-                || matches!(receiver.kind, ExprKind::OuterThis { class: c } if c == field.owner))
-        {
-            out.push((*field, e.pos));
-            return;
+pub struct AnonReads<'u> {
+    units: &'u [ClassUnit],
+    anonymous: std::cell::OnceCell<FxHashMap<merapi_model::ClassId, usize>>,
+    reads: std::cell::RefCell<FxHashMap<merapi_model::ClassId, std::rc::Rc<Reads>>>,
+}
+
+impl<'u> AnonReads<'u> {
+    pub fn new(units: &'u [ClassUnit]) -> AnonReads<'u> {
+        AnonReads {
+            units,
+            anonymous: Default::default(),
+            reads: Default::default(),
         }
-        if let ExprKind::StaticField { field, simple, .. } = &e.kind
-            && field.owner != class
-            && *simple
-        {
-            out.push((*field, e.pos));
-            return;
-        }
-        e.for_each_child(&mut |c| collect(c, class, out));
     }
-    let mut map = AnonReads::default();
-    let anonymous = |u: &ClassUnit| {
-        u.name
-            .as_str()
-            .rsplit('$')
-            .next()
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    };
-    for u in units.iter().filter(|u| anonymous(u)) {
-        let mut out = Vec::new();
-        for init in u.initializers.iter().filter(|i| !i.is_static()) {
+
+    fn unit(&self, class: merapi_model::ClassId) -> Option<&ClassUnit> {
+        let named = |u: &ClassUnit| {
+            let simple = u.name.as_str().rsplit('$').next();
+            simple.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        };
+        let anonymous = self.anonymous.get_or_init(|| {
+            let units = self.units.iter().enumerate();
+            let units = units.filter(|(_, u)| named(u));
+            units.map(|(i, u)| (u.class, i)).collect()
+        });
+        anonymous.get(&class).map(|&i| &self.units[i])
+    }
+
+    fn get(&self, class: merapi_model::ClassId) -> Option<std::rc::Rc<Reads>> {
+        if let Some(known) = self.reads.borrow().get(&class) {
+            return Some(known.clone());
+        }
+        let unit = self.unit(class)?;
+        self.reads.borrow_mut().insert(class, Default::default());
+        let mut scan = AnonScan::default();
+        for init in &unit.initializers {
             match init {
-                Initializer::Field { value, .. } => collect(value, u.class, &mut out),
-                Initializer::Block { body, .. } => {
-                    for st in &body.stmts {
-                        crate::walk::stmt_exprs(st, &mut |e| collect(e, u.class, &mut out));
-                    }
-                }
+                Initializer::Field { value, .. } => scan.expr(value, class),
+                Initializer::Block { body, .. } => scan.block(body, class),
             }
         }
-        if !out.is_empty() {
-            map.insert(u.class, out);
+        for created in scan.created {
+            if let Some(nested) = self.get(created) {
+                scan.reads.extend_from_slice(&nested);
+            }
+        }
+        let reads = std::rc::Rc::new(scan.reads);
+        self.reads.borrow_mut().insert(class, reads.clone());
+        Some(reads)
+    }
+}
+
+#[derive(Default)]
+struct AnonScan {
+    reads: Vec<(MemberRef, TextSize)>,
+    created: Vec<merapi_model::ClassId>,
+}
+
+fn reads_simple_name(read: &Expr, field: &MemberRef, receiver: &Expr) -> bool {
+    receiver.pos == read.pos
+        && matches!(receiver.kind, ExprKind::OuterThis { class } if class == field.owner)
+}
+
+impl AnonScan {
+    fn block(&mut self, body: &Block, class: merapi_model::ClassId) {
+        for st in &body.stmts {
+            crate::walk::stmt_exprs(st, &mut |e| self.expr(e, class));
         }
     }
-    map
+
+    fn expr(&mut self, e: &Expr, class: merapi_model::ClassId) {
+        match &e.kind {
+            ExprKind::Field {
+                field,
+                named,
+                receiver,
+                ..
+            } if field.owner != class && (*named || reads_simple_name(e, field, receiver)) => {
+                self.reads.push((*field, e.pos));
+                return;
+            }
+            ExprKind::StaticField { field, simple, .. } if field.owner != class && *simple => {
+                self.reads.push((*field, e.pos));
+                return;
+            }
+            ExprKind::Lambda(l) => self.block(&l.body, class),
+            ExprKind::New { class: created, .. } => self.created.push(*created),
+            _ => {}
+        }
+        e.for_each_child(&mut |c| self.expr(c, class));
+    }
 }
 
 fn ends_abruptly(s: &Stmt) -> bool {
@@ -118,7 +160,7 @@ fn ends_abruptly(s: &Stmt) -> bool {
 struct Assign<'u> {
     unit: &'u ClassUnit,
     facts: &'u FlowFacts,
-    anon_reads: &'u AnonReads,
+    anon_reads: &'u AnonReads<'u>,
     file: FileId,
     diagnostics: Vec<Diagnostic>,
     vars: Vec<Var>,
@@ -500,6 +542,12 @@ impl<'u> Assign<'u> {
         }
     }
 
+    fn awaits_field(&self) -> bool {
+        (self.firstadr..self.nextadr).any(|adr| {
+            self.vars[adr].field.is_some() && self.trackable(adr) && !self.inits.is_member(adr)
+        })
+    }
+
     fn null_var(&self, adr: usize) -> bool {
         self.null_fields.is_some() && self.vars[adr].field.is_some() && !self.vars[adr].is_final
     }
@@ -824,9 +872,11 @@ impl<'u> Assign<'u> {
                     self.scan_expr(a);
                 }
                 self.capture_refs(refs);
-                if let Some(reads) = self.anon_reads.get(class) {
+                if self.awaits_field()
+                    && let Some(reads) = self.anon_reads.get(*class)
+                {
                     let saved = self.inits.clone();
-                    for (field, pos) in reads {
+                    for (field, pos) in reads.iter() {
                         if let Some(i) = self.field_index(field) {
                             self.check_init(*pos, VarRef::Field(i));
                         }
@@ -1674,7 +1724,7 @@ type AssignResult = (
 pub fn assign(
     unit: &ClassUnit,
     facts: &FlowFacts,
-    anon_reads: &AnonReads,
+    anon_reads: &AnonReads<'_>,
     ecj: bool,
     null_fields: Option<&NullFields>,
 ) -> AssignResult {

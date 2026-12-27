@@ -230,6 +230,17 @@ impl IntoIterator for CandidateVec {
     }
 }
 
+fn qualified_this(site: &SyntaxNode) -> bool {
+    let mut site = site.clone();
+    while site.kind() == merapi_syntax::SyntaxKind::PAREN_EXPR {
+        match site.children().next() {
+            Some(inner) => site = inner,
+            None => return false,
+        }
+    }
+    <ast::ThisExpr as ast::AstNode>::cast(site).is_some_and(|t| t.qualifier().is_some())
+}
+
 impl<'a> IntoIterator for &'a CandidateVec {
     type Item = &'a Cand;
     type IntoIter = std::slice::Iter<'a, Cand>;
@@ -2327,8 +2338,7 @@ impl Attr<'_, '_> {
                                     self.diags[to..].rotate_right(1);
                                 }
                             }
-                            if <ast::ThisExpr as ast::AstNode>::cast(site_node.clone())
-                                .is_some_and(|t| t.qualifier().is_some())
+                            if qualified_this(site_node)
                                 && let ExprKind::Field { named, .. } = &mut fe.kind
                             {
                                 *named = false;
