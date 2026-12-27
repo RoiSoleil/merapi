@@ -3282,6 +3282,7 @@ impl Attr<'_, '_> {
                                         &types.erasure(&out[i].ret),
                                         &types.erasure(&candidate.ret),
                                     )));
+                    self.limit_thrown_by_default(&mut out[i], &candidate);
                     if !self.same_declared_erasure(&out[i], &candidate) {
                         if diag_active {
                             diag.push(candidate.clone());
@@ -3446,6 +3447,38 @@ impl Attr<'_, '_> {
                     )) && m.name.as_str() != "<clinit>"
             })
         })
+    }
+
+    pub(crate) fn limit_thrown_by_default(&self, cand: &mut Cand, other: &Cand) {
+        let types = self.types();
+        if cand.thrown.is_empty()
+            || !cand.flags.contains(Flags::ABSTRACT)
+            || other.flags.intersects(Flags(
+                Flags::ABSTRACT.0 | Flags::STATIC.0 | Flags::PRIVATE.0,
+            ))
+            || types.is_interface(cand.owner)
+            || !types.is_interface(other.owner)
+            || cand.varargs != other.varargs
+        {
+            return;
+        }
+        let declared = |c: &Cand| c.method.and_then(|m| self.model().method(m));
+        let (Some(a), Some(b)) = (declared(cand), declared(other)) else {
+            return;
+        };
+        let same = |a: &[Type], b: &[Type]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| types.is_same_type(a, b))
+        };
+        let covered = |t: &Type| other.thrown.iter().any(|o| types.is_subtype(t, o));
+        if a.type_params.is_empty()
+            && b.type_params.is_empty()
+            && types.is_same_type(&a.ret, &b.ret)
+            && same(&a.params, &b.params)
+            && same(&cand.params, &other.params)
+            && !(self.syms().ecj && cand.thrown.iter().all(covered))
+        {
+            cand.thrown = self.merge_thrown(cand, other).into_boxed_slice();
+        }
     }
 
     fn merge_intersection_thrown(

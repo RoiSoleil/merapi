@@ -3598,6 +3598,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                             f.via = Some(c);
                             self.add_abstract_bound(i, f, &mut cands, &mut merges);
                         }
+                        Some(i) if comps.len() == 2 => {
+                            self.limit_thrown_by_default(&mut cands[i], f)
+                        }
                         Some(_) => {}
                     }
                 }

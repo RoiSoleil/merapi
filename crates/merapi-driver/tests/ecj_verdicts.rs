@@ -13680,3 +13680,84 @@ fn methods_take_at_most_255_words_of_parameters_like_ecj() {
         check(&source(count + 1), &[(1, &message)]);
     }
 }
+
+#[test]
+fn default_methods_limit_the_exceptions_of_an_abstract_class_like_ecj() {
+    let accepted = r#"import java.io.*;
+import java.util.*;
+class C {
+  static abstract class I { public abstract void m(String a) throws Exception; }
+  interface J { default void m(String a) { System.out.print("J" + a); } }
+  static class K extends I implements J { public void m(String a) { System.out.print("K" + a); } }
+  static abstract class S extends I implements J { }
+  static class V extends S { public void m(String a) { System.out.print("V" + a); } }
+  static abstract class E { public abstract void m(String a) throws IOException, InterruptedException; }
+  interface F { default void m(String a) throws IOException { } }
+  static <T extends I & J> void a(T t) { t.m("a"); }
+  static <T extends I & J, U extends T> void b(U t) { Runnable r = () -> t.m("b"); r.run(); }
+  static void c(S s) { s.m("c"); }
+  static <T extends E & F> void d(T t) { try { t.m("d"); } catch (IOException e) { } }
+  public static void main(String[] x) { a(new K()); b(new K()); c(new V()); }
+}
+"#;
+    let refused = r#"import java.io.*;
+import java.util.*;
+class C {
+  static abstract class I { public abstract void m(String a) throws Exception; }
+  interface J { default void m(String a) { } }
+  interface N { default void m(Object a) { } }
+  static abstract class E { public abstract void m(String a) throws IOException, InterruptedException; }
+  interface F { default void m(String a) throws IOException { } }
+  static abstract class R<X> { public abstract void m(List<String> a) throws IOException; }
+  interface Q { default void m(List<String> a) throws InterruptedException { } }
+  static abstract class A { public abstract void m(String... a) throws Exception; }
+  interface B { default void m(String[] a) { } }
+  static <T extends I> void a(T t) { t.m("a"); }
+  static <T extends I & N> void b(T t) { t.m("b"); }
+  static <T extends E & F> void c(T t) { t.m("c"); }
+  static <T extends R & Q> void d(T t) { t.m(null); }
+  static <T extends A & B> void e(T t) { t.m("e"); }
+  static void f(I t) { t.m("f"); }
+  static abstract class O { public abstract void m(List a) throws Exception; }
+  interface P { default void m(List a) { } }
+  interface Z { void m(List<String> a) throws IOException; }
+  static <T extends O & P & Z> void g(T t) { t.m(null); }
+}
+"#;
+    for jdk in jdk::discover().into_iter().filter(|j| j.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        let compile = |source: &str| {
+            std::fs::write(work.path().join("C.java"), source).unwrap();
+            Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .args([
+                    "--mode=ecj",
+                    "-nowarn",
+                    "--release",
+                    "21",
+                    "-d",
+                    ".",
+                    "C.java",
+                ])
+                .output()
+                .unwrap()
+        };
+        let output = compile(accepted);
+        assert!(output.status.success(), "{output:?}");
+        let run = Command::new(jdk.java())
+            .args(["-XX:-UsePerfData", "-cp", ".", "C"])
+            .current_dir(work.path())
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "KaKbVc", "{run:?}");
+        let output = compile(refused);
+        assert!(!output.status.success(), "{output:?}");
+        let text = String::from_utf8(output.stderr).unwrap();
+        let lines: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.split_once(" (at line ")?.1.strip_suffix(')'))
+            .collect();
+        assert_eq!(lines, ["13", "14", "15", "16", "17", "18", "22"], "{text}");
+    }
+}
