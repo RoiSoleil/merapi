@@ -45,7 +45,7 @@ Building from source requires Rust 1.100.1 or later. The workspace uses the stab
 
 ## Install
 
-Download the archive for your platform from the [releases page](https://github.com/RoiSoleil/merapi/releases) and unpack it: either a release or [`latest`](https://github.com/RoiSoleil/merapi/releases/tag/latest), rebuilt from the newest commit of `main` on every push. It contains:
+Download the archive for your platform from the [releases page](https://github.com/RoiSoleil/merapi/releases) and unpack it: either a release or [`latest`](https://github.com/RoiSoleil/merapi/releases/tag/latest), rebuilt from the newest commit of `main` on every push. Check it with the `SHA256SUMS` file of the same page (`sha256sum --check --ignore-missing SHA256SUMS`, or `shasum -a 256` on macOS); the programs are not signed. The archive contains:
 
 - `merapi` (`merapi.exe`): the compiler;
 - `javac` (`javac.exe`): the same compiler under the name `javac`, which selects `--mode=javac`;
@@ -69,7 +69,7 @@ merapi -d out $(find src -name '*.java')      # Merapi-style diagnostics
 
 ### In the Maven JVM (recommended)
 
-Merapi runs inside Maven's own JVM, like the default in-process `javac`: no process is started per module, and annotation processors run in the already warm JVM. The artifact `io.github.roisoleil:merapi-maven` is published on Maven Central for each final release, not for previews (one jar with the native libraries of every platform). For the `latest` build, or without access to Central, install the jar shipped in `lib/` (it carries its POM) in your local repository:
+Merapi runs inside Maven's own JVM, like the default in-process `javac`: no process is started per module, and annotation processors run in the already warm JVM. The artifact `io.github.roisoleil:merapi-maven` is one jar with the native libraries of every platform. Final releases are published on Maven Central. Previews are not: their upload can be tried on the portal, then it is dropped. For a preview, for the `latest` build, or without access to Central, install the jar shipped in `lib/` (it carries its POM) in your local repository:
 
 ```sh
 mvn install:install-file -Dfile=/path/to/merapi/lib/merapi-maven.jar
@@ -148,7 +148,7 @@ tasks.withType<JavaCompile>().configureEach {
 - **Class lookup and diagnostics.** A nested class named using its binary name (`Outer$Inner`) can resolve in Merapi where `javac` rejects it depending on class loading order. Use `Outer.Inner` in source. Cyclic inheritance can also produce fewer follow-up errors. See [the M7 examples](PLAN.md#milestone-results).
 - **Annotation processing.** If the initial processor probe falls back to the full host after `init()`, initialization can run twice, repeating side effects. Processing also reduces typical speedups: the median compilation speedup was 1.59× with the Java host and 4.66× without it in the run above. See [how the probe works](docs/jvm-bridge.md#compilations-no-processor-claims).
 - **Compiler API.** Some `javax.tools` requests, including custom file managers and processor instances supplied via `setProcessors`, run through the JDK compiler. See [API fallback rules](docs/jvm-bridge.md#7-javaxtools).
-- **ECJ mode.** Diagnostics and source ranges can differ from Eclipse's compiler. Merapi targets `javac`-style bytecode even in this mode. See [ECJ compatibility](docs/ecj-mode.md).
+- **ECJ mode.** This mode is supported, with written limits. Its reference is ECJ 3.47.100. A few calls with raw types get another verdict, some messages and source ranges differ, and the class files follow `javac`. See [ECJ compatibility](docs/ecj-mode.md).
 
 If something does not compile with Merapi but does with `javac`, rerun with `javac` to confirm, then open an issue with the first error lines and, if possible, a small reproducer.
 
