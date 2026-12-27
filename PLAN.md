@@ -137,7 +137,7 @@ The rungs are taken from ecj-non-regression-test's `projects.json`, so each one 
 
 The figures below record individual runs at each milestone. For current limitations see the [README](README.md#known-limitations); for the real-project benchmark see M12. The earlier jtreg and JDT counts are historical, not a current list of failing tests.
 
-The 1.0 release will contain M0 to M12. "In 1.0, continues" marks a milestone whose exit criteria are not all met: it will be part of the release, with its limits written in the draft of the [release notes](docs/release-v1.0.0.md#known-limits), and the work goes on after it. `ecj` mode is supported, within the limits given there and in [ECJ compatibility](docs/ecj-mode.md).
+The 1.0 release contains M0 to M12. "In 1.0, continues" marks a milestone whose exit criteria are not all met: it is part of the release, with its limits written in the [release notes](docs/release-v1.0.0.md#known-limits), and the work goes on after it. `ecj` mode is supported, within the limits given there and in [ECJ compatibility](docs/ecj-mode.md).
 
 | Milestone | Status | Measured |
 |---|---|---|

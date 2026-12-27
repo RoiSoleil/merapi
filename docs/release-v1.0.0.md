@@ -1,7 +1,5 @@
 # Merapi 1.0
 
-> Draft: 1.0.0 is not released yet.
-
 Merapi is a Java compiler written in Rust. It takes the command line of `javac`, reports errors and warnings in the same format, and writes equivalent class files, faster. This is its first final release.
 
 ## What Merapi does

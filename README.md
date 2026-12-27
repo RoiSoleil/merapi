@@ -50,7 +50,7 @@ Building from source requires Rust 1.100.1 or later. The workspace uses the stab
 
 ## Install
 
-Download the archive for your platform from the [releases page](https://github.com/RoiSoleil/merapi/releases) and unpack it: the preview or [`latest`](https://github.com/RoiSoleil/merapi/releases/tag/latest), rebuilt from the newest commit of `main` on every push. Only `latest` has a `SHA256SUMS` file to check the archive with: `sha256sum --check --ignore-missing SHA256SUMS` on Linux, `shasum -a 256 --check --ignore-missing SHA256SUMS` on macOS, and on Windows compare its line with the hash of `Get-FileHash <archive>`. The programs are not signed. The archive of `latest` contains:
+Download the archive for your platform from the [releases page](https://github.com/RoiSoleil/merapi/releases) and unpack it: either a release or [`latest`](https://github.com/RoiSoleil/merapi/releases/tag/latest), rebuilt from the newest commit of `main` on every push. Check it with the `SHA256SUMS` file of the same page: `sha256sum --check --ignore-missing SHA256SUMS` on Linux, `shasum -a 256 --check --ignore-missing SHA256SUMS` on macOS, and on Windows compare its line with the hash of `Get-FileHash <archive>`. The programs are not signed. The archive contains:
 
 - `merapi` (`merapi.exe`): the compiler;
 - `javac` (`javac.exe`): the same compiler under the name `javac`, which selects `--mode=javac`;
@@ -74,13 +74,13 @@ merapi -d out $(find src -name '*.java')      # Merapi-style diagnostics
 
 ### In the Maven JVM (recommended)
 
-Merapi runs inside Maven's own JVM, like the default in-process `javac`: no process is started per module, and annotation processors run in the already warm JVM. The artifact `io.github.roisoleil:merapi-maven` is one jar with the native libraries of every platform. Version 1.0.0 will be the first one on Maven Central; until then, install the jar from `lib/` (it carries its POM) in your local repository:
+Merapi runs inside Maven's own JVM, like the default in-process `javac`: no process is started per module, and annotation processors run in the already warm JVM. The artifact `io.github.roisoleil:merapi-maven` is one jar with the native libraries of every platform. Final releases are on Maven Central, from version 1.0.0. For the `latest` build, or without access to Central, install the jar from `lib/` (it carries its POM) in your local repository:
 
 ```sh
 mvn install:install-file -Dfile=/path/to/merapi/lib/merapi-maven.jar
 ```
 
-then select the `merapi` compiler of maven-compiler-plugin 3.13.0 or later, with the version of this jar. It is in its `META-INF/maven/io.github.roisoleil/merapi-maven/pom.properties`:
+then select the `merapi` compiler of maven-compiler-plugin 3.13.0 or later, with the version of your Merapi release. The version of the jar in `lib/` is in its `META-INF/maven/io.github.roisoleil/merapi-maven/pom.properties`:
 
 ```xml
 <plugin>
