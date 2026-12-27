@@ -385,3 +385,31 @@ class Main {
 ";
     compare(source, &["-Xlint:deprecation,removal"]);
 }
+
+fn parameters(ty: &str, count: usize) -> String {
+    let list: Vec<String> = (0..count).map(|i| format!("{ty} p{i}")).collect();
+    list.join(", ")
+}
+
+#[test]
+fn methods_take_at_most_255_words_of_parameters() {
+    let sources = [
+        ("class Main { void m(#) { } }", "int", 254),
+        ("class Main { static void m(#) { } }", "int", 255),
+        ("abstract class Main { abstract void m(#); }", "int", 254),
+        ("class Main { Main(#) { } }", "int", 254),
+        ("class Main { class I { I(#) { } } }", "int", 253),
+        ("class Main { static class I { I(#) { } } }", "int", 254),
+        ("record Main(#) { }", "int", 254),
+        ("record Main(#) { Main { } }", "int", 254),
+        ("class Main { static void m(#) { } }", "long", 127),
+        ("class Main { Main(#) { } }", "double", 127),
+        ("class Main { class I { I(#) { } } }", "long", 126),
+    ];
+    for (source, ty, count) in sources {
+        for count in [count, count + 1] {
+            let source = source.replace('#', &parameters(ty, count));
+            compare(&source, &["-proc:none"]);
+        }
+    }
+}

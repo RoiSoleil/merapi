@@ -13621,3 +13621,34 @@ fn records_and_enums_have_no_explicit_subclass_like_ecj() {
         ],
     );
 }
+
+#[test]
+fn methods_take_at_most_255_words_of_parameters_like_ecj() {
+    let cases = [
+        ("class C { void m(#) { } }", "int", 254, ""),
+        ("class C { static void m(#) { } }", "int", 255, ""),
+        ("class C { static native void m(#); }", "int", 254, ""),
+        ("class C { C(#) { } }", "int", 254, ""),
+        ("class C { class I { I(#) { } } }", "int", 253, ""),
+        ("enum C { ; C(#) { } }", "int", 252, ""),
+        ("record C(#) { C { } }", "int", 254, "synthetic "),
+        ("class C { static void m(#) { } }", "long", 127, ""),
+        ("class C { C(#) { } }", "double", 127, ""),
+    ];
+    for (source, ty, count, synthetic) in cases {
+        let source = |count: usize| {
+            let list: Vec<String> = (0..count).map(|i| format!("{ty} p{i}")).collect();
+            source.replace('#', &list.join(", "))
+        };
+        check(&source(count), &[]);
+        let kind = if synthetic.is_empty() {
+            ""
+        } else {
+            "emulated "
+        };
+        let message = format!(
+            "Too many {synthetic}parameters, {kind}parameter p{count} is exceeding the limit of 255 words eligible for method parameters"
+        );
+        check(&source(count + 1), &[(1, &message)]);
+    }
+}

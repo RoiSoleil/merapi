@@ -1,5 +1,5 @@
 use merapi_diag::{Diagnostic, MessageKey};
-use merapi_model::{ClassId, Flags, MethodId, MethodInfo, Type, TypeVarId};
+use merapi_model::{ClassId, Flags, MethodId, MethodInfo, PrimitiveType, Type, TypeVarId};
 use merapi_span::{Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{
     BLOCK, CLASS_BODY, COMPACT_CONSTRUCTOR_DECL, CONSTRUCTOR_DECL, ENUM_BODY, EXPR_STMT,
@@ -1132,6 +1132,70 @@ impl<'a> ClassCx<'a> {
             }
         }
         out
+    }
+
+    pub fn parameter_limits(&self) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        for (i, m) in self.info.methods.iter().enumerate() {
+            if m.params.len() >= 126 {
+                out.extend(self.parameter_limit(i, m));
+            }
+        }
+        out
+    }
+
+    fn parameter_limit(&self, index: usize, m: &merapi_model::MethodInfo) -> Option<Diagnostic> {
+        let ecj = self.syms.ecj;
+        let outer = || self.sources.has_outer_instance(self.model, self.class);
+        let first = match m.is_constructor() {
+            true if ecj && self.info.flags.contains(Flags::ENUM) => 3,
+            true => 1 + usize::from(outer()),
+            false if ecj && m.flags.intersects(Flags::ABSTRACT | Flags::NATIVE) => 1,
+            false => usize::from(!m.flags.contains(Flags::STATIC)),
+        };
+        let mut words = first;
+        let exceeding = m.params.iter().position(|p| {
+            words += match p {
+                Type::Primitive(PrimitiveType::Long | PrimitiveType::Double) => 2,
+                _ => 1,
+            };
+            words > 255
+        })?;
+        let source = *self.header.methods.get(index)?;
+        let member = match source {
+            MethodSource::Declared { member } => Some(self.members().get(member)?),
+            MethodSource::RecordCanonical if !ecj => None,
+            _ => return None,
+        };
+        if !ecj {
+            let pos = match member {
+                Some(ast::Member::CompactConstructorDecl(d)) => d.name()?.text_range().start(),
+                Some(_) => self.method_pos(index)?,
+                None => self.class_pos(),
+            };
+            let at = Span::new(self.file, TextRange::empty(pos));
+            return Some(Diagnostic::error(messages::LIMIT_PARAMETERS).at(at));
+        }
+        let parameters = match member? {
+            ast::Member::MethodDecl(d) => d.parameters(),
+            ast::Member::ConstructorDecl(d) => d.parameters(),
+            _ => None,
+        };
+        let (key, name) = match parameters {
+            Some(list) => (
+                messages::LIMIT_PARAMETERS,
+                list.params().nth(exceeding)?.name()?,
+            ),
+            None => {
+                let node = self.sources.class_node(self.index)?;
+                let header = ast::RecordDecl::cast(node)?.header()?;
+                let component = header.components().nth(exceeding)?;
+                (messages::ECJ_LIMIT_SYNTHETIC_PARAMETERS, component.name()?)
+            }
+        };
+        let at = Span::new(self.file, name.text_range());
+        let shown = ast::token_name(&name).to_string();
+        Some(Diagnostic::error(key).arg(shown).at(at))
     }
 
     fn method_pos(&self, index: usize) -> Option<TextSize> {

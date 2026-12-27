@@ -3761,6 +3761,22 @@ pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
     raw: "compiler.err.record.patterns.annotations.not.allowed",
 };
 
+pub const LIMIT_PARAMETERS: MessageKey = MessageKey {
+    code: "M4152",
+    merapi: "too many parameters (the limit is 255 words, `this` included)",
+    javac: "too many parameters",
+    ecj: "Too many parameters, parameter {0} is exceeding the limit of 255 words eligible for method parameters",
+    raw: "compiler.err.limit.parameters",
+};
+
+pub const ECJ_LIMIT_SYNTHETIC_PARAMETERS: MessageKey = MessageKey {
+    code: "M4153",
+    merapi: "Too many synthetic parameters, emulated parameter {0} is exceeding the limit of 255 words eligible for method parameters",
+    javac: "Too many synthetic parameters, emulated parameter {0} is exceeding the limit of 255 words eligible for method parameters",
+    ecj: "Too many synthetic parameters, emulated parameter {0} is exceeding the limit of 255 words eligible for method parameters",
+    raw: "",
+};
+
 pub const LIMIT_DIMENSIONS: MessageKey = MessageKey {
     code: "M2699",
     merapi: "array type has too many dimensions (the limit is 255)",

@@ -4023,6 +4023,7 @@ pub fn attribute_with<'a>(
         diagnostics.extend(generic_throwable(&cx, &class_node));
     }
     diagnostics.extend(cx.dimension_limits());
+    diagnostics.extend(cx.parameter_limits());
     let mut functional_errors = Vec::new();
     if let Some(mt) = mt
         && let Some(anno) = sources.functional_interface_annotation(model, index)
