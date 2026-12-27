@@ -1266,6 +1266,7 @@ impl Collect<'_> {
     fn assert_kind(
         &self,
         method: &crate::ir::MemberRef,
+        index: usize,
         param: Option<&Type>,
         arg: &Expr,
     ) -> AssertKind {
@@ -1277,7 +1278,14 @@ impl Collect<'_> {
         let name = method.name.as_str();
         let boolean = matches!(param, Type::Primitive(PrimitiveType::Boolean));
         let object = param.class_id() == Some(self.types.syms.object);
-        let tvar = matches!(param, Type::TypeVar(_));
+        let declared = || {
+            let info = self.types.model.complete(method.owner).ok()?;
+            let same = |m: &&merapi_model::MethodInfo| {
+                m.name == method.name && m.descriptor == method.descriptor
+            };
+            info.methods.iter().find(same)?.params.get(index).cloned()
+        };
+        let tvar = || matches!(declared(), Some(Type::TypeVar(_)));
         let local = matches!(arg.kind, ExprKind::Local(_));
         match owner.as_str() {
             "org/eclipse/core/runtime/Assert" => {
@@ -1319,7 +1327,7 @@ impl Collect<'_> {
                     if name == "isTrue" {
                         return AssertKind::True;
                     }
-                } else if tvar && name == "notNull" {
+                } else if name == "notNull" && tvar() {
                     return AssertKind::NonNull;
                 }
             }
@@ -1328,12 +1336,12 @@ impl Collect<'_> {
                     if name == "checkArgument" || name == "checkState" {
                         return AssertKind::True;
                     }
-                } else if tvar && name == "checkNotNull" {
+                } else if name == "checkNotNull" && tvar() {
                     return AssertKind::NonNull;
                 }
             }
             "java/util/Objects" => {
-                if tvar && name == "requireNonNull" {
+                if name == "requireNonNull" && tvar() {
                     return AssertKind::NonNull;
                 }
                 if local {
@@ -1865,7 +1873,7 @@ impl Collect<'_> {
                 let kinds: Vec<AssertKind> = args
                     .iter()
                     .enumerate()
-                    .map(|(i, a)| self.assert_kind(method, param_types.get(i), a))
+                    .map(|(i, a)| self.assert_kind(method, i, param_types.get(i), a))
                     .collect();
                 if kinds.iter().any(|k| *k != AssertKind::None) {
                     self.facts.asserts.insert(e.pos, kinds);

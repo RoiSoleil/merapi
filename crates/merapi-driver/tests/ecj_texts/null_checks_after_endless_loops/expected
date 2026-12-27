@@ -1,0 +1,43 @@
+true
+----------
+1. WARNING in Loops.java (at line 4)
+	void b() { String s; do { s = f(); if (s != null) break; } while (true); s.length(); }
+	                                                                         ^
+Potential null pointer access: The variable s may be null at this location
+----------
+2. WARNING in Loops.java (at line 5)
+	void c() { String s; while (true) { s = f(); if (s != null) break; } s.length(); }
+	                                                                     ^
+Potential null pointer access: The variable s may be null at this location
+----------
+3. WARNING in Loops.java (at line 6)
+	void d() { String s; for (;;) { s = f(); if (s != null) break; } s.length(); }
+	                                                                 ^
+Potential null pointer access: The variable s may be null at this location
+----------
+4. WARNING in Loops.java (at line 7)
+	void e() { String s = null; do { if (g()) { s = ""; break; } } while (true); s.length(); }
+	                                                                             ^
+Potential null pointer access: The variable s may be null at this location
+----------
+5. WARNING in Loops.java (at line 8)
+	void h() { String s = null; do { if (g()) break; s = ""; } while (true); s.length(); }
+	                                                                         ^
+Potential null pointer access: The variable s may be null at this location
+----------
+6. WARNING in Loops.java (at line 9)
+	void i() { String s; do { s = f(); if (s == null) break; } while (true); s.length(); }
+	                                                                         ^
+Potential null pointer access: The variable s may be null at this location
+----------
+7. WARNING in Loops.java (at line 10)
+	void j() { String s; do { s = f(); if (s != null) break; } while (g()); s.length(); }
+	                                                                        ^
+Potential null pointer access: The variable s may be null at this location
+----------
+8. WARNING in Loops.java (at line 13)
+	void m() { String s; x: do { do { s = f(); if (s != null) break x; } while (true); } while (true); s.length(); }
+	                                                                                                   ^
+Potential null pointer access: The variable s may be null at this location
+----------
+8 problems (8 warnings)
