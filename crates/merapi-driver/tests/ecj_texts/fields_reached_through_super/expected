@@ -1,0 +1,69 @@
+true
+----------
+1. WARNING in Child.java (at line 2)
+	void write(int v) { super.a = v; super.a++; super.a += 1; super.o = null; super.r[0] = 1; int x = super.a; }
+	                                                                                              ^
+The value of the local variable x is not used
+----------
+2. WARNING in Child.java (at line 3)
+	void qualified(int v) { Child.super.a = v; this.a = v; a = v; }
+	                                    ^
+Write access to enclosing field Base.a is emulated by a synthetic accessor method
+----------
+3. WARNING in Child.java (at line 4)
+	class In { void t(int v) { Child.super.a = v; Child.super.a++; Child.this.a = v; a = v; int x = a; } }
+	                                       ^
+Write access to enclosing field Base.a is emulated by a synthetic accessor method
+----------
+4. WARNING in Child.java (at line 4)
+	class In { void t(int v) { Child.super.a = v; Child.super.a++; Child.this.a = v; a = v; int x = a; } }
+	                                                          ^
+Read access to enclosing field Base.a is emulated by a synthetic accessor method
+----------
+5. WARNING in Child.java (at line 4)
+	class In { void t(int v) { Child.super.a = v; Child.super.a++; Child.this.a = v; a = v; int x = a; } }
+	                                                          ^
+Write access to enclosing field Base.a is emulated by a synthetic accessor method
+----------
+6. WARNING in Child.java (at line 4)
+	class In { void t(int v) { Child.super.a = v; Child.super.a++; Child.this.a = v; a = v; int x = a; } }
+	                                                                          ^
+Write access to enclosing field Base.a is emulated by a synthetic accessor method
+----------
+7. WARNING in Child.java (at line 4)
+	class In { void t(int v) { Child.super.a = v; Child.super.a++; Child.this.a = v; a = v; int x = a; } }
+	                                                                                 ^
+Write access to enclosing field Base.a is emulated by a synthetic accessor method
+----------
+8. WARNING in Child.java (at line 4)
+	class In { void t(int v) { Child.super.a = v; Child.super.a++; Child.this.a = v; a = v; int x = a; } }
+	                                                                                            ^
+The value of the local variable x is not used
+----------
+9. WARNING in Child.java (at line 4)
+	class In { void t(int v) { Child.super.a = v; Child.super.a++; Child.this.a = v; a = v; int x = a; } }
+	                                                                                                ^
+Read access to enclosing field Base.a is emulated by a synthetic accessor method
+----------
+10. WARNING in Child.java (at line 5)
+	Runnable r = () -> { super.a = 1; int x = super.a; };
+	                                      ^
+The value of the local variable x is not used
+----------
+----------
+11. WARNING in Twin.java (at line 5)
+	Object other() { super.count++; return super.inverse.toString(); }
+	                       ^^^^^
+Read access to enclosing field Twin<K>.count is emulated by a synthetic accessor method
+----------
+12. WARNING in Twin.java (at line 5)
+	Object other() { super.count++; return super.inverse.toString(); }
+	                       ^^^^^
+Write access to enclosing field Twin<K>.count is emulated by a synthetic accessor method
+----------
+13. WARNING in Twin.java (at line 5)
+	Object other() { super.count++; return super.inverse.toString(); }
+	                                             ^^^^^^^
+Read access to enclosing field Twin<K>.inverse is emulated by a synthetic accessor method
+----------
+13 problems (13 warnings)

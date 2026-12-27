@@ -508,6 +508,16 @@ impl Accesses<'_, '_> {
         let Some(name) = name else {
             return;
         };
+        let through_super = previous(&name)
+            .filter(|dot| dot.kind() == DOT)
+            .and_then(|dot| previous(&dot))
+            .filter(|t| t.kind() == SUPER_KW)
+            .is_some_and(|t| previous(&t).is_none_or(|p| p.kind() != DOT));
+        let private = crate::access::declared(a.types.model, field, false)
+            .is_some_and(|(_, flags)| flags.contains(Flags::PRIVATE));
+        if through_super && !private {
+            return;
+        }
         let range = a.field_range(&name, owner);
         for key in [
             read.then_some(em::EMULATED_FIELD_READ),
