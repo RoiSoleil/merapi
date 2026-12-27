@@ -939,6 +939,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let v = self.value(&e);
         let expr_ty = v.ty.clone();
+        let uncaptured = self.uncaptured_value(&v);
         let removed = self.primitive_patterns_removed();
         if expr_ty.is_primitive() && !removed {
             if !self.syms().ecj {
@@ -998,7 +999,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             let at = self.span_of(e.syntax());
             let mark = self.diags.len();
-            if !self.castable_written_pattern(at, &expr_ty, &target, pat) {
+            if !self.castable_written_pattern(at, &expr_ty, &target, pat, uncaptured) {
                 let range = crate::expr::ecj_instanceof_range(node);
                 for d in &mut self.diags[mark..] {
                     if d.key == messages::UNSAFE_CAST
@@ -1032,7 +1033,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.error(messages::INCOMPATIBLE_TYPES_CONDITIONAL, at, &args);
             } else {
                 let at = self.span_of(e.syntax());
-                let shown = self.captured_operand(at, &expr_ty);
+                let shown = match uncaptured {
+                    true => expr_ty.clone(),
+                    false => self.captured_operand(at, &expr_ty),
+                };
                 let args = [self.display(&shown), self.display(&target)];
                 self.error(messages::INCOMPATIBLE_TYPES, at, &args);
             }
@@ -1073,6 +1077,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         expr_ty: &Type,
         patt_ty: &Type,
         written: &ast::Pattern,
+        uncaptured: bool,
     ) -> bool {
         let inferred = self.syms().ecj
             && match written {
@@ -1082,7 +1087,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 _ => false,
             };
-        self.castable_pattern_from(at, expr_ty, patt_ty, !inferred)
+        self.castable_pattern_from(at, expr_ty, patt_ty, !inferred && !uncaptured)
     }
 
     fn castable_pattern_from(

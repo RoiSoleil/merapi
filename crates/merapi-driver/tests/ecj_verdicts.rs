@@ -12875,6 +12875,26 @@ class A {
 }
 
 #[test]
+fn standalone_conditionals_capture_their_branches_like_ecj() {
+    check(
+        r#"import java.util.*;
+class C {
+  interface A<T extends Comparable<T>> { }
+  static int f(List<? super Integer> l) { return 0; }
+  static String f(Collection<?> l) { return ""; }
+  void a(boolean b, List<? super Integer> x, List<? super Integer> y) { var z = b ? x : y; String s = f(z); }
+  void b(int i, List<? super Integer> x, List<? super Integer> y) { var z = switch (i) { case 0 -> x; default -> y; }; String s = f(z); }
+  void c(boolean b, List<? super Integer> x) { var z = b ? x : null; int s = f(z); }
+  void d(boolean b, List<? super Integer>[] x) { var z = b ? x[0] : x[1]; String s = f(z); }
+  void e(boolean b, List<? super Integer> x, List<? super Integer> y) { (b ? x : y).add(1); }
+  void f(boolean b, List<? super Integer> x, List<? super Integer> y) { List<? super Integer> z = b ? x : y; int s = f(b ? x : y); }
+}
+"#,
+        &[(10, "is not applicable for the arguments (int)")],
+    );
+}
+
+#[test]
 fn a_raw_branch_erases_the_result_of_a_nested_call_like_ecj() {
     check(
         r#"import java.util.*;

@@ -9407,7 +9407,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 },
             },
             (s, t) => {
-                let castable = self.castable_from(s, t) != crate::generics::Conversion::No;
+                let castable = match self.uncaptured_value(&v) {
+                    true => self.types().is_castable_conv(s, t),
+                    false => self.castable_from(s, t),
+                } != crate::generics::Conversion::No;
                 match syms.ecj {
                     true => {
                         let captured = self.ecj_direct_capture(s);
@@ -9432,7 +9435,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 [source, self.ecj_cast_name(&target)]
             } else {
-                let source = match self.types().mt {
+                let source = match self.types().mt.filter(|_| !self.uncaptured_value(&v)) {
                     Some(mt) => mt.capture(&v.ty),
                     None => v.ty.clone(),
                 };
@@ -9461,7 +9464,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !crate::enter::mentions_unresolved_class(self.model(), &v.ty)
             && !crate::enter::mentions_unresolved_class(self.model(), &target)
             && !self.polymorphic_cast(&v)
-            && (self.castable_from(&v.ty, &target) == crate::generics::Conversion::Unchecked
+            && (self.castable_value(&v, &target) == crate::generics::Conversion::Unchecked
                 || self.syms().ecj
                     && matches!(&target, Type::Intersection(all) if all.components.iter().any(|c| {
                         self.types().is_castable_conv(&v.ty, c)
@@ -9487,7 +9490,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if inner_ok {
             let unchecked = v.ty.is_reference()
                 && target.is_reference()
-                && self.castable_from(&v.ty, &target) == crate::generics::Conversion::Unchecked;
+                && self.castable_value(&v, &target) == crate::generics::Conversion::Unchecked;
             let polymorphic = match &v.kind {
                 ExprKind::Invoke { method, .. } => self
                     .model()
@@ -9841,7 +9844,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !crate::enter::mentions_unresolved_class(self.model(), &target)
             && !self.types().is_reifiable(&target)
         {
-            let conv = self.castable_from(&v.ty, &target);
+            let conv = self.castable_value(&v, &target);
             if !(matches!(v.ty, Type::TypeVar(_)) && self.types().is_subtype(&v.ty, &target))
                 && (conv == crate::generics::Conversion::Unchecked
                     || !self.types().is_castable(&v.ty, &target))
@@ -9863,7 +9866,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !(self.syms().ecj
                 && matches!(v.ty, Type::TypeVar(_))
                 && self.types().is_subtype(&v.ty, &target))
-            && self.castable_from(&v.ty, &target) == crate::generics::Conversion::Unchecked
+            && self.castable_value(&v, &target) == crate::generics::Conversion::Unchecked
         {
             let at = self.span_of(e.syntax());
             let found = if self.cx.sources.options.ecj.active {
@@ -9876,7 +9879,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         if !v.ty.is_reference()
-            || self.castable_from(&v.ty, &target) == crate::generics::Conversion::No
+            || self.castable_value(&v, &target) == crate::generics::Conversion::No
         {
             if self.permitted_misses(&v.ty, &target, pos, node) {
                 return Expr::error(pos);
@@ -11062,7 +11065,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let (mut cond, mut then, mut otherwise) = (cond, then, otherwise);
         let lines =
             self.conditional_lines((&ce, &mut cond), [(&te, &mut then), (&ee, &mut otherwise)]);
-        let mut r = self.conditional_rest(cond, then, otherwise, pos);
+        let mut r = self.conditional_rest(node, cond, then, otherwise, pos);
         if let ExprKind::Conditional { parens, .. } = &mut r.kind {
             *parens = lines;
         }
@@ -11216,7 +11219,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn conditional_rest(&mut self, cond: Expr, then: Expr, otherwise: Expr, pos: TextSize) -> Expr {
+    fn conditional_rest(
+        &mut self,
+        node: &SyntaxNode,
+        cond: Expr,
+        then: Expr,
+        otherwise: Expr,
+        pos: TextSize,
+    ) -> Expr {
         if then.is_error() || otherwise.is_error() || cond.is_error() && self.syms().ecj {
             return Expr::error(pos);
         }
@@ -11225,7 +11235,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             return Expr::error(pos);
         }
-        let ty = self.conditional_type(&then, &otherwise);
+        let wild = |t: &Type| !crate::infer::capture_identity(t);
+        let found = match wild(&then.ty) || wild(&otherwise.ty) {
+            true => None,
+            false => Some(self.conditional_type(&then, &otherwise)),
+        };
+        let joined = match found.as_ref().is_none_or(|t| !self.syms().ecj && wild(t)) {
+            true => self.joined_branches(node, pos, &[&then, &otherwise]),
+            false => None,
+        };
+        let ty = joined
+            .or(found)
+            .unwrap_or_else(|| self.conditional_type(&then, &otherwise));
         if cond.is_error() {
             return Expr::new(ExprKind::Error, ty, pos);
         }

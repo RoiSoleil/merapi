@@ -2,11 +2,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use merapi_model::{ClassId, MethodId, Type};
-use merapi_span::Span;
+use merapi_span::{Span, TextSize};
 use merapi_syntax::SyntaxKind::{
-    ARG_LIST, CONDITIONAL_EXPR, EXPR_STMT, FIELD_ACCESS, FOREACH_STMT, LAMBDA_EXPR, METHOD_CALL,
-    PAREN_EXPR, SWITCH_EXPR,
+    ARG_LIST, ARRAY_ACCESS, CAST_EXPR, CONDITIONAL_EXPR, EXPR_STMT, FIELD_ACCESS, FOREACH_STMT,
+    INSTANCEOF_EXPR, LAMBDA_EXPR, LOCAL_VAR_DECL, METHOD_CALL, METHOD_REF, PAREN_EXPR, SWITCH_EXPR,
+    SWITCH_STMT, VARIABLE_DECLARATOR, YIELD_STMT,
 };
+use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
     ArgType, CandidateOutcome, Instantiated, Instantiation, MethodCheckError, MethodType, Phase,
@@ -152,6 +154,49 @@ pub(crate) fn capture_identity(t: &Type) -> bool {
         }
         _ => true,
     }
+}
+
+fn element_value(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::ArrayElement { .. } => true,
+        ExprKind::CheckCast(e) => element_value(e),
+        _ => false,
+    }
+}
+
+fn is_standalone(node: &SyntaxNode) -> bool {
+    let mut value = node.clone();
+    while let Some(parent) = value.parent() {
+        match parent.kind() {
+            PAREN_EXPR | CONDITIONAL_EXPR => value = parent,
+            YIELD_STMT | EXPR_STMT => match parent.ancestors().find(|a| a.kind() == SWITCH_EXPR) {
+                Some(switch) => value = switch,
+                None => return false,
+            },
+            LOCAL_VAR_DECL | VARIABLE_DECLARATOR => {
+                let mut declarations = parent.ancestors().take(2);
+                return declarations.any(|d| {
+                    d.children()
+                        .any(|c| ast::ClassType::cast(c).is_some_and(|c| crate::attr::is_var(&c)))
+                });
+            }
+            kind => {
+                return matches!(
+                    kind,
+                    FIELD_ACCESS
+                        | METHOD_CALL
+                        | METHOD_REF
+                        | ARRAY_ACCESS
+                        | INSTANCEOF_EXPR
+                        | CAST_EXPR
+                        | SWITCH_EXPR
+                        | SWITCH_STMT
+                        | FOREACH_STMT
+                );
+            }
+        }
+    }
+    false
 }
 
 fn strip(e: &ast::Expr) -> ast::Expr {
@@ -908,6 +953,81 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.mref_capture(e.pos, crate::mref::CAPTURE_ARG, &e.ty)
         } else {
             e.ty.clone()
+        }
+    }
+
+    #[cold]
+    pub(crate) fn joined_branches(
+        &self,
+        node: &SyntaxNode,
+        pos: TextSize,
+        branches: &[&Expr],
+    ) -> Option<Type> {
+        let mt = self.types().mt?;
+        let ecj = self.syms().ecj;
+        let failed = |b: &&Expr| matches!(b.ty, Type::Error | Type::Void);
+        if branches.iter().any(failed) || !is_standalone(node) {
+            return None;
+        }
+        let written: Vec<Type> = branches
+            .iter()
+            .map(|b| match &b.ty {
+                Type::Primitive(p) => self.syms().boxed(*p),
+                t => t.clone(),
+            })
+            .collect();
+        let captured: Vec<Type> = branches
+            .iter()
+            .zip(&written)
+            .map(|(b, t)| match element_value(b) {
+                _ if ecj => mt.capture(t),
+                true => t.clone(),
+                false if b.ty.is_primitive() => t.clone(),
+                false => self.arg_capture(b),
+            })
+            .collect();
+        let widest = |i: &usize| {
+            let mut others = captured.iter().enumerate().filter(|(j, _)| j != i);
+            others.all(|(_, o)| self.captured_fits(o, &captured[*i]))
+        };
+        let (first, others) = captured.split_first()?;
+        let joined = if others.iter().all(|t| mt.is_same_type(first, t)) {
+            first.clone()
+        } else if let Some(i) = (0..captured.len()).find(widest) {
+            if captured[i] != written[i] {
+                return Some(written[i].clone());
+            }
+            captured[i].clone()
+        } else {
+            let mut found = captured;
+            found.retain(|t| !matches!(t, Type::Null));
+            mt.lub(&found)
+        };
+        if !ecj {
+            let key = (pos, crate::mref::CAPTURE_ARG, joined.clone());
+            let mut captures = self.cx.mref_captures.borrow_mut();
+            captures.insert(key, joined.clone());
+        }
+        Some(joined)
+    }
+
+    pub(crate) fn uncaptured_value(&self, e: &Expr) -> bool {
+        matches!(e.kind, ExprKind::Conditional { .. } | ExprKind::Switch(_))
+            && !self.syms().ecj
+            && !capture_identity(&e.ty)
+            && self.captured_as_is(e)
+    }
+
+    #[cold]
+    fn captured_as_is(&self, e: &Expr) -> bool {
+        let key = (e.pos, crate::mref::CAPTURE_ARG, e.ty.clone());
+        self.cx.mref_captures.borrow().get(&key) == Some(&e.ty)
+    }
+
+    pub(crate) fn castable_value(&self, e: &Expr, t: &Type) -> crate::generics::Conversion {
+        match self.uncaptured_value(e) {
+            true => self.types().is_castable_conv(&e.ty, t),
+            false => self.castable_from(&e.ty, t),
         }
     }
 

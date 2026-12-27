@@ -2484,7 +2484,12 @@ impl Attr<'_, '_> {
                 match self.syms().ecj || !parameterized || location.is_empty() {
                     true => location,
                     false => {
-                        let site = self.display(&self.arg_capture(e));
+                        let joined = self.types().mt.filter(|_| self.uncaptured_value(e));
+                        let site = match joined {
+                            Some(mt) => mt.capture(&e.ty),
+                            None => self.arg_capture(e),
+                        };
+                        let site = self.display(&site);
                         format!("{} {site}", self.types().kind_name(c))
                     }
                 }

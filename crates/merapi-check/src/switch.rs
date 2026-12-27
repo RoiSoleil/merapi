@@ -10,6 +10,7 @@ use merapi_types::ArgType;
 
 use crate::attr::{Attr, pref, start};
 use crate::generics::TypeOps;
+use crate::infer::capture_identity;
 use crate::ir::*;
 use crate::messages;
 use crate::patterns::Bindings;
@@ -85,6 +86,31 @@ fn case_label_of(case: &ast::SwitchCase) -> Option<ast::SwitchLabel> {
         ast::SwitchCase::SwitchGroup(g) => g.label(),
         ast::SwitchCase::SwitchRule(r) => r.label(),
     }
+}
+
+fn yielded(s: &SwitchStmt) -> Vec<&Expr> {
+    let mut found = Vec::new();
+    let mut todo: Vec<&Stmt> = s
+        .cases
+        .iter()
+        .rev()
+        .flat_map(|c| c.stmts.iter().rev())
+        .collect();
+    while let Some(stmt) = todo.pop() {
+        if let StmtKind::Yield { target, value } = &stmt.kind
+            && *target == s.target
+        {
+            found.push(value);
+        }
+        let mut inner = Vec::new();
+        stmt.visit_parts(&mut |part| {
+            if let crate::walk::Part::Stmt(st) = part {
+                inner.push(st);
+            }
+        });
+        todo.extend(inner.into_iter().rev());
+    }
+    found
 }
 
 pub(crate) fn switch_results(sw: &ast::SwitchExpr) -> Vec<ast::Expr> {
@@ -294,7 +320,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             Some(_) if ecj_failed => Type::Error,
             Some(t) => t.clone(),
             None => {
-                let ty = self.cond_type(&cx.found);
+                let found = match cx.found.iter().any(|(_, t, _)| !capture_identity(t)) {
+                    true => None,
+                    false => Some(self.cond_type(&cx.found)),
+                };
+                let wild = |t: &Type| !self.syms().ecj && !capture_identity(t);
+                let joined = match found.as_ref().is_none_or(wild) {
+                    true => Some(yielded(&s))
+                        .filter(|values| values.len() == cx.found.len())
+                        .and_then(|values| self.joined_branches(node, pos, &values)),
+                    false => None,
+                };
+                let ty = joined
+                    .or(found)
+                    .unwrap_or_else(|| self.cond_type(&cx.found));
                 let target_id = s.target;
                 for c in s.cases.iter_mut() {
                     for st in c.stmts.iter_mut() {
@@ -328,7 +367,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         let types = self.types();
         match types.mt {
             Some(mt) if !self.syms().ecj && self.cx.sources.options.javac < 28 => {
-                mt.is_subtype_unchecked(other, &mt.capture(t), &mut merapi_types::Warner::new())
+                self.captured_fits(other, &mt.capture(t))
+            }
+            _ => types.is_subtype(other, t),
+        }
+    }
+
+    pub(crate) fn captured_fits(&self, other: &Type, t: &Type) -> bool {
+        let types = self.types();
+        match types.mt {
+            Some(mt) if !self.syms().ecj && self.cx.sources.options.javac < 28 => {
+                mt.is_subtype_unchecked(other, t, &mut merapi_types::Warner::new())
             }
             _ => types.is_subtype(other, t),
         }
@@ -709,6 +758,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         );
         let syms = self.syms();
         let seltype = selector.ty.clone();
+        let uncaptured = self.uncaptured_value(&selector);
         let sel_prim = match &seltype {
             Type::Primitive(p) => Some(*p),
             t => syms.unboxed(t),
@@ -976,8 +1026,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 let missing = !self.types().is_castable(&seltype, &primary)
                                     && self.permitted_misses(&seltype, &primary, start(node), node);
                                 if !missing {
-                                    let _ = self
-                                        .castable_written_pattern(pat_at, &seltype, &primary, &p);
+                                    let _ = self.castable_written_pattern(
+                                        pat_at, &seltype, &primary, &p, uncaptured,
+                                    );
                                 }
                             }
                             lb.when_true = bindings;

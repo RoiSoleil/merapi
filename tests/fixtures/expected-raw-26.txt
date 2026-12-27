@@ -64,6 +64,7 @@ basic/concat-split
 basic/conditional-arg-captured-branch
 basic/conditional-arg-pattern-binding
 basic/conditional-array-argument
+basic/conditional-captured-branches
 basic/conditional-explicit-type-argument
 basic/conditional-poly-classification
 basic/conditional-switch-conversions
@@ -837,6 +838,8 @@ errors/condition-types
 errors/conditional-arg-captured-branch
 errors/conditional-arg-most-specific
 errors/conditional-branch-mismatch
+errors/conditional-captured-branches
+errors/conditional-captured-exhaustive
 errors/conditional-poly-classification
 errors/conditional-raw-branch
 errors/conditional-raw-branch-wildcard
