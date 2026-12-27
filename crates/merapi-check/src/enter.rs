@@ -307,6 +307,7 @@ pub struct EcjChecks {
     pub boxing: bool,
     pub unqualified_field: bool,
     pub redundant_type_arguments: bool,
+    pub overriding_deprecated: bool,
 }
 
 impl CheckOptions {

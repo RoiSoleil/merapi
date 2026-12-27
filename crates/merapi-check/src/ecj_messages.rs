@@ -909,6 +909,62 @@ pub const UNUSED_METHOD_THROWN_EXCEPTION: MessageKey = ecj(
     "W4975",
     "The declared exception {3} is not actually thrown by the method {1}({2}) from type {0}",
 );
+pub const FIELD_MISSING_DEPRECATED: MessageKey = ecj(
+    "W4977",
+    "The deprecated field {0}.{1} should be annotated with @Deprecated",
+);
+pub const METHOD_MISSING_DEPRECATED: MessageKey = ecj(
+    "W4978",
+    "The deprecated method {0}({1}) of type {2} should be annotated with @Deprecated",
+);
+pub const TYPE_MISSING_DEPRECATED: MessageKey = ecj(
+    "W4979",
+    "The deprecated type {0} should be annotated with @Deprecated",
+);
+pub const METHOD_CAN_BE_STATIC: MessageKey = ecj(
+    "W4980",
+    "The method {1}({2}) from the type {0} can be declared as static",
+);
+pub const METHOD_CAN_POTENTIALLY_BE_STATIC: MessageKey = ecj(
+    "W4981",
+    "The method {1}({2}) from the type {0} can potentially be declared as static",
+);
+pub const EMULATED_FIELD_READ: MessageKey = ecj(
+    "W4982",
+    "Read access to enclosing field {0}.{1} is emulated by a synthetic accessor method",
+);
+pub const EMULATED_FIELD_WRITE: MessageKey = ecj(
+    "W4983",
+    "Write access to enclosing field {0}.{1} is emulated by a synthetic accessor method",
+);
+pub const EMULATED_METHOD_ACCESS: MessageKey = ecj(
+    "W4984",
+    "Access to enclosing method {1}({2}) from the type {0} is emulated by a synthetic accessor method",
+);
+pub const EMULATED_CONSTRUCTOR_ACCESS: MessageKey = ecj(
+    "W4985",
+    "Access to enclosing constructor {0}({1}) is emulated by a synthetic accessor method",
+);
+pub const EMULATED_REFERENCE: MessageKey = ecj(
+    "W4990",
+    "Access to {1}({2}) from the type {0} is emulated by a synthetic accessor method",
+);
+pub const OVERRIDES_DEPRECATED: MessageKey = ecj(
+    "W4986",
+    "The method {0} overrides a deprecated method from {1}",
+);
+pub const OVERRIDES_DEPRECATED_SINCE: MessageKey = ecj(
+    "W4987",
+    "The method {0} overrides a method from {1} that is deprecated since version {2}",
+);
+pub const OVERRIDES_REMOVED: MessageKey = ecj(
+    "W4988",
+    "The method {0} overrides a method from {1} that has been deprecated and marked for removal",
+);
+pub const OVERRIDES_REMOVED_SINCE: MessageKey = ecj(
+    "W4989",
+    "The method {0} overrides a method from {1} that has been deprecated since version {2} and marked for removal",
+);
 pub const UNUSED_CONSTRUCTOR_THROWN_EXCEPTION: MessageKey = ecj(
     "W4976",
     "The declared exception {2} is not actually thrown by the constructor {0}({1})",

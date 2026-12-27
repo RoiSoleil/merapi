@@ -42,6 +42,7 @@ pub mod lint_messages;
 pub type Green = rowan::GreenNode;
 pub mod ecj_analyses;
 mod ecj_deprecation;
+mod ecj_members;
 pub mod ecj_messages;
 pub mod ecj_spans;
 mod ecj_thrown;

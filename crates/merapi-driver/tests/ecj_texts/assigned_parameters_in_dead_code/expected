@@ -1,0 +1,18 @@
+true
+----------
+1. WARNING in Branches.java (at line 1)
+	class Branches { void a(int p) { if (false) { p = 1; Integer i = p; } } void b(int p) { return; } int c(int p) { if (true) return 1; else { p++; int q = 1; } return 2; } }
+	                                              ^
+The parameter p should not be assigned
+----------
+2. WARNING in Branches.java (at line 1)
+	class Branches { void a(int p) { if (false) { p = 1; Integer i = p; } } void b(int p) { return; } int c(int p) { if (true) return 1; else { p++; int q = 1; } return 2; } }
+	                                                                 ^
+The expression of type int is boxed into Integer
+----------
+3. WARNING in Branches.java (at line 1)
+	class Branches { void a(int p) { if (false) { p = 1; Integer i = p; } } void b(int p) { return; } int c(int p) { if (true) return 1; else { p++; int q = 1; } return 2; } }
+	                                                                                                                                            ^
+The parameter p should not be assigned
+----------
+3 problems (3 warnings)

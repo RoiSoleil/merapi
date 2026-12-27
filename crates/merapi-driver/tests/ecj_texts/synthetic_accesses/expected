@@ -1,0 +1,268 @@
+true
+----------
+1. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                    ^^^^
+Access to enclosing method g(int, String...) from the type Synthetic is emulated by a synthetic accessor method
+----------
+2. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                          ^
+Read access to enclosing field Synthetic.f is emulated by a synthetic accessor method
+----------
+3. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                          ^
+Write access to enclosing field Synthetic.f is emulated by a synthetic accessor method
+----------
+4. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                               ^^^^^^^^^^^^^^^
+Access to enclosing constructor Synthetic() is emulated by a synthetic accessor method
+----------
+5. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                ^
+Write access to enclosing field Synthetic.s is emulated by a synthetic accessor method
+----------
+6. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                               ^
+Read access to enclosing field Synthetic.f is emulated by a synthetic accessor method
+----------
+7. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                   ^
+Read access to enclosing field Synthetic.s is emulated by a synthetic accessor method
+----------
+8. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                         ^
+Write access to enclosing field Synthetic.f is emulated by a synthetic accessor method
+----------
+9. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                ^^^^^^^^^^^^^^^^^^^
+Access to enclosing method g(int, String...) from the type Synthetic is emulated by a synthetic accessor method
+----------
+10. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                     ^^^^
+Access to enclosing method sg() from the type Synthetic is emulated by a synthetic accessor method
+----------
+11. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                           ^^^^^^^^^^^^^^
+Access to enclosing method sg() from the type Synthetic is emulated by a synthetic accessor method
+----------
+12. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                           ^^^
+Read access to enclosing field Synthetic.arr is emulated by a synthetic accessor method
+----------
+13. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                       ^^^
+Read access to enclosing field Synthetic.arr is emulated by a synthetic accessor method
+----------
+14. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                        ^^^
+Read access to enclosing field Synthetic.arr is emulated by a synthetic accessor method
+----------
+15. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                               ^
+Read access to enclosing field Synthetic.f is emulated by a synthetic accessor method
+----------
+16. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                   ^^^^^^^
+Access to enclosing constructor Synthetic.C() is emulated by a synthetic accessor method
+----------
+17. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                 ^
+Write access to enclosing field Synthetic.f is emulated by a synthetic accessor method
+----------
+18. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                          ^^^^
+Read access to enclosing field Synthetic.next is emulated by a synthetic accessor method
+----------
+19. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                               ^
+Read access to enclosing field Synthetic.f is emulated by a synthetic accessor method
+----------
+20. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                               ^
+Write access to enclosing field Synthetic.f is emulated by a synthetic accessor method
+----------
+21. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                    ^^^^^^^^^^^^^^^^
+Access to enclosing method g(int, String...) from the type Synthetic is emulated by a synthetic accessor method
+----------
+22. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                      ^^^^
+Read access to enclosing field Synthetic.next is emulated by a synthetic accessor method
+----------
+23. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                      ^^^^
+Read access to enclosing field Synthetic.next is emulated by a synthetic accessor method
+----------
+24. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                          ^
+Read access to enclosing field Synthetic.f is emulated by a synthetic accessor method
+----------
+25. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                          ^
+Write access to enclosing field Synthetic.f is emulated by a synthetic accessor method
+----------
+26. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                    ^^^
+Read access to enclosing field Synthetic.arr is emulated by a synthetic accessor method
+----------
+27. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                ^^^^^^^
+Access to enclosing constructor Synthetic.D() is emulated by a synthetic accessor method
+----------
+28. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       ^
+Read access to enclosing field Synthetic.f is emulated by a synthetic accessor method
+----------
+29. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               ^^
+Write access to enclosing field Synthetic.B.bp is emulated by a synthetic accessor method
+----------
+30. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ^^
+Read access to enclosing field Synthetic.B.bp is emulated by a synthetic accessor method
+----------
+31. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ^^
+Write access to enclosing field Synthetic.B.bp is emulated by a synthetic accessor method
+----------
+32. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               ^^^^^^^
+Access to enclosing constructor Synthetic.B() is emulated by a synthetic accessor method
+----------
+33. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ^^^^^^^^^^^^
+Access to enclosing constructor Synthetic.B() is emulated by a synthetic accessor method
+----------
+34. WARNING in Synthetic.java (at line 2)
+	class B { int h() { g(1); f++; new Synthetic(); s = 2; int z = f + s + k; Synthetic.this.f = 1; Synthetic.this.g(2); sg(); Synthetic.sg(); arr[0] = 1; arr[1]++; return arr.length; } int f2 = f; private B() { } private int bp; } private class C { } Object o = new C(); private static class D { private D() { } private D(int a) { this(); } static void q(Synthetic x) { x.f = 1; x.next.f++; x.next.next.g(1); (x).f += 2; x.arr.clone(); } } Object p = new D(); Runnable q = () -> g(1); void z(B b) { new Object() { int w = f; }; b.bp = 1; b.bp++; new B(); this.new B(); Runnable r = () -> { b.bp = 3; }; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ^^
+Write access to enclosing field Synthetic.B.bp is emulated by a synthetic accessor method
+----------
+35. WARNING in Synthetic.java (at line 3)
+	static class E extends D { E() { } E(int a) { super(a); } } static class F extends D { } void an() { new D() { }; new D(1) { }; class L { private L() { } private int lp; } new L().lp = 1; L l = new L(); int y = l.lp; }
+	                           ^^^
+Access to enclosing constructor Synthetic.D() is emulated by a synthetic accessor method
+----------
+36. WARNING in Synthetic.java (at line 3)
+	static class E extends D { E() { } E(int a) { super(a); } } static class F extends D { } void an() { new D() { }; new D(1) { }; class L { private L() { } private int lp; } new L().lp = 1; L l = new L(); int y = l.lp; }
+	                                              ^^^^^^^^^
+Access to enclosing constructor Synthetic.D(int) is emulated by a synthetic accessor method
+----------
+37. WARNING in Synthetic.java (at line 3)
+	static class E extends D { E() { } E(int a) { super(a); } } static class F extends D { } void an() { new D() { }; new D(1) { }; class L { private L() { } private int lp; } new L().lp = 1; L l = new L(); int y = l.lp; }
+	                                                                         ^
+Access to enclosing constructor Synthetic.D() is emulated by a synthetic accessor method
+----------
+38. WARNING in Synthetic.java (at line 3)
+	static class E extends D { E() { } E(int a) { super(a); } } static class F extends D { } void an() { new D() { }; new D(1) { }; class L { private L() { } private int lp; } new L().lp = 1; L l = new L(); int y = l.lp; }
+	                                                                                                         ^^^
+Access to enclosing constructor Synthetic.D() is emulated by a synthetic accessor method
+----------
+39. WARNING in Synthetic.java (at line 3)
+	static class E extends D { E() { } E(int a) { super(a); } } static class F extends D { } void an() { new D() { }; new D(1) { }; class L { private L() { } private int lp; } new L().lp = 1; L l = new L(); int y = l.lp; }
+	                                                                                                                      ^^^^
+Access to enclosing constructor Synthetic.D(int) is emulated by a synthetic accessor method
+----------
+40. WARNING in Synthetic.java (at line 3)
+	static class E extends D { E() { } E(int a) { super(a); } } static class F extends D { } void an() { new D() { }; new D(1) { }; class L { private L() { } private int lp; } new L().lp = 1; L l = new L(); int y = l.lp; }
+	                                                                                                                                                                                    ^^
+Write access to enclosing field L.lp is emulated by a synthetic accessor method
+----------
+41. WARNING in Synthetic.java (at line 3)
+	static class E extends D { E() { } E(int a) { super(a); } } static class F extends D { } void an() { new D() { }; new D(1) { }; class L { private L() { } private int lp; } new L().lp = 1; L l = new L(); int y = l.lp; }
+	                                                                                                                                                                                                                     ^^
+Read access to enclosing field L.lp is emulated by a synthetic accessor method
+----------
+42. WARNING in Synthetic.java (at line 4)
+	enum En { X { void m() { eg(); } }, Y; private static void eg() { } private En() { } private int ei; } int en(En e) { return e.ei; } @Override public String toString() { return new Object() { String t() { return Synthetic.super.toString(); } }.t(); } interface I { int g = new Synthetic(1).f; } boolean dead() { if (false) { new D(); } return false; }
+	                         ^^^^
+Access to enclosing method eg() from the type Synthetic.En is emulated by a synthetic accessor method
+----------
+43. WARNING in Synthetic.java (at line 4)
+	enum En { X { void m() { eg(); } }, Y; private static void eg() { } private En() { } private int ei; } int en(En e) { return e.ei; } @Override public String toString() { return new Object() { String t() { return Synthetic.super.toString(); } }.t(); } interface I { int g = new Synthetic(1).f; } boolean dead() { if (false) { new D(); } return false; }
+	                                                                                                                               ^^
+Read access to enclosing field Synthetic.En.ei is emulated by a synthetic accessor method
+----------
+44. WARNING in Synthetic.java (at line 4)
+	enum En { X { void m() { eg(); } }, Y; private static void eg() { } private En() { } private int ei; } int en(En e) { return e.ei; } @Override public String toString() { return new Object() { String t() { return Synthetic.super.toString(); } }.t(); } interface I { int g = new Synthetic(1).f; } boolean dead() { if (false) { new D(); } return false; }
+	                                                                                                                                                                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+Access to enclosing method toString() from the type Object is emulated by a synthetic accessor method
+----------
+45. WARNING in Synthetic.java (at line 4)
+	enum En { X { void m() { eg(); } }, Y; private static void eg() { } private En() { } private int ei; } int en(En e) { return e.ei; } @Override public String toString() { return new Object() { String t() { return Synthetic.super.toString(); } }.t(); } interface I { int g = new Synthetic(1).f; } boolean dead() { if (false) { new D(); } return false; }
+	                                                                                                                                                                                                                                                                                 ^^^^^^^^^^^^^^^^
+Access to enclosing constructor Synthetic(int) is emulated by a synthetic accessor method
+----------
+46. WARNING in Synthetic.java (at line 4)
+	enum En { X { void m() { eg(); } }, Y; private static void eg() { } private En() { } private int ei; } int en(En e) { return e.ei; } @Override public String toString() { return new Object() { String t() { return Synthetic.super.toString(); } }.t(); } interface I { int g = new Synthetic(1).f; } boolean dead() { if (false) { new D(); } return false; }
+	                                                                                                                                                                                                                                                                                                  ^
+Read access to enclosing field Synthetic.f is emulated by a synthetic accessor method
+----------
+47. WARNING in Synthetic.java (at line 5)
+	java.util.function.Supplier<D> ss = D::new; java.util.function.Function<B, Integer> bb = x -> x.bp; static class M { private void mm() { } } java.util.function.Consumer<M> mc = M::mm; class G<T> { private T t; private void gt(T a) { } } Object gg(G<String> x) { x.gt("a"); return x.t; } int sw(D d) { switch (f) { case 1: } return new int[] { new B().bp }.length; }
+	                                    ^^^^^^
+Access to enclosing constructor Synthetic.D() is emulated by a synthetic accessor method
+----------
+48. WARNING in Synthetic.java (at line 5)
+	java.util.function.Supplier<D> ss = D::new; java.util.function.Function<B, Integer> bb = x -> x.bp; static class M { private void mm() { } } java.util.function.Consumer<M> mc = M::mm; class G<T> { private T t; private void gt(T a) { } } Object gg(G<String> x) { x.gt("a"); return x.t; } int sw(D d) { switch (f) { case 1: } return new int[] { new B().bp }.length; }
+	                                                                                                ^^
+Read access to enclosing field Synthetic.B.bp is emulated by a synthetic accessor method
+----------
+49. WARNING in Synthetic.java (at line 5)
+	java.util.function.Supplier<D> ss = D::new; java.util.function.Function<B, Integer> bb = x -> x.bp; static class M { private void mm() { } } java.util.function.Consumer<M> mc = M::mm; class G<T> { private T t; private void gt(T a) { } } Object gg(G<String> x) { x.gt("a"); return x.t; } int sw(D d) { switch (f) { case 1: } return new int[] { new B().bp }.length; }
+	                                                                                                                                                                                 ^^^^^
+Access to mm() from the type Synthetic.M is emulated by a synthetic accessor method
+----------
+50. WARNING in Synthetic.java (at line 5)
+	java.util.function.Supplier<D> ss = D::new; java.util.function.Function<B, Integer> bb = x -> x.bp; static class M { private void mm() { } } java.util.function.Consumer<M> mc = M::mm; class G<T> { private T t; private void gt(T a) { } } Object gg(G<String> x) { x.gt("a"); return x.t; } int sw(D d) { switch (f) { case 1: } return new int[] { new B().bp }.length; }
+	                                                                                                                                                                                                                                                                      ^^^^^^^^^
+Access to enclosing method gt(T) from the type Synthetic.G<T> is emulated by a synthetic accessor method
+----------
+51. WARNING in Synthetic.java (at line 5)
+	java.util.function.Supplier<D> ss = D::new; java.util.function.Function<B, Integer> bb = x -> x.bp; static class M { private void mm() { } } java.util.function.Consumer<M> mc = M::mm; class G<T> { private T t; private void gt(T a) { } } Object gg(G<String> x) { x.gt("a"); return x.t; } int sw(D d) { switch (f) { case 1: } return new int[] { new B().bp }.length; }
+	                                                                                                                                                                                                                                                                                        ^^^
+Read access to enclosing field Synthetic.G<T>.t is emulated by a synthetic accessor method
+----------
+52. WARNING in Synthetic.java (at line 5)
+	java.util.function.Supplier<D> ss = D::new; java.util.function.Function<B, Integer> bb = x -> x.bp; static class M { private void mm() { } } java.util.function.Consumer<M> mc = M::mm; class G<T> { private T t; private void gt(T a) { } } Object gg(G<String> x) { x.gt("a"); return x.t; } int sw(D d) { switch (f) { case 1: } return new int[] { new B().bp }.length; }
+	                                                                                                                                                                                                                                                                                                                                                       ^^^^^^^
+Access to enclosing constructor Synthetic.B() is emulated by a synthetic accessor method
+----------
+53. WARNING in Synthetic.java (at line 5)
+	java.util.function.Supplier<D> ss = D::new; java.util.function.Function<B, Integer> bb = x -> x.bp; static class M { private void mm() { } } java.util.function.Consumer<M> mc = M::mm; class G<T> { private T t; private void gt(T a) { } } Object gg(G<String> x) { x.gt("a"); return x.t; } int sw(D d) { switch (f) { case 1: } return new int[] { new B().bp }.length; }
+	                                                                                                                                                                                                                                                                                                                                                               ^^
+Read access to enclosing field Synthetic.B.bp is emulated by a synthetic accessor method
+----------
+53 problems (53 warnings)

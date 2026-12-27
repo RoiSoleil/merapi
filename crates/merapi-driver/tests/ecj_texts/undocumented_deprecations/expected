@@ -1,0 +1,233 @@
+false
+----------
+1. WARNING in Documented.java (at line 1)
+	/** @deprecated x */ class Documented<T> { /** @deprecated y */ int f, h = 1; /** @deprecated z */ void m(int a, String... b) { } /** @deprecated k */ @Deprecated void n() { } /** ok */ int g; /** @deprecated e */ enum E { /** @deprecated q */ P, /** @deprecated */ Q { /** @deprecated */ int z; } ; /** @deprecated */ E() { } }
+	                           ^^^^^^^^^^
+The deprecated type Documented<T> should be annotated with @Deprecated
+----------
+2. WARNING in Documented.java (at line 1)
+	/** @deprecated x */ class Documented<T> { /** @deprecated y */ int f, h = 1; /** @deprecated z */ void m(int a, String... b) { } /** @deprecated k */ @Deprecated void n() { } /** ok */ int g; /** @deprecated e */ enum E { /** @deprecated q */ P, /** @deprecated */ Q { /** @deprecated */ int z; } ; /** @deprecated */ E() { } }
+	                                                                    ^
+The deprecated field Documented<T>.f should be annotated with @Deprecated
+----------
+3. WARNING in Documented.java (at line 1)
+	/** @deprecated x */ class Documented<T> { /** @deprecated y */ int f, h = 1; /** @deprecated z */ void m(int a, String... b) { } /** @deprecated k */ @Deprecated void n() { } /** ok */ int g; /** @deprecated e */ enum E { /** @deprecated q */ P, /** @deprecated */ Q { /** @deprecated */ int z; } ; /** @deprecated */ E() { } }
+	                                                                       ^
+The deprecated field Documented<T>.h should be annotated with @Deprecated
+----------
+4. WARNING in Documented.java (at line 1)
+	/** @deprecated x */ class Documented<T> { /** @deprecated y */ int f, h = 1; /** @deprecated z */ void m(int a, String... b) { } /** @deprecated k */ @Deprecated void n() { } /** ok */ int g; /** @deprecated e */ enum E { /** @deprecated q */ P, /** @deprecated */ Q { /** @deprecated */ int z; } ; /** @deprecated */ E() { } }
+	                                                                                                        ^^^^^^^^^^^^^^^^^^^^^
+The deprecated method m(int, String...) of type Documented<T> should be annotated with @Deprecated
+----------
+5. WARNING in Documented.java (at line 1)
+	/** @deprecated x */ class Documented<T> { /** @deprecated y */ int f, h = 1; /** @deprecated z */ void m(int a, String... b) { } /** @deprecated k */ @Deprecated void n() { } /** ok */ int g; /** @deprecated e */ enum E { /** @deprecated q */ P, /** @deprecated */ Q { /** @deprecated */ int z; } ; /** @deprecated */ E() { } }
+	                                                                                                                                                                                                                           ^
+The deprecated type Documented.E should be annotated with @Deprecated
+----------
+6. WARNING in Documented.java (at line 1)
+	/** @deprecated x */ class Documented<T> { /** @deprecated y */ int f, h = 1; /** @deprecated z */ void m(int a, String... b) { } /** @deprecated k */ @Deprecated void n() { } /** ok */ int g; /** @deprecated e */ enum E { /** @deprecated q */ P, /** @deprecated */ Q { /** @deprecated */ int z; } ; /** @deprecated */ E() { } }
+	                                                                                                                                                                                                                                                    ^
+The deprecated field Documented.E.P should be annotated with @Deprecated
+----------
+7. WARNING in Documented.java (at line 1)
+	/** @deprecated x */ class Documented<T> { /** @deprecated y */ int f, h = 1; /** @deprecated z */ void m(int a, String... b) { } /** @deprecated k */ @Deprecated void n() { } /** ok */ int g; /** @deprecated e */ enum E { /** @deprecated q */ P, /** @deprecated */ Q { /** @deprecated */ int z; } ; /** @deprecated */ E() { } }
+	                                                                                                                                                                                                                                                                          ^
+The deprecated field Documented.E.Q should be annotated with @Deprecated
+----------
+8. WARNING in Documented.java (at line 1)
+	/** @deprecated x */ class Documented<T> { /** @deprecated y */ int f, h = 1; /** @deprecated z */ void m(int a, String... b) { } /** @deprecated k */ @Deprecated void n() { } /** ok */ int g; /** @deprecated e */ enum E { /** @deprecated q */ P, /** @deprecated */ Q { /** @deprecated */ int z; } ; /** @deprecated */ E() { } }
+	                                                                                                                                                                                                                                                                                                     ^
+The deprecated field new Documented.E(){}.z should be annotated with @Deprecated
+----------
+9. WARNING in Documented.java (at line 1)
+	/** @deprecated x */ class Documented<T> { /** @deprecated y */ int f, h = 1; /** @deprecated z */ void m(int a, String... b) { } /** @deprecated k */ @Deprecated void n() { } /** ok */ int g; /** @deprecated e */ enum E { /** @deprecated q */ P, /** @deprecated */ Q { /** @deprecated */ int z; } ; /** @deprecated */ E() { } }
+	                                                                                                                                                                                                                                                                                                     ^
+The value of the field new Documented.E(){}.z is not used
+----------
+10. WARNING in Documented.java (at line 1)
+	/** @deprecated x */ class Documented<T> { /** @deprecated y */ int f, h = 1; /** @deprecated z */ void m(int a, String... b) { } /** @deprecated k */ @Deprecated void n() { } /** ok */ int g; /** @deprecated e */ enum E { /** @deprecated q */ P, /** @deprecated */ Q { /** @deprecated */ int z; } ; /** @deprecated */ E() { } }
+	                                                                                                                                                                                                                                                                                                                               ^^^
+The deprecated method <init>() of type Documented.E should be annotated with @Deprecated
+----------
+11. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                   ^^^^^^^^^^^^
+The deprecated method <init>() of type Documented<T> should be annotated with @Deprecated
+----------
+12. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The deprecated method <init>(U) of type Documented<T> should be annotated with @Deprecated
+----------
+13. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                       ^
+The deprecated type Documented.I should be annotated with @Deprecated
+----------
+14. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                  ^
+The deprecated field Documented.I.Z should be annotated with @Deprecated
+----------
+15. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                 ^^^
+The deprecated method m() of type Documented.I should be annotated with @Deprecated
+----------
+16. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                      ^
+The deprecated type Documented.A should be annotated with @Deprecated
+----------
+17. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                 ^^^
+The deprecated method v() of type Documented.A should be annotated with @Deprecated
+----------
+18. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                                                  ^
+The deprecated type Documented.R should be annotated with @Deprecated
+----------
+19. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                                                                                ^
+The deprecated method <init>(int) of type Documented.R should be annotated with @Deprecated
+----------
+20. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                                                                                                         ^^^^^^^^^
+The deprecated method <init>(long) of type Documented.R should be annotated with @Deprecated
+----------
+21. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                                                                                                                                                                      ^
+The value of the local variable q is not used
+----------
+22. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ^
+The deprecated type L should be annotated with @Deprecated
+----------
+23. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ^
+The type L is never used locally
+----------
+24. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ^
+The deprecated field L.z should be annotated with @Deprecated
+----------
+25. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ^
+The value of the field L.z is not used
+----------
+26. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ^
+The deprecated field new Object(){}.z should be annotated with @Deprecated
+----------
+27. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ^
+The value of the field new Object(){}.z is not used
+----------
+28. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   ^^^
+The deprecated method w() of type new Object(){} should be annotated with @Deprecated
+----------
+29. WARNING in Documented.java (at line 2)
+	/** @deprecated */ Documented() { } /** @deprecated */ <U> Documented(U u) throws Error { } /** @deprecated */ static { } /** @deprecated */ interface I { /** @deprecated */ int Z = 1; /** @deprecated */ void m(); } /** @deprecated */ @interface A { /** @deprecated */ int v(); } /** @deprecated */ record R(int a) { /** @deprecated */ R { } /** @deprecated */ R(long z) { this(1); } } void loc() { /** @deprecated */ int q; /** @deprecated */ class L { /** @deprecated */ int z; } new Object() { /** @deprecated */ int z; /** @deprecated */ void w() { } }; } /** @Deprecated */ int no; /** x @deprecated */ int no2; /* @deprecated */ int no3;
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   ^^^
+The method w() from the type new Object(){} is never used locally
+----------
+30. WARNING in Documented.java (at line 4)
+	/** @deprecated */ @java.lang.Deprecated class Dq extends Documented<String> { void m(int a, String... b) { } void n() { } }
+	                                                                                    ^^^^^^^^^^^^^^^^^^^^^
+The method Dq.m(int, String[]) overrides a deprecated method from Documented<String>
+----------
+31. INFO in Documented.java (at line 4)
+	/** @deprecated */ @java.lang.Deprecated class Dq extends Documented<String> { void m(int a, String... b) { } void n() { } }
+	                                                                                    ^^^^^^^^^^^^^^^^^^^^^
+The enclosing type Dq is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+32. WARNING in Documented.java (at line 4)
+	/** @deprecated */ @java.lang.Deprecated class Dq extends Documented<String> { void m(int a, String... b) { } void n() { } }
+	                                                                                                                   ^^^
+The method Dq.n() overrides a deprecated method from Documented<String>
+----------
+33. INFO in Documented.java (at line 4)
+	/** @deprecated */ @java.lang.Deprecated class Dq extends Documented<String> { void m(int a, String... b) { } void n() { } }
+	                                                                                                                   ^^^
+The enclosing type Dq is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+34. WARNING in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	      ^^
+The constructor Documented<String>() is deprecated
+----------
+35. WARNING in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	                 ^^^^^^^^^^
+The type Documented<String> is deprecated
+----------
+36. WARNING in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	                                           ^^^^^^^^^^^^^^^^^^^^^
+The method Dr.m(int, String[]) overrides a deprecated method from Documented<String>
+----------
+37. WARNING in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	                                                                          ^^^
+The method Dr.n() overrides a deprecated method from Documented<String>
+----------
+38. WARNING in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	                                                                                                                                                                                                                                                                     ^^^
+The method Dt.a() overrides a method from Ds that is deprecated since version 1.2
+----------
+39. WARNING in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	                                                                                                                                                                                                                                                                                  ^^^
+The method Dt.b() overrides a method from Ds that has been deprecated and marked for removal
+----------
+40. WARNING in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	                                                                                                                                                                                                                                                                                               ^^^^^^^^
+The method Dt.c(int) overrides a method from Ds that has been deprecated since version 3 and marked for removal
+----------
+41. WARNING in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                  ^^^
+The method Dw.z() overrides a deprecated method from Dv
+----------
+42. ERROR in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ^^^^^^^^^
+Cannot override the final method from Thread
+----------
+43. WARNING in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ^^^^^^^^^
+The method Dy.suspend() overrides a method from Thread that has been deprecated since version 1.2 and marked for removal
+----------
+44. WARNING in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ^^
+The serializable class Dz does not declare a static final serialVersionUID field of type long
+----------
+45. WARNING in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ^^^^^^^^^
+The method Dz.getYear() overrides a deprecated method from Date
+----------
+46. WARNING in Documented.java (at line 5)
+	class Dr extends Documented<String> { void m(int a, String... b) { } void n() { } } class Ds { @Deprecated(since="1.2") void a() { } @Deprecated(forRemoval=true) void b() { } @Deprecated(since="3",forRemoval=true) void c(int x) { } } class Dt extends Ds { void a() { } void b() { } void c(int x) { } static class Du extends Ds { @Deprecated void a() { } } } interface Dv { @Deprecated void z(); } class Dw implements Dv { public void z() { } } class Dx extends Dw implements Dv { public void z() { } } abstract class Dy extends Thread { public void suspend() { } public void destroy() { } } class Dz extends java.util.Date { public int getYear() { return 1; } protected void finalize() { } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   ^^^^^^^^^^
+The method Dz.finalize() overrides a method from Object that has been deprecated since version 9 and marked for removal
+----------
+46 problems (1 error, 43 warnings, 2 infos)

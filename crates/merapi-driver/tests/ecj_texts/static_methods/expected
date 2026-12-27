@@ -1,0 +1,309 @@
+false
+----------
+1. WARNING in Linked.java (at line 2)
+	class Linked { int f; static int g; void t() { g++; } static void st() { } void o(int x) { g++; }
+	                                         ^^^
+The method t() from the type Linked can potentially be declared as static
+----------
+2. WARNING in Linked.java (at line 2)
+	class Linked { int f; static int g; void t() { g++; } static void st() { } void o(int x) { g++; }
+	                                                                                ^^^^^^^^
+The method o(int) from the type Linked can potentially be declared as static
+----------
+3. WARNING in Linked.java (at line 4)
+	/** {@link #t()} */ void b() { g++; }
+	                         ^^^
+The method b() from the type Linked can potentially be declared as static
+----------
+4. WARNING in Linked.java (at line 5)
+	/** @see #t() */ void c() { g++; }
+	                      ^^^
+The method c() from the type Linked can potentially be declared as static
+----------
+5. WARNING in Linked.java (at line 7)
+	/** {@link #f} */ void e() { g++; }
+	                       ^^^
+The method e() from the type Linked can potentially be declared as static
+----------
+6. WARNING in Linked.java (at line 8)
+	/** {@link #st} */ void h() { g++; }
+	                        ^^^
+The method h() from the type Linked can potentially be declared as static
+----------
+7. WARNING in Linked.java (at line 9)
+	/** {@link #st()} */ void i() { g++; }
+	                          ^^^
+The method i() from the type Linked can potentially be declared as static
+----------
+8. WARNING in Linked.java (at line 10)
+	/** {@link Linked#t} */ void j() { g++; }
+	                             ^^^
+The method j() from the type Linked can potentially be declared as static
+----------
+9. WARNING in Linked.java (at line 11)
+	/** {@link Linked#t()} */ void k() { g++; }
+	                               ^^^
+The method k() from the type Linked can potentially be declared as static
+----------
+10. WARNING in Linked.java (at line 12)
+	/** {@link #o} */ void l() { g++; }
+	                       ^^^
+The method l() from the type Linked can potentially be declared as static
+----------
+11. WARNING in Linked.java (at line 13)
+	/** {@link #o(int)} */ void m() { g++; }
+	                            ^^^
+The method m() from the type Linked can potentially be declared as static
+----------
+12. WARNING in Linked.java (at line 14)
+	/** {@link #o(long)} */ void n() { g++; }
+	                             ^^^
+The method n() from the type Linked can potentially be declared as static
+----------
+13. WARNING in Linked.java (at line 16)
+	/** {@link #nope} */ void q() { g++; }
+	                          ^^^
+The method q() from the type Linked can potentially be declared as static
+----------
+14. WARNING in Linked.java (at line 18)
+	/** {@value #f} */ void s() { g++; }
+	                        ^^^
+The method s() from the type Linked can potentially be declared as static
+----------
+15. WARNING in Linked.java (at line 22)
+	/* {@link #t} */ void w() { g++; }
+	                      ^^^
+The method w() from the type Linked can potentially be declared as static
+----------
+----------
+16. WARNING in Statics.java (at line 3)
+	void a() { } void b() { ; } void c() { g++; } private void d() { g++; } final void e() { g++; } void f() { f++; } void g() { int q = k; } void h() { this.f = 1; } void i(Statics<T> o) { o.f = 1; } void j(Statics<String> o) { o.f = 1; }
+	                  ^^^
+The method b() from the type Statics<T> can potentially be declared as static
+----------
+17. WARNING in Statics.java (at line 3)
+	void a() { } void b() { ; } void c() { g++; } private void d() { g++; } final void e() { g++; } void f() { f++; } void g() { int q = k; } void h() { this.f = 1; } void i(Statics<T> o) { o.f = 1; } void j(Statics<String> o) { o.f = 1; }
+	                                 ^^^
+The method c() from the type Statics<T> can potentially be declared as static
+----------
+18. WARNING in Statics.java (at line 3)
+	void a() { } void b() { ; } void c() { g++; } private void d() { g++; } final void e() { g++; } void f() { f++; } void g() { int q = k; } void h() { this.f = 1; } void i(Statics<T> o) { o.f = 1; } void j(Statics<String> o) { o.f = 1; }
+	                                                           ^^^
+The method d() from the type Statics<T> can be declared as static
+----------
+19. WARNING in Statics.java (at line 3)
+	void a() { } void b() { ; } void c() { g++; } private void d() { g++; } final void e() { g++; } void f() { f++; } void g() { int q = k; } void h() { this.f = 1; } void i(Statics<T> o) { o.f = 1; } void j(Statics<String> o) { o.f = 1; }
+	                                                                                   ^^^
+The method e() from the type Statics<T> can be declared as static
+----------
+20. WARNING in Statics.java (at line 3)
+	void a() { } void b() { ; } void c() { g++; } private void d() { g++; } final void e() { g++; } void f() { f++; } void g() { int q = k; } void h() { this.f = 1; } void i(Statics<T> o) { o.f = 1; } void j(Statics<String> o) { o.f = 1; }
+	                                                                                                                                                                                                          ^^^^^^^^^^^^^^^^^^^^
+The method j(Statics<String>) from the type Statics<T> can potentially be declared as static
+----------
+21. WARNING in Statics.java (at line 4)
+	void k() { c(); } void l() { sm(); } static void sm() { } void m() { T x = null; } T n() { return null; } <U> U o() { return null; } void p(T x) { g++; } synchronized void q() { g++; } public String toString() { return ""; }
+	                       ^^^
+The method l() from the type Statics<T> can potentially be declared as static
+----------
+22. WARNING in Statics.java (at line 4)
+	void k() { c(); } void l() { sm(); } static void sm() { } void m() { T x = null; } T n() { return null; } <U> U o() { return null; } void p(T x) { g++; } synchronized void q() { g++; } public String toString() { return ""; }
+	                                                                                                                ^^^
+The method o() from the type Statics<T> can potentially be declared as static
+----------
+23. WARNING in Statics.java (at line 5)
+	void r() { new Inner(); } class Inner { void ia() { g++; } } void s() { new Nested(); } static class Nested { void na() { g++; } private int nb() { return 1; } } void u(Statics<T> o) { o.new Inner(); } void v() { Supplier<Object> s = Inner::new; } void w() { Supplier<Object> s = Nested::new; }
+	                                                                  ^^^
+The method s() from the type Statics<T> can potentially be declared as static
+----------
+24. WARNING in Statics.java (at line 5)
+	void r() { new Inner(); } class Inner { void ia() { g++; } } void s() { new Nested(); } static class Nested { void na() { g++; } private int nb() { return 1; } } void u(Statics<T> o) { o.new Inner(); } void v() { Supplier<Object> s = Inner::new; } void w() { Supplier<Object> s = Nested::new; }
+	                                                                                                                   ^^^^
+The method na() from the type Statics.Nested can potentially be declared as static
+----------
+25. WARNING in Statics.java (at line 5)
+	void r() { new Inner(); } class Inner { void ia() { g++; } } void s() { new Nested(); } static class Nested { void na() { g++; } private int nb() { return 1; } } void u(Statics<T> o) { o.new Inner(); } void v() { Supplier<Object> s = Inner::new; } void w() { Supplier<Object> s = Nested::new; }
+	                                                                                                                                             ^^^^
+The method nb() from the type Statics.Nested can be declared as static
+----------
+26. WARNING in Statics.java (at line 5)
+	void r() { new Inner(); } class Inner { void ia() { g++; } } void s() { new Nested(); } static class Nested { void na() { g++; } private int nb() { return 1; } } void u(Statics<T> o) { o.new Inner(); } void v() { Supplier<Object> s = Inner::new; } void w() { Supplier<Object> s = Nested::new; }
+	                                                                                                                                                                                                                                                             ^^^
+The method w() from the type Statics<T> can potentially be declared as static
+----------
+27. WARNING in Statics.java (at line 6)
+	void x() { Runnable z = () -> { f++; }; } void y() { Runnable z = () -> { g++; }; } void z() { new Object() { int f; void m() { f++; this.f++; } }; } void aa() { new Object() { void m() { f++; } }; } void ab() { new Object() { void m() { Statics.this.f++; } }; }
+	                                               ^^^
+The method y() from the type Statics<T> can potentially be declared as static
+----------
+28. WARNING in Statics.java (at line 6)
+	void x() { Runnable z = () -> { f++; }; } void y() { Runnable z = () -> { g++; }; } void z() { new Object() { int f; void m() { f++; this.f++; } }; } void aa() { new Object() { void m() { f++; } }; } void ab() { new Object() { void m() { Statics.this.f++; } }; }
+	                                                                                         ^^^
+The method z() from the type Statics<T> can potentially be declared as static
+----------
+29. WARNING in Statics.java (at line 7)
+	void ac() { class L { int v; void m() { v++; } } new L(); } void ad() { new Statics<String>() { void m() { f++; } }; } void ae() { new Statics<String>() { void m() { c(); } }; } void af() { throw new Error(); } void ag() { hashCode(); } void ah() { super.hashCode(); }
+	     ^^^^
+The method ac() from the type Statics<T> can potentially be declared as static
+----------
+30. WARNING in Statics.java (at line 7)
+	void ac() { class L { int v; void m() { v++; } } new L(); } void ad() { new Statics<String>() { void m() { f++; } }; } void ae() { new Statics<String>() { void m() { c(); } }; } void af() { throw new Error(); } void ag() { hashCode(); } void ah() { super.hashCode(); }
+	                                                                 ^^^^
+The method ad() from the type Statics<T> can potentially be declared as static
+----------
+31. WARNING in Statics.java (at line 7)
+	void ac() { class L { int v; void m() { v++; } } new L(); } void ad() { new Statics<String>() { void m() { f++; } }; } void ae() { new Statics<String>() { void m() { c(); } }; } void af() { throw new Error(); } void ag() { hashCode(); } void ah() { super.hashCode(); }
+	                                                                                                                            ^^^^
+The method ae() from the type Statics<T> can potentially be declared as static
+----------
+32. WARNING in Statics.java (at line 7)
+	void ac() { class L { int v; void m() { v++; } } new L(); } void ad() { new Statics<String>() { void m() { f++; } }; } void ae() { new Statics<String>() { void m() { c(); } }; } void af() { throw new Error(); } void ag() { hashCode(); } void ah() { super.hashCode(); }
+	                                                                                                                                                                                       ^^^^
+The method af() from the type Statics<T> can potentially be declared as static
+----------
+33. WARNING in Statics.java (at line 8)
+	int ai() { return new int[] { 1 }.length; } void aj() { Runnable r = this::c; } void ak() { Consumer<Statics<String>> r = Statics::al; } void al() { g++; } void am() { g++; an(); } void an() { g++; } void ao() { Statics s = new Statics(); s.f = 1; } void ap() { class M extends Inner { } new M(); } void aq() { new Inner() { }; }
+	    ^^^^
+The method ai() from the type Statics<T> can potentially be declared as static
+----------
+34. WARNING in Statics.java (at line 8)
+	int ai() { return new int[] { 1 }.length; } void aj() { Runnable r = this::c; } void ak() { Consumer<Statics<String>> r = Statics::al; } void al() { g++; } void am() { g++; an(); } void an() { g++; } void ao() { Statics s = new Statics(); s.f = 1; } void ap() { class M extends Inner { } new M(); } void aq() { new Inner() { }; }
+	                                                                                     ^^^^
+The method ak() from the type Statics<T> can potentially be declared as static
+----------
+35. WARNING in Statics.java (at line 8)
+	int ai() { return new int[] { 1 }.length; } void aj() { Runnable r = this::c; } void ak() { Consumer<Statics<String>> r = Statics::al; } void al() { g++; } void am() { g++; an(); } void an() { g++; } void ao() { Statics s = new Statics(); s.f = 1; } void ap() { class M extends Inner { } new M(); } void aq() { new Inner() { }; }
+	                                                                                                                                              ^^^^
+The method al() from the type Statics<T> can potentially be declared as static
+----------
+36. WARNING in Statics.java (at line 8)
+	int ai() { return new int[] { 1 }.length; } void aj() { Runnable r = this::c; } void ak() { Consumer<Statics<String>> r = Statics::al; } void al() { g++; } void am() { g++; an(); } void an() { g++; } void ao() { Statics s = new Statics(); s.f = 1; } void ap() { class M extends Inner { } new M(); } void aq() { new Inner() { }; }
+	                                                                                                                                                                                          ^^^^
+The method an() from the type Statics<T> can potentially be declared as static
+----------
+37. WARNING in Statics.java (at line 8)
+	int ai() { return new int[] { 1 }.length; } void aj() { Runnable r = this::c; } void ak() { Consumer<Statics<String>> r = Statics::al; } void al() { g++; } void am() { g++; an(); } void an() { g++; } void ao() { Statics s = new Statics(); s.f = 1; } void ap() { class M extends Inner { } new M(); } void aq() { new Inner() { }; }
+	                                                                                                                                                                                                             ^^^^
+The method ao() from the type Statics<T> can potentially be declared as static
+----------
+38. WARNING in Statics.java (at line 8)
+	int ai() { return new int[] { 1 }.length; } void aj() { Runnable r = this::c; } void ak() { Consumer<Statics<String>> r = Statics::al; } void al() { g++; } void am() { g++; an(); } void an() { g++; } void ao() { Statics s = new Statics(); s.f = 1; } void ap() { class M extends Inner { } new M(); } void aq() { new Inner() { }; }
+	                                                                                                                                                                                                                                                               ^^^^
+The method ap() from the type Statics<T> can potentially be declared as static
+----------
+39. WARNING in Statics.java (at line 9)
+	void ar() { if (false) f++; } void as(int f) { f++; } void at() { int f = 1; f++; } void au() { List<T> l = null; } <T> void av(T z) { T y = z; } void aw() { new Comparator<String>() { public int compare(String a, String b) { return k; } }; } Inner ax() { return null; } Nested ay() { return null; } void az(Nested n) { g++; } void ba() { return; } void bb() { Statics.g++; Statics.this.toString(); } void bc() { int z = nope; } void bd() { int q; q++; }
+	                                   ^^^^^^^^^
+The method as(int) from the type Statics<T> can potentially be declared as static
+----------
+40. WARNING in Statics.java (at line 9)
+	void ar() { if (false) f++; } void as(int f) { f++; } void at() { int f = 1; f++; } void au() { List<T> l = null; } <T> void av(T z) { T y = z; } void aw() { new Comparator<String>() { public int compare(String a, String b) { return k; } }; } Inner ax() { return null; } Nested ay() { return null; } void az(Nested n) { g++; } void ba() { return; } void bb() { Statics.g++; Statics.this.toString(); } void bc() { int z = nope; } void bd() { int q; q++; }
+	                                                           ^^^^
+The method at() from the type Statics<T> can potentially be declared as static
+----------
+41. WARNING in Statics.java (at line 9)
+	void ar() { if (false) f++; } void as(int f) { f++; } void at() { int f = 1; f++; } void au() { List<T> l = null; } <T> void av(T z) { T y = z; } void aw() { new Comparator<String>() { public int compare(String a, String b) { return k; } }; } Inner ax() { return null; } Nested ay() { return null; } void az(Nested n) { g++; } void ba() { return; } void bb() { Statics.g++; Statics.this.toString(); } void bc() { int z = nope; } void bd() { int q; q++; }
+	                                                                                                                             ^^^^^^^
+The method av(T) from the type Statics<T> can potentially be declared as static
+----------
+42. WARNING in Statics.java (at line 9)
+	void ar() { if (false) f++; } void as(int f) { f++; } void at() { int f = 1; f++; } void au() { List<T> l = null; } <T> void av(T z) { T y = z; } void aw() { new Comparator<String>() { public int compare(String a, String b) { return k; } }; } Inner ax() { return null; } Nested ay() { return null; } void az(Nested n) { g++; } void ba() { return; } void bb() { Statics.g++; Statics.this.toString(); } void bc() { int z = nope; } void bd() { int q; q++; }
+	                                                                                                                                                                                                                                                                                                                                            ^^^^
+The method ba() from the type Statics<T> can potentially be declared as static
+----------
+43. ERROR in Statics.java (at line 9)
+	void ar() { if (false) f++; } void as(int f) { f++; } void at() { int f = 1; f++; } void au() { List<T> l = null; } <T> void av(T z) { T y = z; } void aw() { new Comparator<String>() { public int compare(String a, String b) { return k; } }; } Inner ax() { return null; } Nested ay() { return null; } void az(Nested n) { g++; } void ba() { return; } void bb() { Statics.g++; Statics.this.toString(); } void bc() { int z = nope; } void bd() { int q; q++; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                     ^^^^
+nope cannot be resolved to a variable
+----------
+44. WARNING in Statics.java (at line 9)
+	void ar() { if (false) f++; } void as(int f) { f++; } void at() { int f = 1; f++; } void au() { List<T> l = null; } <T> void av(T z) { T y = z; } void aw() { new Comparator<String>() { public int compare(String a, String b) { return k; } }; } Inner ax() { return null; } Nested ay() { return null; } void az(Nested n) { g++; } void ba() { return; } void bb() { Statics.g++; Statics.this.toString(); } void bc() { int z = nope; } void bd() { int q; q++; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                  ^^^^
+The method bd() from the type Statics<T> can potentially be declared as static
+----------
+45. ERROR in Statics.java (at line 9)
+	void ar() { if (false) f++; } void as(int f) { f++; } void at() { int f = 1; f++; } void au() { List<T> l = null; } <T> void av(T z) { T y = z; } void aw() { new Comparator<String>() { public int compare(String a, String b) { return k; } }; } Inner ax() { return null; } Nested ay() { return null; } void az(Nested n) { g++; } void ba() { return; } void bb() { Statics.g++; Statics.this.toString(); } void bc() { int z = nope; } void bd() { int q; q++; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                ^
+The local variable q may not have been initialized
+----------
+46. WARNING in Statics.java (at line 11)
+	final class Su { void a() { int q = 1; } protected void b() { int q = 1; } public void c() { int q = 1; } Object d() { return new Object(); } native void n(); }
+	                      ^^^
+The method a() from the type Su can be declared as static
+----------
+47. WARNING in Statics.java (at line 11)
+	final class Su { void a() { int q = 1; } protected void b() { int q = 1; } public void c() { int q = 1; } Object d() { return new Object(); } native void n(); }
+	                                                        ^^^
+The method b() from the type Su can be declared as static
+----------
+48. WARNING in Statics.java (at line 11)
+	final class Su { void a() { int q = 1; } protected void b() { int q = 1; } public void c() { int q = 1; } Object d() { return new Object(); } native void n(); }
+	                                                                                       ^^^
+The method c() from the type Su can be declared as static
+----------
+49. WARNING in Statics.java (at line 11)
+	final class Su { void a() { int q = 1; } protected void b() { int q = 1; } public void c() { int q = 1; } Object d() { return new Object(); } native void n(); }
+	                                                                                                                 ^^^
+The method d() from the type Su can be declared as static
+----------
+50. WARNING in Statics.java (at line 12)
+	interface Si { private void a() { int q = 1; } default void b() { int q = 1; } static void c() { int q = 1; } }
+	                            ^^^
+The method a() from the type Si can be declared as static
+----------
+51. WARNING in Statics.java (at line 13)
+	enum Se { A { void x() { int q = 1; } }, B; void x() { int q = 1; } void y() { int q = 1; } void z() { ordinal(); } void w() { values(); } }
+	                                                 ^^^
+The method x() from the type Se can potentially be declared as static
+----------
+52. WARNING in Statics.java (at line 13)
+	enum Se { A { void x() { int q = 1; } }, B; void x() { int q = 1; } void y() { int q = 1; } void z() { ordinal(); } void w() { values(); } }
+	                                                                         ^^^
+The method y() from the type Se can potentially be declared as static
+----------
+53. WARNING in Statics.java (at line 13)
+	enum Se { A { void x() { int q = 1; } }, B; void x() { int q = 1; } void y() { int q = 1; } void z() { ordinal(); } void w() { values(); } }
+	                                                                                                                         ^^^
+The method w() from the type Se can potentially be declared as static
+----------
+54. WARNING in Statics.java (at line 14)
+	enum Sf { A; void y() { int q = 1; } } record Sr(int a) { void y() { int q = 1; } int z() { return a; } int w() { return a(); } } abstract class Sa implements Runnable { public void run() { int q = 1; } abstract void ab(); } class Sb extends Sa { void ab() { int q = 1; } }
+	                  ^^^
+The method y() from the type Sf can be declared as static
+----------
+55. WARNING in Statics.java (at line 14)
+	enum Sf { A; void y() { int q = 1; } } record Sr(int a) { void y() { int q = 1; } int z() { return a; } int w() { return a(); } } abstract class Sa implements Runnable { public void run() { int q = 1; } abstract void ab(); } class Sb extends Sa { void ab() { int q = 1; } }
+	                                                               ^^^
+The method y() from the type Sr can be declared as static
+----------
+56. WARNING in Statics.java (at line 15)
+	class Sl { void a() { b(new Object() { int m() { return 1; } }); } static void b(Object o) { } int[] c() { return c2; } static int[] c2; Map.Entry<String,String> d() { return null; } void e() { System.out.println(); } void f() throws Exception { try { int q = 1; } finally { } } @Deprecated void g() { int q = 1; } }
+	                ^^^
+The method a() from the type Sl can potentially be declared as static
+----------
+57. WARNING in Statics.java (at line 15)
+	class Sl { void a() { b(new Object() { int m() { return 1; } }); } static void b(Object o) { } int[] c() { return c2; } static int[] c2; Map.Entry<String,String> d() { return null; } void e() { System.out.println(); } void f() throws Exception { try { int q = 1; } finally { } } @Deprecated void g() { int q = 1; } }
+	                                                                                                     ^^^
+The method c() from the type Sl can potentially be declared as static
+----------
+58. WARNING in Statics.java (at line 15)
+	class Sl { void a() { b(new Object() { int m() { return 1; } }); } static void b(Object o) { } int[] c() { return c2; } static int[] c2; Map.Entry<String,String> d() { return null; } void e() { System.out.println(); } void f() throws Exception { try { int q = 1; } finally { } } @Deprecated void g() { int q = 1; } }
+	                                                                                                                                                                  ^^^
+The method d() from the type Sl can potentially be declared as static
+----------
+59. WARNING in Statics.java (at line 15)
+	class Sl { void a() { b(new Object() { int m() { return 1; } }); } static void b(Object o) { } int[] c() { return c2; } static int[] c2; Map.Entry<String,String> d() { return null; } void e() { System.out.println(); } void f() throws Exception { try { int q = 1; } finally { } } @Deprecated void g() { int q = 1; } }
+	                                                                                                                                                                                            ^^^
+The method e() from the type Sl can potentially be declared as static
+----------
+60. WARNING in Statics.java (at line 15)
+	class Sl { void a() { b(new Object() { int m() { return 1; } }); } static void b(Object o) { } int[] c() { return c2; } static int[] c2; Map.Entry<String,String> d() { return null; } void e() { System.out.println(); } void f() throws Exception { try { int q = 1; } finally { } } @Deprecated void g() { int q = 1; } }
+	                                                                                                                                                                                                                               ^^^^^^^^^^^^^^^^^^^^
+The method f() from the type Sl can potentially be declared as static
+----------
+61. WARNING in Statics.java (at line 15)
+	class Sl { void a() { b(new Object() { int m() { return 1; } }); } static void b(Object o) { } int[] c() { return c2; } static int[] c2; Map.Entry<String,String> d() { return null; } void e() { System.out.println(); } void f() throws Exception { try { int q = 1; } finally { } } @Deprecated void g() { int q = 1; } }
+	                                                                                                                                                                                                                                                                                                        ^^^
+The method g() from the type Sl can potentially be declared as static
+----------
+61 problems (2 errors, 59 warnings)

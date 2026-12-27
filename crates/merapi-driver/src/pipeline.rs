@@ -1994,6 +1994,13 @@ fn attempt(
                 parameter_assignment: on("parameterAssignment"),
                 boxing: on("autoboxing"),
                 redundant_superinterface: on("redundantSuperinterface"),
+                missing_deprecated: on("missingDeprecatedAnnotation"),
+                static_methods: on("reportMethodCanBeStatic")
+                    || on("reportMethodCanBePotentiallyStatic"),
+                synthetic_access: on("syntheticAccessEmulation"),
+                nestmates: levels.target >= 11,
+                documentation: c.get("org.eclipse.jdt.core.compiler.doc.comment.support")
+                    == "enabled",
             }
         });
         let entered = merapi_check::enter(
@@ -2053,6 +2060,9 @@ fn attempt(
                             redundant_type_arguments: c
                                 .enabled(&problem("redundantSpecificationOfTypeArguments")),
                             unqualified_field: c.enabled(&problem("unqualifiedFieldAccess")),
+                            overriding_deprecated: c
+                                .get(&problem("deprecationWhenOverridingDeprecatedMethod"))
+                                == "enabled",
                             unused_type_arguments: c
                                 .enabled(&problem("unusedTypeArgumentsForMethodInvocation")),
                             deprecation_everywhere: c.get(&problem("deprecationInDeprecatedCode"))
@@ -2811,6 +2821,7 @@ fn attempt(
                     || o.unused_allocation
                     || o.leak
                     || o.leak_owning
+                    || ecj_analyses.any()
                     || ecj_unused_private =>
             {
                 attributed
@@ -2915,7 +2926,7 @@ fn attempt(
             .collect();
         let analysed: Vec<Vec<Diagnostic>> = match &use_index {
             Some((_, tainted)) if ecj_analyses.any() => {
-                let uses = merapi_check::ecj_analyses::Uses::new(&sources_db);
+                let uses = merapi_check::ecj_analyses::Uses::new(&sources_db, ecj_analyses);
                 attributed
                     .par_iter()
                     .map(|(_, a)| {

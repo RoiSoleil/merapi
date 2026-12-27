@@ -1,5 +1,5 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{ClassId, Flags, PrimitiveType, Type};
+use merapi_model::{ClassId, Flags, MethodId, PrimitiveType, Type};
 use merapi_span::{FileId, Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
@@ -20,44 +20,71 @@ pub struct Options {
     pub parameter_assignment: bool,
     pub boxing: bool,
     pub redundant_superinterface: bool,
+    pub missing_deprecated: bool,
+    pub static_methods: bool,
+    pub synthetic_access: bool,
+    pub documentation: bool,
+    pub nestmates: bool,
 }
 
 impl Options {
     pub fn any(&self) -> bool {
-        self.needs_uses() || self.boxing || self.redundant_superinterface
+        self.needs_uses()
+            || self.boxing
+            || self.redundant_superinterface
+            || self.missing_deprecated
+            || self.synthetic_access
     }
 
     pub fn needs_uses(&self) -> bool {
-        self.parameter_assignment
+        self.parameter_assignment || self.static_methods
     }
 }
 
 pub struct Uses {
-    files: FxHashMap<FileId, Vec<(TextSize, Used)>>,
+    pub(crate) files: FxHashMap<FileId, Vec<(TextSize, Used)>>,
+    pub(crate) referenced: FxHashMap<MethodId, Vec<FileId>>,
 }
 
 impl Uses {
-    pub fn new(sources: &Sources) -> Uses {
+    pub fn new(sources: &Sources, options: Options) -> Uses {
         let mut files: FxHashMap<FileId, Vec<(TextSize, Used)>> = FxHashMap::default();
         for u in sources.uses.lock().iter() {
-            if matches!(u.what, Used::Local(..)) {
+            if matches!(u.what, Used::Local(..)) || options.static_methods {
                 files.entry(u.file).or_default().push((u.pos, u.what));
             }
         }
         for sites in files.values_mut() {
             sites.sort_unstable_by_key(|(pos, _)| *pos);
         }
-        Uses { files }
+        let mut referenced: FxHashMap<MethodId, Vec<FileId>> = FxHashMap::default();
+        if options.static_methods {
+            for f in &sources.files {
+                let Some(sites) = files.get(&f.file) else {
+                    continue;
+                };
+                let root = SyntaxNode::new_root(f.green.clone());
+                for &(pos, what) in sites {
+                    if let Used::Method(id) = what
+                        && let Some(token) = root.token_at_offset(pos).right_biased()
+                        && token.parent().is_some_and(|p| p.kind() == METHOD_REF)
+                    {
+                        referenced.entry(id).or_default().push(f.file);
+                    }
+                }
+            }
+        }
+        Uses { files, referenced }
     }
 }
 
-struct Analysis<'a> {
-    sources: &'a Sources,
-    types: &'a Types<'a>,
-    tainted: &'a Tainted,
-    file: FileId,
-    root: SyntaxNode,
-    out: Vec<Diagnostic>,
+pub(crate) struct Analysis<'a> {
+    pub(crate) sources: &'a Sources,
+    pub(crate) types: &'a Types<'a>,
+    pub(crate) tainted: &'a Tainted,
+    pub(crate) file: FileId,
+    pub(crate) root: SyntaxNode,
+    pub(crate) out: Vec<Diagnostic>,
 }
 
 pub fn analyse(
@@ -90,7 +117,20 @@ pub fn analyse(
             a.boxing(unit);
         }
     }
-    if options.needs_uses() {
+    if options.missing_deprecated {
+        for unit in units {
+            a.missing_deprecated(unit);
+        }
+    }
+    if options.synthetic_access {
+        for unit in units {
+            a.synthetic_accesses(unit, options.nestmates);
+        }
+    }
+    if options.static_methods {
+        a.static_methods(units, uses, options.documentation);
+    }
+    if options.parameter_assignment {
         a.uses(units, uses, options);
     }
     if options.redundant_superinterface {
@@ -101,7 +141,7 @@ pub fn analyse(
     a.out
 }
 
-fn outer_parens(node: &SyntaxNode) -> SyntaxNode {
+pub(crate) fn outer_parens(node: &SyntaxNode) -> SyntaxNode {
     let mut node = node.clone();
     while let Some(parent) = node.parent().filter(|p| p.kind() == PAREN_EXPR) {
         if parent.parent().is_some_and(|p| {
@@ -148,7 +188,7 @@ fn is_assigned(name: &SyntaxNode) -> bool {
 }
 
 impl Analysis<'_> {
-    fn report(&mut self, d: Diagnostic, range: TextRange) {
+    pub(crate) fn report(&mut self, d: Diagnostic, range: TextRange) {
         self.out.push(d.at(Span::new(self.file, range)));
     }
 
@@ -199,7 +239,6 @@ impl Analysis<'_> {
         };
         let pos = name.text_range().start();
         if !is_parameter
-            || self.tainted.dead(self.file, pos)
             || self.tainted.covers(self.file, name)
             || self.tainted.covers_flow_at(self.sources, self.file, pos)
         {
@@ -404,7 +443,7 @@ impl Analysis<'_> {
         (small && integer).then_some(PrimitiveType::Int)
     }
 
-    fn expression(&self, e: &Expr) -> Option<SyntaxNode> {
+    pub(crate) fn expression(&self, e: &Expr) -> Option<SyntaxNode> {
         let token = self.root.token_at_offset(e.pos).right_biased()?;
         let start = e.start();
         let mut nodes = token

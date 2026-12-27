@@ -72,6 +72,48 @@ fn deprecated(node: &SyntaxNode) -> bool {
     crate::enter::decl_deprecation(node, modifiers(node).as_ref(), true) != 0
 }
 
+pub(crate) fn since_of(
+    sources: &crate::enter::Sources,
+    model: &merapi_model::Model,
+    owner: ClassId,
+    member: Option<(&str, Option<&str>)>,
+    params: usize,
+) -> Option<String> {
+    if sources.options.source < 9 {
+        return None;
+    }
+    let Some(index) = sources.class_index(owner) else {
+        return model.deprecated_since(owner, member);
+    };
+    let node = sources.class_node(index)?;
+    let Some((name, _)) = member else {
+        return since_in(&node);
+    };
+    let body = node
+        .children()
+        .find(|n| n.children().any(|m| is_member(&m)))?;
+    let mut members = body.children().filter(|m| match m.kind() {
+        METHOD_DECL => ast::MethodDecl::cast(m.clone()).is_some_and(|d| {
+            let count = d.parameters().map_or(0, |p| p.params().count());
+            count == params && d.name().is_some_and(|n| n.text() == name)
+        }),
+        CONSTRUCTOR_DECL => {
+            name == "<init>"
+                && ast::ConstructorDecl::cast(m.clone())
+                    .is_some_and(|d| d.parameters().map_or(0, |p| p.params().count()) == params)
+        }
+        FIELD_DECL => ast::FieldDecl::cast(m.clone()).is_some_and(|d| {
+            let mut all = d.declarators();
+            all.any(|v| v.name().is_some_and(|n| n.text() == name))
+        }),
+        ENUM_CONSTANT => ast::EnumConstant::cast(m.clone())
+            .and_then(|c| c.name())
+            .is_some_and(|n| n.text() == name),
+        _ => false,
+    });
+    members.find_map(|m| since_in(&m))
+}
+
 pub(crate) fn since_in(node: &SyntaxNode) -> Option<String> {
     let mods = node.children().find(|n| n.kind() == MODIFIERS)?;
     let mut all = mods.children().filter(|n| n.kind() == ANNOTATION);
@@ -283,44 +325,13 @@ impl Attr<'_, '_> {
         descriptor: Option<&str>,
         params: usize,
     ) -> Option<String> {
-        let sources = self.cx.sources;
-        if sources.options.source < 9 {
-            return None;
-        }
         let name = match what {
             DeprecatedUse::Type | DeprecatedUse::Parameterized => None,
             DeprecatedUse::Field(name) | DeprecatedUse::Method(name, _) => Some(name.as_str()),
             DeprecatedUse::Constructor(_) => Some("<init>"),
         };
-        let Some(index) = sources.class_index(owner) else {
-            let member = name.map(|n| (n, descriptor));
-            return self.model().deprecated_since(owner, member);
-        };
-        let node = sources.class_node(index)?;
-        let Some(name) = name else {
-            return since_in(&node);
-        };
-        let body = node.children().find(|n| n.children().any(|m| member(&m)))?;
-        let mut members = body.children().filter(|m| match m.kind() {
-            METHOD_DECL => ast::MethodDecl::cast(m.clone()).is_some_and(|d| {
-                let count = d.parameters().map_or(0, |p| p.params().count());
-                count == params && d.name().is_some_and(|n| n.text() == name)
-            }),
-            CONSTRUCTOR_DECL => {
-                name == "<init>"
-                    && ast::ConstructorDecl::cast(m.clone())
-                        .is_some_and(|d| d.parameters().map_or(0, |p| p.params().count()) == params)
-            }
-            FIELD_DECL => ast::FieldDecl::cast(m.clone()).is_some_and(|d| {
-                let mut all = d.declarators();
-                all.any(|v| v.name().is_some_and(|n| n.text() == name))
-            }),
-            ENUM_CONSTANT => ast::EnumConstant::cast(m.clone())
-                .and_then(|c| c.name())
-                .is_some_and(|n| n.text() == name),
-            _ => false,
-        });
-        members.find_map(|m| since_in(&m))
+        let member = name.map(|n| (n, descriptor));
+        since_of(self.cx.sources, self.model(), owner, member, params)
     }
 
     pub(crate) fn parameterized_by_outermost(&self, class: ClassId) -> bool {
@@ -791,7 +802,7 @@ impl Attr<'_, '_> {
         let owner = self.ecj_short_type(&self.types().this_type(self.cx.class));
         let mut found = Vec::new();
         for body in node.children() {
-            for m in body.children().filter(member) {
+            for m in body.children().filter(is_member) {
                 let private = modifiers(&m).is_some_and(|mods| {
                     let mut tokens = mods.syntax().children_with_tokens();
                     tokens.any(|t| t.kind() == merapi_syntax::SyntaxKind::PRIVATE_KW)
@@ -815,7 +826,7 @@ impl Attr<'_, '_> {
     }
 }
 
-fn member(n: &SyntaxNode) -> bool {
+fn is_member(n: &SyntaxNode) -> bool {
     use merapi_syntax::SyntaxKind::COMPACT_CONSTRUCTOR_DECL;
     let constructor = matches!(n.kind(), CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL);
     let variable = matches!(n.kind(), FIELD_DECL | ENUM_CONSTANT);

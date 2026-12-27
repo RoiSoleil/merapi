@@ -600,7 +600,23 @@ impl EcjReport {
                     || d.key == merapi_check::messages::ECJ_TYPE_NOT_VISIBLE
                 {
                     0
-                } else if d.lint == Some("rawtypes") {
+                } else if d.lint == Some("rawtypes")
+                    || [
+                        merapi_check::ecj_messages::TYPE_MISSING_DEPRECATED,
+                        merapi_check::ecj_messages::FIELD_MISSING_DEPRECATED,
+                        merapi_check::ecj_messages::METHOD_MISSING_DEPRECATED,
+                        merapi_check::ecj_messages::INCOMPATIBLE_EXCEPTION_IN_THROWS_CLAUSE,
+                        merapi_check::ecj_messages::INCOMPATIBLE_EXCEPTION_NON_INHERITED,
+                        merapi_check::ecj_messages::FINAL_METHOD_CANNOT_BE_OVERRIDDEN,
+                        merapi_check::ecj_messages::METHOD_REDUCES_VISIBILITY,
+                        merapi_check::ecj_messages::MISSING_SYNCHRONIZED_ON_INHERITED,
+                        merapi_check::ecj_messages::OVERRIDES_DEPRECATED,
+                        merapi_check::ecj_messages::OVERRIDES_DEPRECATED_SINCE,
+                        merapi_check::ecj_messages::OVERRIDES_REMOVED,
+                        merapi_check::ecj_messages::OVERRIDES_REMOVED_SINCE,
+                    ]
+                    .contains(&d.key)
+                {
                     1
                 } else if d.key == merapi_check::ecj_messages::MISSING_DEFAULT_CASE {
                     3

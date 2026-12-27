@@ -114,7 +114,7 @@ pub struct Tainted {
     syntax: Vec<(FileId, TextRange)>,
     hard_syntax: Vec<(FileId, TextRange)>,
     unit_syntax: FxHashSet<FileId>,
-    unparsed: FxHashSet<FileId>,
+    pub(crate) unparsed: FxHashSet<FileId>,
     broken_interfaces: FxHashSet<(FileId, TextRange)>,
 }
 
@@ -1442,88 +1442,6 @@ impl Unused<'_> {
         }
     }
 
-    fn declaration(&self, unit: &ClassUnit, m: &crate::ir::MethodUnit) -> Option<SyntaxNode> {
-        use merapi_syntax::SyntaxKind::*;
-        let index = self.sources.class_index(unit.class)?;
-        let root = self.sources.class_node(index)?.ancestors().last()?;
-        let token = root.token_at_offset(m.pos).right_biased()?;
-        token
-            .parent_ancestors()
-            .find(|n| matches!(n.kind(), METHOD_DECL | CONSTRUCTOR_DECL))
-    }
-
-    fn method_id(&self, unit: &ClassUnit, m: &crate::ir::MethodUnit) -> Option<MethodId> {
-        let info = self.model.complete(unit.class).ok()?;
-        let index = info
-            .methods
-            .iter()
-            .position(|i| i.name == m.name && i.descriptor == m.descriptor)?;
-        Some(MethodId {
-            class: unit.class,
-            index: index as u32,
-        })
-    }
-
-    fn overridden(&self, id: MethodId) -> (bool, bool) {
-        let Some(m) = self.model.method(id) else {
-            return (false, false);
-        };
-        if m.is_constructor()
-            || m.flags
-                .intersects(Flags(Flags::STATIC.0 | Flags::PRIVATE.0))
-        {
-            return (false, false);
-        }
-        let mut inherited: Vec<(ClassId, Flags)> = Vec::new();
-        for sup in self
-            .mtypes
-            .closure(&self.mtypes.declared_type(id.class))
-            .iter()
-        {
-            let Some(class) = sup.class_id().filter(|c| *c != id.class) else {
-                continue;
-            };
-            let Ok(info) = self.model.complete(class) else {
-                continue;
-            };
-            for (j, other) in info.methods.iter().enumerate() {
-                let other_id = MethodId {
-                    class,
-                    index: j as u32,
-                };
-                if other.name == m.name
-                    && other.params.len() == m.params.len()
-                    && !other
-                        .flags
-                        .intersects(Flags(Flags::PRIVATE.0 | Flags::STATIC.0))
-                    && self.mtypes.overrides(id, other_id, id.class, false)
-                {
-                    inherited.push((class, other.flags));
-                }
-            }
-        }
-        let replaced = |class: ClassId| {
-            inherited
-                .iter()
-                .any(|&(other, _)| other != class && self.mtypes.is_subclass(other, class))
-        };
-        let mut found = (false, false);
-        for &(class, flags) in &inherited {
-            if replaced(class) {
-                continue;
-            }
-            let interface = self
-                .model
-                .complete(class)
-                .is_ok_and(|info| info.flags.contains(Flags::INTERFACE));
-            match interface || flags.contains(Flags::ABSTRACT) {
-                true => found.0 = true,
-                false => found.1 = true,
-            }
-        }
-        found
-    }
-
     fn parameters(
         &mut self,
         unit: &ClassUnit,
@@ -1540,7 +1458,7 @@ impl Unused<'_> {
         if main {
             return;
         }
-        let Some(decl) = self.declaration(unit, m) else {
+        let Some(decl) = declaration(self.sources, unit, m) else {
             return;
         };
         let mut unused = Vec::new();
@@ -1572,9 +1490,8 @@ impl Unused<'_> {
         {
             return;
         }
-        let (implementing, overriding) = self
-            .method_id(unit, m)
-            .map_or((false, false), |id| self.overridden(id));
+        let (implementing, overriding) = method_id(self.model, unit, m)
+            .map_or((false, false), |id| overridden(self.model, self.mtypes, id));
         if implementing && !self.checks.implementing_parameters
             || overriding && !implementing && !self.checks.overriding_parameters
         {
@@ -1602,7 +1519,7 @@ impl Unused<'_> {
             let (Some(body), false) = (&m.body, m.throws.is_empty()) else {
                 continue;
             };
-            let Some(decl) = self.declaration(unit, m) else {
+            let Some(decl) = declaration(self.sources, unit, m) else {
                 continue;
             };
             let clause = decl.children().find_map(ast::ThrowsClause::cast);
@@ -1682,10 +1599,12 @@ impl Unused<'_> {
             if unused.is_empty() {
                 continue;
             }
-            let Some(id) = self.method_id(unit, m) else {
+            let Some(id) = method_id(self.model, unit, m) else {
                 continue;
             };
-            if !self.checks.overriding_thrown && self.overridden(id) != (false, false) {
+            if !self.checks.overriding_thrown
+                && overridden(self.model, self.mtypes, id) != (false, false)
+            {
                 continue;
             }
             let documented = match self.checks.documented_thrown {
@@ -2262,6 +2181,95 @@ impl Unused<'_> {
     }
 }
 
+pub(crate) fn declaration(
+    sources: &Sources,
+    unit: &ClassUnit,
+    m: &crate::ir::MethodUnit,
+) -> Option<SyntaxNode> {
+    use merapi_syntax::SyntaxKind::*;
+    let index = sources.class_index(unit.class)?;
+    let root = sources.class_node(index)?.ancestors().last()?;
+    let token = root.token_at_offset(m.pos).right_biased()?;
+    token
+        .parent_ancestors()
+        .find(|n| matches!(n.kind(), METHOD_DECL | CONSTRUCTOR_DECL))
+}
+
+pub(crate) fn method_id(
+    model: &Model,
+    unit: &ClassUnit,
+    m: &crate::ir::MethodUnit,
+) -> Option<MethodId> {
+    let info = model.complete(unit.class).ok()?;
+    let index = info
+        .methods
+        .iter()
+        .position(|i| i.name == m.name && i.descriptor == m.descriptor)?;
+    Some(MethodId {
+        class: unit.class,
+        index: index as u32,
+    })
+}
+
+pub(crate) fn overridden(
+    model: &Model,
+    mtypes: &merapi_types::Types<'_>,
+    id: MethodId,
+) -> (bool, bool) {
+    let Some(m) = model.method(id) else {
+        return (false, false);
+    };
+    if m.is_constructor()
+        || m.flags
+            .intersects(Flags(Flags::STATIC.0 | Flags::PRIVATE.0))
+    {
+        return (false, false);
+    }
+    let mut inherited: Vec<(ClassId, Flags)> = Vec::new();
+    for sup in mtypes.closure(&mtypes.declared_type(id.class)).iter() {
+        let Some(class) = sup.class_id().filter(|c| *c != id.class) else {
+            continue;
+        };
+        let Ok(info) = model.complete(class) else {
+            continue;
+        };
+        for (j, other) in info.methods.iter().enumerate() {
+            let other_id = MethodId {
+                class,
+                index: j as u32,
+            };
+            if other.name == m.name
+                && other.params.len() == m.params.len()
+                && !other
+                    .flags
+                    .intersects(Flags(Flags::PRIVATE.0 | Flags::STATIC.0))
+                && mtypes.overrides(id, other_id, id.class, false)
+            {
+                inherited.push((class, other.flags));
+            }
+        }
+    }
+    let replaced = |class: ClassId| {
+        inherited
+            .iter()
+            .any(|&(other, _)| other != class && mtypes.is_subclass(other, class))
+    };
+    let mut found = (false, false);
+    for &(class, flags) in &inherited {
+        if replaced(class) {
+            continue;
+        }
+        let interface = model
+            .complete(class)
+            .is_ok_and(|info| info.flags.contains(Flags::INTERFACE));
+        match interface || flags.contains(Flags::ABSTRACT) {
+            true => found.0 = true,
+            false => found.1 = true,
+        }
+    }
+    found
+}
+
 fn mentions_type(decl: &SyntaxNode, declared: &merapi_syntax::SyntaxToken, name: &str) -> bool {
     use merapi_syntax::SyntaxKind::*;
     let hides = |n: &SyntaxNode| {
@@ -2297,17 +2305,18 @@ fn mentions_type(decl: &SyntaxNode, declared: &merapi_syntax::SyntaxToken, name:
         })
 }
 
-fn documented(decl: &SyntaxNode, tags: &[&str]) -> Vec<String> {
+pub(crate) fn doc_comment(decl: &SyntaxNode) -> Option<merapi_syntax::SyntaxToken> {
     let first = decl
         .descendants_with_tokens()
         .filter_map(|e| e.into_token())
-        .find(|t| !t.kind().is_trivia());
-    let comment = first.and_then(|t| {
-        std::iter::successors(t.prev_token(), |t| t.prev_token())
-            .take_while(|t| t.kind().is_trivia())
-            .find(|t| t.kind() == merapi_syntax::SyntaxKind::DOC_COMMENT)
-    });
-    let Some(comment) = comment else {
+        .find(|t| !t.kind().is_trivia())?;
+    std::iter::successors(first.prev_token(), |t| t.prev_token())
+        .take_while(|t| t.kind().is_trivia())
+        .find(|t| t.kind() == merapi_syntax::SyntaxKind::DOC_COMMENT)
+}
+
+fn documented(decl: &SyntaxNode, tags: &[&str]) -> Vec<String> {
+    let Some(comment) = doc_comment(decl) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -2564,7 +2573,7 @@ fn calls_this(decl: &SyntaxNode) -> bool {
             .any(|n| n.kind() == merapi_syntax::SyntaxKind::METHOD_CALL)
 }
 
-fn header_end(decl: &SyntaxNode) -> Option<TextSize> {
+pub(crate) fn header_end(decl: &SyntaxNode) -> Option<TextSize> {
     decl.children()
         .filter(|c| {
             matches!(

@@ -466,6 +466,52 @@ impl<'a> ClassCx<'a> {
                     .at(at),
             );
         }
+        if self.sources.options.ecj.overriding_deprecated {
+            self.ecj_overrides_deprecated(out, m, other, site, at);
+        }
+    }
+
+    fn ecj_overrides_deprecated(
+        &self,
+        out: &mut Vec<Diagnostic>,
+        m: &Meth<'_>,
+        other: &Meth<'_>,
+        site: Option<&Type>,
+        at: Span,
+    ) {
+        use crate::ecj_messages::{
+            OVERRIDES_DEPRECATED, OVERRIDES_DEPRECATED_SINCE, OVERRIDES_REMOVED,
+            OVERRIDES_REMOVED_SINCE,
+        };
+        let flagged = crate::ecj_deprecation::flagged;
+        let everywhere = self.sources.options.ecj.deprecation_everywhere;
+        if !flagged(other.info.flags) || !everywhere && flagged(m.info.flags) {
+            return;
+        }
+        let key = other.info.descriptor.as_str();
+        let since = crate::ecj_deprecation::since_of(
+            self.sources,
+            self.model,
+            other.owner,
+            Some((other.info.name.as_str(), Some(key))),
+            other.info.params.len(),
+        );
+        let removed = other.info.flags.contains(Flags::DEPRECATED_REMOVAL);
+        let mut d = Diagnostic::warning(match (removed, since.is_some()) {
+            (false, false) => OVERRIDES_DEPRECATED,
+            (false, true) => OVERRIDES_DEPRECATED_SINCE,
+            (true, false) => OVERRIDES_REMOVED,
+            (true, true) => OVERRIDES_REMOVED_SINCE,
+        })
+        .arg(format!(
+            "{}.{}({})",
+            self.ecj_owner_name(self.class),
+            m.info.name,
+            self.ecj_own_params(m).replace("...", "[]")
+        ))
+        .arg(self.ecj_inherited_owner_name(other, site));
+        d.args.extend(since);
+        out.push(d.at(at));
     }
 
     fn ecj_override_kind(
