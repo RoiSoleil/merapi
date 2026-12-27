@@ -1,5 +1,7 @@
 # Merapi 1.0
 
+> Draft: 1.0.0 is not released yet.
+
 Merapi is a Java compiler written in Rust. It takes the command line of `javac`, reports errors and warnings in the same format, and writes equivalent class files, faster. This is its first final release.
 
 ## What Merapi does
@@ -24,7 +26,7 @@ The JDK does not limit the target: with JDK 21, `--release 8` works as with `jav
 ## Install
 
 1. Download the archive of your platform: Linux (x86_64, aarch64), macOS (aarch64, x86_64) or Windows (x86_64).
-2. Check it with the `SHA256SUMS` file of the same page. On Linux: `sha256sum --check --ignore-missing SHA256SUMS`. On macOS: `shasum -a 256 --check --ignore-missing SHA256SUMS`.
+2. Check it with the `SHA256SUMS` file of the same page. On Linux: `sha256sum --check --ignore-missing SHA256SUMS`. On macOS: `shasum -a 256 --check --ignore-missing SHA256SUMS`. On Windows, `(Get-FileHash merapi-v1.0.0-windows-x86_64.zip).Hash` in PowerShell must give the value of the file in `SHA256SUMS`; upper or lower case does not matter.
 3. Unpack it, then run `merapi`, or `javac` from the same directory.
 
 The programs are not signed. macOS and Windows can ask for a confirmation the first time.
@@ -53,7 +55,7 @@ On Windows, Merapi built 976 of 999 projects in the [run of 2026-12-25](https://
 
 ### Same verdict as the reference compilers
 
-On 2026-12-27, Merapi `cf6c2fd82` compiled the sources of 292 open source projects on one machine, in settings of `javac` 17, 21, 25 and 27 and of ECJ 3.47.100. It accepted and refused the same sources as the reference compiler in the 979 comparisons.
+On 2026-12-27, Merapi `cf6c2fd82` compiled the sources of 292 open source projects on one machine, in settings of `javac` 17, 21, 25 and 27 and of ECJ 3.47.100. It accepted and refused the same sources as the reference compiler in the 979 comparisons: 528 with `javac` and 451 with ECJ.
 
 This local measure has a limit: many dependencies were not on the machine. The reference compiled the whole project in every setting for only 124 of the 292 projects. For the others, some or all of the comparisons only show that both compilers refuse the sources.
 
@@ -72,8 +74,8 @@ Keep a `javac` build as a reference when you adopt Merapi, and compare the resul
 ### `javac` mode
 
 - **Class files are equivalent, not always identical.** When a compilation fails, Merapi writes no class file at all. `javac` can leave some.
-- **Explicit type arguments.** With `void m(String s)` and `<T> void m(T t)`, Merapi refuses `this.<String>m("b")` as ambiguous. With more parameters, it can select the generic method where `javac` selects the other one. Remove the type argument.
-- **Several bounds.** With `T extends I & J`, when both declare `m` with different generic parameters, Merapi can miss an exception that `javac` requires you to handle. It does not check the bounds of `T` in `HasName<T>::getName`.
+- **An abstract class and two interfaces.** A class extends an abstract class whose method `m` throws an exception, and implements two interfaces, one where `m` also throws and one where `m` is a default method without `throws`. Merapi can refuse a call to `m()` that `javac` accepts: "unreported exception".
+- **Several bounds.** With `T extends I & J`, when both declare `m` with different generic parameters, Merapi can miss an exception that `javac` requires you to handle. When `I` redefines without `throws` a default method `m` of a common parent `H` that throws, Merapi refuses `t.m()` with `T extends J & I`, which `javac` accepts; write `T extends I & J`. It does not check the bounds of `T` in `HasName<T>::getName`.
 - **Missing class files.** When a superclass is missing from the class path, Merapi refuses a few calls that `javac` accepts, such as `Collections.addAll(new ArrayList<Y>(), y)` when the superclass of `Y` is missing.
 - **Answers that depend on the order of the sources.** Where `javac` changes its answer with this order, or crashes, Merapi follows the Java specification.
 - **Options without effect.** `-Xdoclint` checks nothing, `-verbose` prints nothing, and `-bootclasspath` does not change where the Java API is found: use `--release`.
@@ -85,11 +87,11 @@ Keep a `javac` build as a reference when you adopt Merapi, and compare the resul
 ### Eclipse mode
 
 - **The reference is ECJ 3.47.100.** Another version can give other messages. The class files follow `javac`, not ECJ.
-- **Annotation processors must be named.** Merapi does not run a processor that is only on the class path, and says nothing: the generated classes are missing. Add `-processorpath`, `-processor` or `-proc:full`. The notes of the processors are not printed, and with JDK 21 their warnings are not printed either. Without `-s`, the generated sources go to the directory of `-d`.
+- **Explicit type arguments can call another method than with ECJ, without an error.** With `static void m(Number n)` and `static <A> void m(A a)`, `C.<Integer>m(1)` calls the generic method, and ECJ calls `m(Number)`: the program behaves differently. Merapi can also refuse such a call as ambiguous. Remove the type argument: the call `C.m(1)` selects the same method as ECJ.
+- **Annotation processors.** Merapi finds them on the class path, as ECJ does. With JDK 17, or with a Lombok too old for the JDK, it prints a message and compiles without them, so the generated code is missing; when you name them with `-processor` or `-processorpath`, the compilation fails. Without `-s`, the generated sources go to the current directory, as with ECJ.
 - **Files with syntax errors.** Merapi refuses them, as ECJ does, with very rare exceptions. The text and the number of the messages often differ. With `-proceedOnError`, a badly broken file can print one more line, `internal compiler error`.
 - **Raw types and complex generic calls.** A few calls get another verdict than with ECJ, for example `id(new ArrayList<>(id(raw)))`, which only ECJ refuses.
-- **Exceptions.** ECJ accepts `try { throw null; } catch (IOException e) { }`, and `t.m()` with `T extends I & J` when only one of the bounds throws. Merapi can refuse them.
-- **Explicit type arguments.** As in `javac` mode, `X.<String>k("b", "c")` can select the generic method.
+- **Exceptions.** ECJ accepts `try { throw null; } catch (IOException e) { }`, and `t.m()` with `T extends I & J` when only one of the bounds throws. Merapi can refuse them. The case of the common parent `H`, described for `javac` mode, is refused in this mode too.
 - **Bugs of ECJ are not copied** when they depend on the order of the sources or make ECJ fail. ECJ also accepts `new ArrayList<>(l)` from a `List<List>` to a `List<List<String>>`; Merapi refuses it, as `javac` does.
 - **More than 100 problems in a file.** ECJ keeps 100 problems per file. With many optional warnings, as with `-warn:all`, Merapi does not always keep the same ones. `-maxProblems` raises the limit.
 - **Optional warnings.** A few are missing, such as "The allocated object is never used" for a variable that is never read. The code in `{@snippet}` and the Markdown comments (`///`) are not checked.
