@@ -1398,6 +1398,27 @@ fn sources_cited_by_class_files_are_requested_by_their_first_read() {
 }
 
 #[test]
+fn recursive_captures_end_while_the_class_file_reads_are_tracked() {
+    let library = [
+        ("A", "package l; public @interface A { int x(); }"),
+        ("D", "package l; @A(x = 1) public class D { }"),
+        ("Pp", "package l; public interface Pp<P extends Pp<P>> { }"),
+        (
+            "Mc",
+            "package l; public interface Mc<P extends Pp<P>> { String get(Class<?> c); String get(P p); }",
+        ),
+    ];
+    let unit = "class U { void m(l.D d, l.Mc<?> a, l.Mc<? extends l.Pp<?>> b) { d.hashCode(); a.get(String.class); b.get(String.class); } }";
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 17) {
+        let work = tempfile::tempdir().unwrap();
+        let root = work.path();
+        compile_library(jdk, root, &library);
+        std::fs::remove_file(root.join("lib/l/A.class")).unwrap();
+        compare_reads(jdk, root, &[("U.java", unit)], 2);
+    }
+}
+
+#[test]
 fn missing_enum_constants_name_the_class_file_read_last() {
     let library = [
         ("E", "package l; public enum E { P, Q }"),

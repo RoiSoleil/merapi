@@ -666,45 +666,53 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn bad_wildcard_of(&self, t: &Type) -> Option<ClassId> {
+        self.bad_wildcard_walk(t, &mut HashSet::new())
+    }
+
+    fn bad_wildcard_walk(&self, t: &Type, seen_caps: &mut HashSet<u64>) -> Option<ClassId> {
         match t {
-            Type::Array(e) => self.bad_wildcard_of(e),
-            Type::Class(c) => c
-                .args
-                .iter()
-                .find_map(|a| self.bad_wildcard_of(a))
-                .or_else(|| c.outer.as_ref().and_then(|o| self.bad_wildcard_of(o))),
+            Type::Array(e) => self.bad_wildcard_walk(e, seen_caps),
+            Type::Class(c) => {
+                let mut parts = c.args.iter().chain(c.outer.as_ref());
+                parts.find_map(|a| self.bad_wildcard_walk(a, seen_caps))
+            }
             Type::Wildcard(w) => match &**w {
                 Wildcard::Extends(b) | Wildcard::Super(b) => self.bad_class_anywhere_of(b),
                 Wildcard::Unbounded => None,
             },
-            Type::Intersection(i) => i.components.iter().find_map(|c| self.bad_wildcard_of(c)),
-            Type::Captured(cap) => self
-                .bad_wildcard_of(cap.upper())
-                .or_else(|| self.bad_wildcard_of(&cap.lower)),
+            Type::Intersection(i) => {
+                let mut parts = i.components.iter();
+                parts.find_map(|c| self.bad_wildcard_walk(c, seen_caps))
+            }
+            Type::Captured(cap) if seen_caps.insert(cap.id()) => self
+                .bad_wildcard_walk(cap.upper(), seen_caps)
+                .or_else(|| self.bad_wildcard_walk(&cap.lower, seen_caps)),
             _ => None,
         }
     }
 
     pub(crate) fn bad_wildcard_unreadable_of(&self, t: &Type) -> bool {
+        self.bad_wildcard_unreadable_walk(t, &mut HashSet::new())
+    }
+
+    fn bad_wildcard_unreadable_walk(&self, t: &Type, seen_caps: &mut HashSet<u64>) -> bool {
         match t {
-            Type::Array(e) => self.bad_wildcard_unreadable_of(e),
+            Type::Array(e) => self.bad_wildcard_unreadable_walk(e, seen_caps),
             Type::Class(c) => {
-                c.args.iter().any(|a| self.bad_wildcard_unreadable_of(a))
-                    || c.outer
-                        .as_ref()
-                        .is_some_and(|o| self.bad_wildcard_unreadable_of(o))
+                let mut parts = c.args.iter().chain(c.outer.as_ref());
+                parts.any(|a| self.bad_wildcard_unreadable_walk(a, seen_caps))
             }
             Type::Wildcard(w) => match &**w {
                 Wildcard::Extends(b) | Wildcard::Super(b) => self.bad_unreadable_anywhere_of(b),
                 Wildcard::Unbounded => false,
             },
-            Type::Intersection(i) => i
-                .components
-                .iter()
-                .any(|c| self.bad_wildcard_unreadable_of(c)),
-            Type::Captured(cap) => {
-                self.bad_wildcard_unreadable_of(cap.upper())
-                    || self.bad_wildcard_unreadable_of(&cap.lower)
+            Type::Intersection(i) => {
+                let mut parts = i.components.iter();
+                parts.any(|c| self.bad_wildcard_unreadable_walk(c, seen_caps))
+            }
+            Type::Captured(cap) if seen_caps.insert(cap.id()) => {
+                self.bad_wildcard_unreadable_walk(cap.upper(), seen_caps)
+                    || self.bad_wildcard_unreadable_walk(&cap.lower, seen_caps)
             }
             _ => false,
         }
