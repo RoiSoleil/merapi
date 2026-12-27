@@ -75,7 +75,14 @@ Done:
   - Local and anonymous types count as private (`isOrEnclosedByPrivateType`).
   - Exempt: enum constants, serialization members, every member of a class with a `native` method, non-private overriding methods, JUnit `@MethodSource` targets (`TypeDeclaration.getJUnitMethodSourceValues`), members of a private type reachable through a non-private subtype (`SourceTypeBinding.tagIndirectlyAccessibleMembers`), members with a non-standard annotation (`excludeDueToAnnotation`).
   - Private constructors follow `complainOnUnusedPrivateConstructor`.
-- **Unused locals**: `ProblemReporter.unusedLocalVariable`, as `BlockScope.computeLocalVariablePositions` raises it. Catch parameters and `_` are never reported; before Java 22, resources and case-label or record-pattern bindings count as used.
+- **Unused locals**: `ProblemReporter.unusedLocalVariable`, as `BlockScope.computeLocalVariablePositions` raises it. Catch parameters have their own option and `_` is never reported; before Java 22, resources and case-label or record-pattern bindings count as used.
+  - Unless unused variables are preserved, the initializer of an unused one is discarded, so `int q = p++` also leaves `p` unused (`LocalDeclaration.generateCode`).
+- **Unused signatures** (`unused.rs`, `ecj_thrown.rs`): parameters (`MethodScope.checkUnusedParameters`), catch parameters, type parameters and declared exceptions (`ExceptionHandlingFlowContext.complainIfUnusedExceptionHandlers`), with their options for overriding methods and documentation comments.
+- **Optional analyses** (`ecj_analyses.rs`, `ecj_members.rs`), all off by default:
+  - boxing, assigned parameters, unqualified fields, redundant superinterfaces, switches without a `default`;
+  - string literals without `//$NON-NLS-n$` (`CompilationUnitDeclaration.reportNLSProblems`) and task tags (`Scanner.checkTaskTag`);
+  - redundant type arguments (`AllocationExpression.checkTypeArgumentRedundancy`), found by attributing the creation again with a diamond;
+  - methods that can be static (`MethodDeclaration.analyseCode`, `Scope.tagAsAccessingEnclosingInstanceStateOf`), synthetic accesses (`manageSyntheticAccessIfNecessary`), documented deprecations without `@Deprecated`, overridden deprecated methods.
 - **Hiding** (`hiding.rs`): `ProblemReporter.localVariableHiding`, `fieldHiding` and `typeHiding(TypeParameter, ...)`, with `specialParameterHidingField` and the serialization exemptions.
 - **Dead code** (`ecjflow`): reported by the port of ECJ's flow analysis (section 4), with `Statement.complainIfUnreachable`, `fakeReachable`, `optimizedBooleanConstant`, `deadCodeInTrivialIfStatement` and `isKnowDeadCodePattern`, including the dead branches found by null analysis. Unused locals are silenced by flow errors in their method, since ECJ never runs `computeLocalVariablePositions` there. A compound assignment or `++`/`--` in unreachable code leaves its local used: ECJ decrements `useFlag` during analysis and restores it only in `generateCode` (`Reference.reportOnlyUselesslyReadLocal`), which never runs for dead code.
 - **Static access** (`lints.rs`): `NonStaticAccessToStaticField/Method` and `IndirectAccessToStaticField/Method`, raised where `FieldReference`, `QualifiedNameReference`, `MessageSend` and `ReferenceExpression` resolve, replace javac's `static` lint in ECJ mode.
@@ -95,7 +102,9 @@ Problem ranges (`ecj_spans.rs`): javac points at one position where ECJ underlin
 
 Restricted identifiers: a type reference or declaration named `yield`, `record`, `sealed` or `permits` is `RestrictedTypeName` (`ProblemReporter.validateRestrictedKeywords`), with the Java version of the feature, and does not stop the compilation as javac's syntax error does.
 
-`ecjflow/walk.rs` checks unnecessary `else` branches and unused labels. The ECJ reporter handles `unusedWarningToken`. Check unused parameter coverage separately against `MethodScope.checkUnusedParameters` (off by default).
+`ecjflow/walk.rs` checks unnecessary `else` branches and unused labels. The ECJ reporter handles `unusedWarningToken`.
+
+Known differences: the validation of documentation comments (`invalidJavadoc`, `missingJavadocTags`, `missingJavadocComments`) is not done; ECJ infers a few creations with a generic varargs argument that javac cannot, so their type arguments are not reported as redundant; a type variable inferred from arguments and a target with opposite null annotations keeps none, where ECJ keeps those of the arguments; before Java 22, `_` as a lambda parameter silences the other reports of its unit.
 
 ## 4. Null analysis (`NullReferenceTest`, `NullAnnotationTest`)
 
