@@ -1237,20 +1237,7 @@ fn errors_in_dead_code_keep_the_classes_like_ecj() {
         assert!(run.success, "{extra:?} {}", run.text);
         let names: Vec<&String> = run.classes.keys().collect();
         assert_eq!(names, ["A$In.class", "A.class"], "{extra:?} {}", run.text);
-        let work = tempfile::tempdir().unwrap();
-        for (name, bytes) in &run.classes {
-            std::fs::write(work.path().join(name), bytes).unwrap();
-        }
-        let Some(jdk) = jdk::latest() else {
-            return;
-        };
-        let output = Command::new(jdk.home.join("bin").join("java"))
-            .arg("-cp")
-            .arg(work.path())
-            .arg("A")
-            .output()
-            .unwrap();
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "abcdefghi");
+        assert_eq!(output_of(&run, "A"), "abcdefghi");
     }
 }
 
@@ -1274,4 +1261,49 @@ fn final_variables_stay_checked_in_dead_code_like_ecj() {
     ] {
         assert!(run.text.contains(message), "{}", run.text);
     }
+}
+
+fn output_of(run: &Run, class: &str) -> String {
+    let work = tempfile::tempdir().unwrap();
+    for (name, bytes) in &run.classes {
+        std::fs::write(work.path().join(name), bytes).unwrap();
+    }
+    let jdk = jdk::latest().unwrap();
+    let output = Command::new(jdk.home.join("bin").join("java"))
+        .arg("-cp")
+        .arg(work.path())
+        .arg(class)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn long_string_constants_are_split_like_ecj() {
+    let source = r##"class A {
+  static final String A = "@";
+  static final String E = "#";
+  static String a() { return A + A; }
+  public static void main(String[] s) {
+    String e = E + E + "z";
+    System.out.print(a().length() + " " + a().hashCode() + " " + (a() == a()) + " " + e.length() + " " + e.hashCode());
+  }
+}
+"##
+    .replace('@', &"a".repeat(40_000))
+    .replace('#', &"\\u20ac\\ud83d\\ude00".repeat(7_000));
+    let Some(run) = compile_case_args(&[("A.java", &source)], &["-nowarn"]) else {
+        return;
+    };
+    assert!(run.success, "{}", run.text);
+    assert_eq!(output_of(&run, "A"), "80000 812091392 true 42001 390222202");
+    let source = source.replace(
+        "static String a()",
+        "static final String F = A + A; static String a()",
+    );
+    let Some(run) = compile_case_args(&[("A.java", &source)], &["-nowarn"]) else {
+        return;
+    };
+    assert!(!run.success);
+    assert!(run.classes.is_empty());
 }

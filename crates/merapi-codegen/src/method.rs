@@ -2651,6 +2651,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     );
                 }
             }
+            Const::String(units)
+                if self.opts.ecj && units.len() > MAX_UTF8 / 3 && encoded_len(units) > MAX_UTF8 =>
+            {
+                self.push_split_string(units)
+            }
             Const::String(units) => {
                 let i = self.pool.string_utf16(units);
                 let _ = ty;
@@ -2665,6 +2670,35 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 );
             }
         }
+    }
+
+    #[cold]
+    fn push_split_string(&mut self, units: &[u16]) {
+        self.string_builder_start();
+        let string = VT::Ref(self.string_symbol());
+        let builder = VT::Ref(self.sb_symbol());
+        let append = self.sb_append_ref(6, "(Ljava/lang/String;)Ljava/lang/StringBuilder;");
+        let mut rest = units;
+        while !rest.is_empty() {
+            let mut bytes = 0;
+            let mut end = 0;
+            while end < rest.len() && bytes < SPLIT_UTF8 {
+                bytes += encoded_len(&rest[end..=end]);
+                end += 1;
+            }
+            let (part, tail) = rest.split_at(end);
+            rest = tail;
+            let index = self.pool.string_utf16(part);
+            let wide = false;
+            self.emit(Insn::Ldc { index, wide }, 0, Some(string.clone()));
+            self.op_const(Opcode::Invokevirtual, append, 2, Some(builder.clone()));
+        }
+        let method = self.sb_to_string_ref();
+        self.op_const(Opcode::Invokevirtual, method, 1, Some(string.clone()));
+        let method = self
+            .pool
+            .method_ref("java/lang/String", "intern", "()Ljava/lang/String;");
+        self.op_const(Opcode::Invokevirtual, method, 1, Some(string));
     }
 
     #[inline]
@@ -4406,6 +4440,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 const NO_EMPTY_TABLES_SINCE: u32 = 28;
 const JOINED_BRANCH_TYPES_SINCE: u32 = 25;
 const MAX_INDY_CONCAT_ARG_SLOTS: usize = 200;
+const MAX_UTF8: usize = 65_535;
+const SPLIT_UTF8: usize = 65_532;
 const UNNAMED_VARIABLES_MAJOR: u16 = 66;
 const TAG_ARG: u16 = 1;
 const TAG_CONST: u16 = 2;
@@ -4572,4 +4608,13 @@ fn null_literal(e: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+fn encoded_len(units: &[u16]) -> usize {
+    let len = |u: &u16| match u {
+        0x01..=0x7f => 1,
+        0 | 0x80..=0x7ff => 2,
+        _ => 3,
+    };
+    units.iter().map(len).sum()
 }
