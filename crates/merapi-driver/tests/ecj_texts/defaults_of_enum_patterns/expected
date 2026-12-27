@@ -1,0 +1,28 @@
+true
+----------
+1. WARNING in Defaults.java (at line 6)
+	void constants(Color c) { switch (c) { case null -> { } case RED -> { } case BLUE -> { } } }
+	                                  ^
+The switch over the enum type Defaults.Color should have a default case
+----------
+2. WARNING in Defaults.java (at line 7)
+	void pattern(Color c) { switch (c) { case RED -> { } case Color other -> { } } }
+	                                ^
+The switch over the enum type Defaults.Color should have a default case
+----------
+3. WARNING in Defaults.java (at line 7)
+	void pattern(Color c) { switch (c) { case RED -> { } case Color other -> { } } }
+	                                                                ^^^^^
+The value of the local variable other is not used
+----------
+4. WARNING in Defaults.java (at line 8)
+	void unnamed(Color c) { switch (c) { case RED -> { } case Color _ -> { } } }
+	                                ^
+The switch over the enum type Defaults.Color should have a default case
+----------
+5. WARNING in Defaults.java (at line 12)
+	void number(int i) { switch (i) { case 1 -> { } } }
+	                             ^
+The switch statement should have a default case
+----------
+5 problems (5 warnings)

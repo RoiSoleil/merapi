@@ -1270,9 +1270,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.ecj_missing_constants(&cases, &cases_ast, class, selector.syntax(), has_default);
         }
         if !expression
-            && !unconditional
-            && !pattern_switch
             && kind != SelKind::Error
+            && match enum_class {
+                Some(_) => !has_default,
+                None => !unconditional && !pattern_switch,
+            }
             && self.cx.sources.options.ecj.missing_default
             && let Some(selector) = &selector_node
         {
