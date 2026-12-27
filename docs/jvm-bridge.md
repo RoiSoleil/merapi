@@ -598,8 +598,8 @@ objects are only created for the files with diagnostics and when `javac` compile
 (`<fork>true</fork>`, toolchains) still runs an executable. The jar also contains `merapi-api`
 and the native libraries of every platform the release was built for
 (`org/merapi/api/native/<os>-<arch>/`): the release workflow builds a single jar from the
-libraries of all its jobs, ships it in every archive and, for `v*` tags without a pre-release suffix (`v1.0.0`, not `v1.0.0-rc.1`: a Central
-release cannot be withdrawn), publishes it on Maven
+libraries of all its jobs and ships it in every archive. For a final release, a job started by hand
+on the tag uploads it to Maven
 Central as `io.github.roisoleil:merapi-maven` (sources and javadoc jars, GPG signatures, through
 the Central Portal's `central-publishing-maven-plugin`). For `latest`, platforms whose job did not
 run are listed in the release notes and missing from the jar.

@@ -185,17 +185,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          flags=""
+          flags="--draft"
           case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
           notes=.github/release-notes.md
           [ ! -f "docs/release-$GITHUB_REF_NAME.md" ] || notes="docs/release-$GITHUB_REF_NAME.md"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$flags" = --draft ] && [ "$draft" != true ]; then
+              echo "::error::$GITHUB_REF_NAME is already published: its archives are not replaced"
+              exit 1
+            fi
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
             prerelease=false
-            [ -n "$flags" ] && prerelease=true
+            [ "$flags" != --prerelease ] || prerelease=true
             gh release edit "$GITHUB_REF_NAME" --title "Merapi $GITHUB_REF_NAME" --notes-file "$notes" --prerelease="$prerelease"
           else
             gh release create "$GITHUB_REF_NAME" dist/* $flags --title "Merapi $GITHUB_REF_NAME" --notes-file "$notes"
+          fi
+          if [ "$flags" = --draft ]; then
+            echo "::notice::$GITHUB_REF_NAME is a draft: check it, then run gh release edit $GITHUB_REF_NAME --draft=false --latest"
           fi
       - if: github.ref == 'refs/heads/main'
         env:
@@ -225,7 +232,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
     env:
       CENTRAL_TOKEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
       CENTRAL_TOKEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
@@ -242,6 +249,8 @@ jobs:
             [ -n "${!name}" ] || { echo "::error::the secret for $name is missing"; exit 1; }
           done
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - run: scripts/set-version.sh --check "$GITHUB_REF_NAME"
       - uses: actions/setup-java@v5
         with:
