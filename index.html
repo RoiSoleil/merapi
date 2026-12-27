@@ -10,8 +10,8 @@
 <link rel="preload" href="assets/space.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="preload" href="assets/merapi.webp" as="image">
 <link rel="stylesheet" href="style.css?v=5">
-<script defer src="results.js?v=4"></script>
-<script defer src="app.js?v=5"></script>
+<script defer src="results.js?v=5"></script>
+<script defer src="app.js?v=6"></script>
 </head>
 <body>
 <header><div class="wrap row">
@@ -47,28 +47,28 @@
       <div class="switch" id="metrics"><button aria-pressed="true">Compilation</button><button aria-pressed="false">Full build</button><button aria-pressed="false">CPU time</button><button aria-pressed="false">Peak memory</button><button aria-pressed="false">Heap allocations</button><button aria-pressed="false">GC pauses</button></div>
     </div>
     <div class="results" aria-live="polite">
-      <div><strong id="factor">2.86×</strong><p id="caption"></p></div>
+      <div><strong id="factor">4.3×</strong><p id="caption"></p></div>
       <div class="plot">
         <div><b>Merapi</b><div class="track"><div id="bar"></div></div><b id="percent"></b></div>
         <div><b>javac</b><div class="track"><div id="baseline"></div></div><b id="javaTime">100%</b></div>
       </div>
     </div>
-    <div class="row note"><button id="choose"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5.6"/><path d="m12 12 5 5"/></svg><span id="project">Explore 992 projects</span><span>⌄</span></button><button id="clear" hidden>Reset</button><span id="method"></span><a href="https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105">View CI run ↗</a></div>
+    <div class="row note"><button id="choose"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5.6"/><path d="m12 12 5 5"/></svg><span id="project">Explore 995 projects</span><span>⌄</span></button><button id="clear" hidden>Reset</button><span id="method"></span><a href="https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/52141068671">View CI run ↗</a></div>
   </div>
-  <details><summary>How we measured performance</summary><p>We compared Merapi <a href="https://github.com/RoiSoleil/merapi/tree/f40214e1">f40214e1</a> with javac on the same projects in GitHub Actions on December 19, 2026. Each point comes from a single online build. Compilation includes Maven compiler goals and their setup. Full build includes other Maven tasks and downloads. CPU time sums work across the process tree.</p><p>The overview shows the median Merapi-to-javac time ratio, with javac set to 100%. There were 995 comparable builds and 992 with compilation timings. Of those 992, Merapi finished compilation sooner on 917 and later on 75. Search the individual results to see both. Network delays, annotation processing and differences in build output can affect the measurements.</p></details>
+  <details><summary>How we measured performance</summary><p>We compared Merapi 0.1.0 (<a href="https://github.com/RoiSoleil/merapi/tree/ceb0c28ca">ceb0c28ca</a>) with javac on the same projects in GitHub Actions, on Linux, on December 27, 2026. Each point comes from a single online build. Compilation includes Maven compiler goals and their setup. Full build includes other Maven tasks and downloads. CPU time sums work across the process tree.</p><p>The overview shows the median Merapi-to-javac time ratio, with javac set to 100%. There were 998 comparable builds and 995 with compilation timings. Of those 995, Merapi finished compilation sooner on 975 and later on 20. Search the individual results to see both. Network delays, annotation processing and differences in build output can affect the measurements.</p><p>Compilation is 4.3 times faster (median of 995 projects). Full builds are 1.36 times faster, because Maven also downloads dependencies and runs other plug-ins.</p><p>The gain depends on the size of the project. When Merapi needs at least one second, compilation is 2.74 times faster (median of 567 projects). With annotation processors or plug-ins, compilation is 2.06 times faster (median of 381 projects); without them, 6.04 times faster (612 projects).</p><p>This page used to show 2.86×. That measure counted the downloads between two Maven modules as compilation. It is corrected for both compilers.</p></details>
 </section>
 <section id="memory" class="wrap block memory">
   <div class="eyebrow"><i></i> Memory footprint</div>
   <h2>Use less memory<span>.</span> <em>Less GC.</em></h2>
-  <p class="lead">Merapi used less peak memory on 690 of 992 builds. On 299 projects it used more, and on three it matched javac. Look up your project above to see the trade-off.</p>
+  <p class="lead">Merapi used less peak memory on 817 of 995 builds. On 176 projects it used more, and on two it matched javac. Look up your project above to see the trade-off.</p>
   <div class="memory-grid">
-    <article><strong>−12.4%</strong><span>median per project</span><h3>Peak build memory</h3><p>Across 992 builds, median peak RSS was <b>1,180 MiB</b> with javac and <b>793 MiB</b> with Merapi.</p></article>
-    <article><strong>−22.7%</strong><span>javac peak &gt; 1 GiB</span><h3>Large builds</h3><p>On these <b>527 projects</b>, median peak RSS fell from <b>2,790 MiB</b> to <b>1,822 MiB</b>.</p></article>
-    <article><strong>−44.6%</strong><span>median per project</span><h3>Java heap allocations</h3><p>Estimated allocations fell on <b>848 of 987</b> builds with GC data on both sides. The medians were <b>1,012 MiB</b> and <b>563 MiB</b>.</p></article>
-    <article><strong>−40.8%</strong><span>median per project</span><h3>GC pauses</h3><p>On <b>861 of 992</b> projects the JVM spent less time paused. Median total pause time went from <b>113.2 ms</b> to <b>65.6 ms</b>.</p></article>
+    <article><strong>−20.8%</strong><span>median per project</span><h3>Peak build memory</h3><p>Across 995 builds, median peak RSS was <b>1,204 MiB</b> with javac and <b>730 MiB</b> with Merapi.</p></article>
+    <article><strong>−29.0%</strong><span>javac peak &gt; 1 GiB</span><h3>Large builds</h3><p>On these <b>543 projects</b>, median peak RSS fell from <b>2,711 MiB</b> to <b>1,596 MiB</b>.</p></article>
+    <article><strong>−49.5%</strong><span>median per project</span><h3>Java heap allocations</h3><p>Estimated allocations fell on <b>858 of 993</b> builds with GC data on both sides. The medians were <b>1,035 MiB</b> and <b>548 MiB</b>.</p></article>
+    <article><strong>−41.1%</strong><span>median per project</span><h3>GC pauses</h3><p>On <b>816 of 995</b> projects the JVM spent less time paused. Median total pause time went from <b>112.8 ms</b> to <b>68.3 ms</b>.</p></article>
   </div>
   <p class="memory-note">Peak memory includes native code and the JVM. Java heap estimates exclude Rust allocations. For capacity planning, compare peak memory first.</p>
-  <details><summary>How we measured memory</summary><p>Each project used the same JDK for both compilers (21, 25 or 27). Peak RSS comes from <code>/usr/bin/time</code>. We estimated Java heap allocations from heap growth between garbage collections, excluding five builds with no observed Merapi collections. GC logs miss allocations after the last collection. Percentages are medians of per-project changes, not changes between the two absolute medians. <a href="https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105">View CI run ↗</a></p></details>
+  <details><summary>How we measured memory</summary><p>Each project used the same JDK for both compilers (21, 25 or 27). Peak RSS comes from <code>/usr/bin/time</code>. We estimated Java heap allocations from heap growth between garbage collections, excluding two builds with no observed Merapi collections. GC logs miss allocations after the last collection. Percentages are medians of per-project changes, not changes between the two absolute medians. <a href="https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/52141068671">View CI run ↗</a></p></details>
 </section>
 <section id="tooling" class="wrap block">
   <div class="eyebrow"><i></i> Compatibility</div>

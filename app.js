@@ -2,12 +2,12 @@ const $ = selector => document.querySelector(selector);
 let metric = 0, tool = 0, project = '';
 const number = n => n.toLocaleString('en-US', {maximumFractionDigits:2});
 const METRICS = [
-  {index:0, median:35.026, n:992, unit:' s', percent:false, label:'faster compilation', more:'longer compilation'},
-  {index:1, median:76.41, n:995, unit:' s', percent:false, label:'faster full builds', more:'longer full build'},
-  {index:2, median:64.40, n:995, unit:' s', percent:true, label:'less CPU time', more:'more CPU time'},
-  {index:7, median:87.597, n:992, unit:' MiB', percent:true, label:'less peak memory', more:'more peak memory'},
-  {index:8, median:55.375, n:987, unit:' MiB', percent:true, label:'less heap allocated', more:'more heap allocated'},
-  {index:10, median:59.159, n:992, unit:' ms', percent:true, label:'shorter GC pauses', more:'longer GC pauses'}
+  {index:0, median:23.232, n:995, unit:' s', percent:false, label:'faster compilation', more:'longer compilation'},
+  {index:1, median:73.457, n:998, unit:' s', percent:false, label:'faster full builds', more:'longer full build'},
+  {index:2, median:61.976, n:998, unit:' s', percent:true, label:'less CPU time', more:'more CPU time'},
+  {index:7, median:79.167, n:995, unit:' MiB', percent:true, label:'less peak memory', more:'more peak memory'},
+  {index:8, median:50.463, n:993, unit:' MiB', percent:true, label:'less heap allocated', more:'more heap allocated'},
+  {index:10, median:58.934, n:995, unit:' ms', percent:true, label:'shorter GC pauses', more:'longer GC pauses'}
 ];
 const pair = (row, m) => row ? row[METRICS[m].index] : [100, METRICS[m].median];
 function benchmark() {
@@ -25,9 +25,9 @@ function benchmark() {
   $('#baseline').style.width = Math.min(100,100/ratio)+'%';
   $('#percent').textContent = number(merapi)+unit;
   $('#javaTime').textContent = number(java)+unit;
-  $('#project').textContent = project || 'Explore 992 projects';
+  $('#project').textContent = project || 'Explore 995 projects';
   $('#clear').hidden = !row;
-  $('#method').textContent = row ? [row[3]===row[4] ? `${number(row[3])} classes` : `Classes: ${row[3]} javac / ${row[4]} Merapi`,row[5]?'Download delays detected':'',!row[6]?'Build inputs or outputs differ':''].filter(Boolean).join(' · ') : (metric === 3 || metric === 4 ? `Median relative memory · ${meta.n} projects` : `Median relative time · ${meta.n} projects`) + ' · Dec 19, 2026';
+  $('#method').textContent = row ? [row[3]===row[4] ? `${number(row[3])} classes` : `Classes: ${row[3]} javac / ${row[4]} Merapi`,row[5]?'Download delays detected':'',!row[6]?'Build inputs or outputs differ':''].filter(Boolean).join(' · ') : `${metric === 0 ? 'Compiler only, full build 1.36× · ' : ''}Median of ${meta.n} projects · Merapi 0.1.0 · Dec 27, 2026`;
   if (!values) {
     $('#factor').textContent = 'N/A';
     $('#caption').textContent = 'No Merapi GC recorded';
