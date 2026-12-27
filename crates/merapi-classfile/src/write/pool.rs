@@ -339,6 +339,11 @@ impl ConstantPoolBuilder {
         self.overflow
     }
 
+    pub fn string_constant(&mut self, units: &[u16], javac: bool) -> u16 {
+        self.too_long |= javac && units.len() >= 0xFFFF;
+        self.string_utf16(units)
+    }
+
     #[inline]
     pub fn has_too_long_utf8(&self) -> bool {
         self.too_long

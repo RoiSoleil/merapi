@@ -588,7 +588,7 @@ fn generate_class(
             (Const::Long(v), _) => cb.pool.long(*v),
             (Const::Float(v), _) => cb.pool.float(*v),
             (Const::Double(v), _) => cb.pool.double(*v),
-            (Const::String(s), _) => cb.pool.string_utf16(s),
+            (Const::String(s), _) => cb.pool.string_constant(s, !opts.ecj),
         });
         let fb = cb.add_field(
             access(f.flags, 0x58DF),

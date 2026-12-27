@@ -2657,7 +2657,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.push_split_string(units)
             }
             Const::String(units) => {
-                let i = self.pool.string_utf16(units);
+                let i = self.pool.string_constant(units, !self.opts.ecj);
                 let _ = ty;
                 let vt = VT::Ref(self.string_symbol());
                 self.emit(

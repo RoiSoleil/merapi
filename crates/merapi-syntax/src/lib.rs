@@ -161,6 +161,9 @@ fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
     if !options.ecj {
         lexed.expose_unclosed_comment();
     }
+    if matches!(options.javac, 1..26) && !options.ecj && lexed.has_errors() {
+        lexed.end_at_eoi();
+    }
     let input = parser::Input::new(&lexed);
     let (events, parse_errors, implicit_class) = {
         let mut p = parser::Parser::new(&input, &lexed);

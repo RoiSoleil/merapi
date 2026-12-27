@@ -108,6 +108,28 @@ impl<'a> Lexed<'a> {
         }
     }
 
+    #[cold]
+    pub(crate) fn end_at_eoi(&mut self) {
+        let end = |c: char| c.is_whitespace() || c == EOI as char;
+        let at = self.errors.iter().find(|e| {
+            let rest = &self.text[usize::from(e.range.start())..];
+            e.key == messages::ILLEGAL_CHAR && rest.as_bytes()[0] == EOI && rest.chars().all(end)
+        });
+        let Some(at) = at.map(|e| e.range.start()) else {
+            return;
+        };
+        self.errors.retain(|e| e.range.start() < at);
+        for token in &mut self.tokens {
+            if token.0 >= at.into() {
+                *token = (token.0, WHITESPACE, EOF);
+            }
+        }
+    }
+
+    pub(crate) fn has_errors(&self) -> bool {
+        !self.errors.is_empty()
+    }
+
     pub(crate) fn raw_tokens(&self) -> &[(u32, SyntaxKind, SyntaxKind)] {
         &self.tokens
     }

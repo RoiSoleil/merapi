@@ -413,3 +413,56 @@ fn methods_take_at_most_255_words_of_parameters() {
         }
     }
 }
+
+#[test]
+fn a_file_may_end_with_a_control_z_and_a_new_line() {
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 17) {
+        for (end, accepted) in [("\u{1a}", true), ("\n\u{1a}\n", jdk.feature < 26)] {
+            let work = tempfile::tempdir().unwrap();
+            let source = format!("class Main {{ }}{end}");
+            std::fs::write(work.path().join("Main.java"), source).unwrap();
+            let program = env!("CARGO_BIN_EXE_merapi");
+            for (program, mode) in [(jdk.javac(), None), (program.into(), Some("--mode=javac"))] {
+                let output = Command::new(program)
+                    .current_dir(work.path())
+                    .env("JAVA_HOME", &jdk.home)
+                    .args(mode)
+                    .args(["-d", ".", "Main.java"])
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    output.status.success(),
+                    accepted,
+                    "{} {output:?}",
+                    jdk.feature
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn constants_are_shorter_than_65535_characters() {
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 17) {
+        for body in ["static final String S = #;", "String m() { return #; }"] {
+            for (length, accepted) in [(65534, true), (65535, false)] {
+                let work = tempfile::tempdir().unwrap();
+                let constant = format!("\"{}\"", "a".repeat(length));
+                let source = format!("class Main {{ {} }}", body.replace('#', &constant));
+                std::fs::write(work.path().join("Main.java"), source).unwrap();
+                let program = env!("CARGO_BIN_EXE_merapi");
+                for (program, mode) in [(jdk.javac(), None), (program.into(), Some("--mode=javac"))]
+                {
+                    let output = Command::new(program)
+                        .current_dir(work.path())
+                        .env("JAVA_HOME", &jdk.home)
+                        .args(mode)
+                        .args(["-d", ".", "Main.java"])
+                        .output()
+                        .unwrap();
+                    assert_eq!(output.status.success(), accepted, "{body} {length}");
+                }
+            }
+        }
+    }
+}
