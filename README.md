@@ -26,9 +26,14 @@ Merapi is a Java compiler written in Rust that aims to be a drop-in replacement 
 
 ### Performance on real projects
 
-In the [December 19, 2026 CI run](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105), Merapi (`f40214e1`) compiled faster than `javac` on 917 of 992 projects with comparable compilation timings. The median per-project speedup was **2.86× for compilation** and **1.31× for the full build** (995 build pairs). Peak RSS was 12.4% lower at the median across the 992 projects.
+Merapi compiles **4.3 times faster** than `javac` (median of 995 projects). Full builds are **1.36 times faster** (median of 998 projects), because Maven also downloads dependencies and runs other plug-ins. Source: [CI run of December 27, 2026](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/52141068671) on Linux, Merapi 0.1.0 (`ceb0c28ca`).
 
-Each project used the same JDK for both compilers. Of 999 projects attempted, 996 built successfully with both. Build success does not establish equivalence: 53 of the 992 timed pairs produced different class counts. Compare these online builds separately from the [warm and cold module benchmarks](PLAN.md#warm-javac-benchmark-2026-12-02).
+- The gain depends on the size of the project. When Merapi needs at least one second, it is 2.74 times faster (median of 567 projects).
+- With annotation processors or plug-ins, compilation is 2.06 times faster (median of 381 projects). Without them, it is 6.04 times faster (612 projects).
+- Merapi compiled faster than `javac` on 975 of the 995 projects. Its peak memory was 20.8% lower at the median.
+- These figures replace an earlier one, 2.86 times. That measure counted the downloads between two Maven modules as compilation, for both compilers.
+
+Each project used the same JDK for both compilers, and all 999 projects built with both. This does not prove that the class files are equivalent: 48 projects had different numbers of classes. These online builds are not comparable with the [warm and cold module benchmarks](PLAN.md#warm-javac-benchmark-2026-12-02).
 
 ## Requirements
 
@@ -146,7 +151,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 - **Options and warnings.** Native compilation accepts `-Xdoclint` and `-verbose` without running doclint or printing the verbose trace. Legacy boot class path and extension directory options do not change native lookup. Coverage of `-Xlint:classfile`, `module` and `preview` is partial. See the [option table](docs/javac-options.md).
 - **Class lookup and diagnostics.** A nested class named using its binary name (`Outer$Inner`) can resolve in Merapi where `javac` rejects it depending on class loading order. Use `Outer.Inner` in source. Cyclic inheritance can also produce fewer follow-up errors. See [the M7 examples](PLAN.md#milestone-results).
-- **Annotation processing.** If the initial processor probe falls back to the full host after `init()`, initialization can run twice, repeating side effects. Processing also reduces typical speedups: the median compilation speedup was 1.59× with the Java host and 4.66× without it in the run above. See [how the probe works](docs/jvm-bridge.md#compilations-no-processor-claims).
+- **Annotation processing.** If the initial processor probe falls back to the full host after `init()`, initialization can run twice, repeating side effects. Processing also reduces typical speedups: in the run above, compilation is 2.06 times faster with annotation processors or plug-ins, and 6.04 times faster without them (medians). See [how the probe works](docs/jvm-bridge.md#compilations-no-processor-claims).
 - **Compiler API.** Some `javax.tools` requests, including custom file managers and processor instances supplied via `setProcessors`, run through the JDK compiler. See [API fallback rules](docs/jvm-bridge.md#7-javaxtools).
 - **ECJ mode.** This mode is supported, with written limits. Its reference is ECJ 3.47.100. A call with explicit type arguments, such as `C.<Integer>m(1)`, can select another method than with ECJ, without an error. A few calls with raw types get another verdict, the class files follow `javac`, and the messages for a file with syntax errors often differ from those of ECJ. See [ECJ compatibility](docs/ecj-mode.md).
 
