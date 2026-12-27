@@ -27,16 +27,19 @@ struct ReadSet {
     noted: AtomicU64,
 }
 
-struct Entry<V> {
-    value: V,
-    reads: Option<Reads>,
+struct Entries<K, V> {
+    values: FxHashMap<K, V>,
+    reads: FxHashMap<K, Reads>,
 }
 
-pub struct ReadCache<K, V>(RwLock<FxHashMap<K, Entry<V>>>);
+pub struct ReadCache<K, V>(RwLock<Entries<K, V>>);
 
 impl<K, V> Default for ReadCache<K, V> {
     fn default() -> ReadCache<K, V> {
-        ReadCache(RwLock::new(FxHashMap::default()))
+        ReadCache(RwLock::new(Entries {
+            values: FxHashMap::default(),
+            reads: FxHashMap::default(),
+        }))
     }
 }
 
@@ -191,7 +194,7 @@ impl Model {
     }
 }
 
-impl<K: Eq + Hash, V: Clone> ReadCache<K, V> {
+impl<K: Clone + Eq + Hash, V: Clone> ReadCache<K, V> {
     #[inline]
     pub fn get(&self, model: &Model, key: &K) -> Option<V> {
         self.get_with(model, key, V::clone)
@@ -200,12 +203,12 @@ impl<K: Eq + Hash, V: Clone> ReadCache<K, V> {
     #[inline]
     pub fn get_with<R>(&self, model: &Model, key: &K, take: impl FnOnce(&V) -> R) -> Option<R> {
         let entries = self.0.read();
-        let entry = entries.get(key)?;
+        let value = entries.values.get(key)?;
         if !model.completion_reads_tracked() {
-            return Some(take(&entry.value));
+            return Some(take(value));
         }
-        let reads = &entry.reads.as_ref()?.0;
-        let value = take(&entry.value);
+        let reads = &entries.reads.get(key)?.0;
+        let value = take(value);
         let Some(reads) = reads else {
             return Some(value);
         };
@@ -233,7 +236,11 @@ impl<K: Eq + Hash, V: Clone> ReadCache<K, V> {
     }
 
     pub fn insert(&self, key: K, value: V, reads: Option<Reads>) {
-        self.0.write().insert(key, Entry { value, reads });
+        let mut entries = self.0.write();
+        if let Some(reads) = reads {
+            entries.reads.insert(key.clone(), reads);
+        }
+        entries.values.insert(key, value);
     }
 }
 
