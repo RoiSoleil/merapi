@@ -2873,11 +2873,43 @@ fn restore_jars(snapshot: &[(PathBuf, Vec<u8>)]) {
     }
 }
 
+struct ClassFiles {
+    package: PathBuf,
+    files: Vec<(PathBuf, Vec<u8>, std::time::SystemTime)>,
+}
+
+impl ClassFiles {
+    fn snapshot(package: PathBuf) -> ClassFiles {
+        let entries = std::fs::read_dir(&package).unwrap();
+        let mut files: Vec<_> = entries
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let bytes = std::fs::read(&path).unwrap();
+                let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+                (path, bytes, modified)
+            })
+            .collect();
+        files.sort();
+        ClassFiles { package, files }
+    }
+
+    fn restore(&self) {
+        std::fs::remove_dir_all(&self.package).unwrap();
+        std::fs::create_dir(&self.package).unwrap();
+        for (path, bytes, modified) in &self.files {
+            let mut file = std::fs::File::create_new(path).unwrap();
+            std::io::Write::write_all(&mut file, bytes).unwrap();
+            file.set_modified(*modified).unwrap();
+        }
+    }
+}
+
 struct Probe<'a> {
     root: &'a Path,
     jdk: &'a merapi_testkit::Jdk,
     classes: &'a Path,
     jars: &'a [(PathBuf, Vec<u8>)],
+    listed: &'a ClassFiles,
 }
 
 fn probe_file_manager(
@@ -2892,6 +2924,7 @@ fn probe_file_manager(
     let classes = probe.classes;
     let jars = probe.jars;
     restore_jars(jars);
+    probe.listed.restore();
     let source = root.join("src/p/Plain.java");
     let javac_out = root.join(format!("javac-{label}.txt"));
     if let Some((from, to)) = reset {
@@ -2929,6 +2962,7 @@ fn probe_file_manager(
     let mut merapi_outputs = Vec::new();
     for jobs in ["--jobs=1", "--jobs=4"] {
         restore_jars(jars);
+        probe.listed.restore();
         if let Some((from, to)) = reset {
             std::fs::copy(from, to).unwrap();
         }
@@ -3078,11 +3112,13 @@ fn host_file_manager_matches_javac_objects_order_and_changes() {
         &[("dep/NewType.class", &class_b), ("dep/A.class", &class_a)],
     );
     let jars = snapshot_jars(root);
+    let listed = ClassFiles::snapshot(classes.join("dep"));
     let probe = Probe {
         root,
         jdk: &jdk,
         classes: &tools,
         jars: &jars,
+        listed: &listed,
     };
     let source_path = join_class_path(&[classes.as_path(), source_jar.as_path()]);
     probe_file_manager(
