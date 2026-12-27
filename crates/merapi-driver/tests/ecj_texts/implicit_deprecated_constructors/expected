@@ -1,0 +1,68 @@
+false
+----------
+1. WARNING in Implicit.java (at line 2)
+	class Dd extends Implicit { int x; }
+	      ^^
+The constructor Implicit() is deprecated
+----------
+2. WARNING in Implicit.java (at line 3)
+	class De extends
+	      ^^
+The constructor Implicit() is deprecated
+----------
+3. WARNING in Implicit.java (at line 5)
+	class Df extends Implicit { Df() { } Df(int a) { super(); } Df(long a) { this(); } Df(char c) { super(1); } }
+	                            ^^^^
+The constructor Implicit() is deprecated
+----------
+4. WARNING in Implicit.java (at line 5)
+	class Df extends Implicit { Df() { } Df(int a) { super(); } Df(long a) { this(); } Df(char c) { super(1); } }
+	                                                 ^^^^^^^^
+The constructor Implicit() is deprecated
+----------
+5. WARNING in Implicit.java (at line 5)
+	class Df extends Implicit { Df() { } Df(int a) { super(); } Df(long a) { this(); } Df(char c) { super(1); } }
+	                                                                                                ^^^^^^^^^
+The constructor Implicit(int) is deprecated
+----------
+6. WARNING in Implicit.java (at line 6)
+	/** d */ @SuppressWarnings("x") public final class Dg extends Implicit { Object o = new Implicit() { }; Object p = new Implicit(1) { int z; }; static class Dh extends Implicit { } enum Di { A, B(1) { }; @Deprecated Di() { } @Deprecated Di(int x) { } } }
+	                           ^^^
+Unsupported @SuppressWarnings("x")
+----------
+7. ERROR in Implicit.java (at line 6)
+	/** d */ @SuppressWarnings("x") public final class Dg extends Implicit { Object o = new Implicit() { }; Object p = new Implicit(1) { int z; }; static class Dh extends Implicit { } enum Di { A, B(1) { }; @Deprecated Di() { } @Deprecated Di(int x) { } } }
+	                                                   ^^
+The public type Dg must be defined in its own file
+----------
+8. WARNING in Implicit.java (at line 6)
+	/** d */ @SuppressWarnings("x") public final class Dg extends Implicit { Object o = new Implicit() { }; Object p = new Implicit(1) { int z; }; static class Dh extends Implicit { } enum Di { A, B(1) { }; @Deprecated Di() { } @Deprecated Di(int x) { } } }
+	                                                   ^^
+The constructor Implicit() is deprecated
+----------
+9. WARNING in Implicit.java (at line 6)
+	/** d */ @SuppressWarnings("x") public final class Dg extends Implicit { Object o = new Implicit() { }; Object p = new Implicit(1) { int z; }; static class Dh extends Implicit { } enum Di { A, B(1) { }; @Deprecated Di() { } @Deprecated Di(int x) { } } }
+	                                                                                        ^^^^^^^^
+The constructor Implicit() is deprecated
+----------
+10. WARNING in Implicit.java (at line 6)
+	/** d */ @SuppressWarnings("x") public final class Dg extends Implicit { Object o = new Implicit() { }; Object p = new Implicit(1) { int z; }; static class Dh extends Implicit { } enum Di { A, B(1) { }; @Deprecated Di() { } @Deprecated Di(int x) { } } }
+	                                                                                        ^^^^^^^^^^
+The constructor Implicit() is deprecated
+----------
+11. WARNING in Implicit.java (at line 6)
+	/** d */ @SuppressWarnings("x") public final class Dg extends Implicit { Object o = new Implicit() { }; Object p = new Implicit(1) { int z; }; static class Dh extends Implicit { } enum Di { A, B(1) { }; @Deprecated Di() { } @Deprecated Di(int x) { } } }
+	                                                                                                                       ^^^^^^^^
+The constructor Implicit(int) is deprecated
+----------
+12. WARNING in Implicit.java (at line 6)
+	/** d */ @SuppressWarnings("x") public final class Dg extends Implicit { Object o = new Implicit() { }; Object p = new Implicit(1) { int z; }; static class Dh extends Implicit { } enum Di { A, B(1) { }; @Deprecated Di() { } @Deprecated Di(int x) { } } }
+	                                                                                                                       ^^^^^^^^^^^
+The constructor Implicit(int) is deprecated
+----------
+13. WARNING in Implicit.java (at line 6)
+	/** d */ @SuppressWarnings("x") public final class Dg extends Implicit { Object o = new Implicit() { }; Object p = new Implicit(1) { int z; }; static class Dh extends Implicit { } enum Di { A, B(1) { }; @Deprecated Di() { } @Deprecated Di(int x) { } } }
+	                                                                                                                                                            ^^
+The constructor Implicit() is deprecated
+----------
+13 problems (1 error, 12 warnings)

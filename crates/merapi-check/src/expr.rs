@@ -8417,7 +8417,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             )
                         });
                         let made = made.filter(|_| warned);
-                        let whole = warned.then_some(at.range);
+                        let whole = warned.then(|| self.ecj_implicit_range(at).unwrap_or(at.range));
                         let ranges = made.map_or([whole, None], |made| {
                             crate::ecj_deprecation::created_ranges(&made)
                         });

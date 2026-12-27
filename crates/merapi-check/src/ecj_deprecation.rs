@@ -683,6 +683,26 @@ impl Attr<'_, '_> {
         constant_name(&constant).filter(|_| constant.kind() == ENUM_CONSTANT)
     }
 
+    pub(crate) fn ecj_implicit_range(&self, at: Span) -> Option<TextRange> {
+        let node = self.cx.sources.class_node(self.cx.index)?;
+        let root = node.ancestors().last()?;
+        let token = root.token_at_offset(at.range.start()).right_biased()?;
+        for n in token.parent_ancestors() {
+            match n.kind() {
+                CONSTRUCTOR_DECL => {
+                    let member = ast::Member::cast(n)?;
+                    return crate::check::ecj_member_header_range(&member);
+                }
+                ENUM_CONSTANT | CLASS_BODY => return None,
+                kind if crate::enter::class_decl_kind(kind) => {
+                    return crate::check::ecj_type_name_range(&n);
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
     pub(crate) fn ecj_restricted_cand(
         &mut self,
         cand: &Cand,
