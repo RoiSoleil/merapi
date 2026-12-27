@@ -165,6 +165,7 @@ jobs:
           done
           jar=$(ls java/merapi-maven/target/merapi-maven-*.jar | grep -v -e sources -e javadoc)
           mkdir -p repack
+          shopt -s nullglob
           for archive in dist/*.tar.gz; do
             name=$(basename "$archive" .tar.gz)
             tar -xzf "$archive" -C repack
@@ -178,6 +179,7 @@ jobs:
             rm "$archive"
             (cd repack && zip -qr "../$archive" "$name")
           done
+          shopt -u nullglob
           (cd dist && sha256sum merapi-* > SHA256SUMS && cat SHA256SUMS)
       - if: startsWith(github.ref, 'refs/tags/')
         env:
