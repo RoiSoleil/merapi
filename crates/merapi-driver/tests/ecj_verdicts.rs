@@ -13941,3 +13941,118 @@ fn bodies_of_enum_constants_stay_out_of_the_enclosing_method_like_ecj() {
         assert_eq!(found, expected, "{} {text}", jdk.feature);
     }
 }
+
+#[test]
+fn bodies_of_local_enum_constants_are_analysed_like_ecj() {
+    let source = r#"class C {
+  void a() { enum E { A { void f() { String s = null; s.length(); } }, B(1) { { String s = null; s.length(); } }; E(int... k) { } } }
+  void b() { enum E { A { int f() { if (true) return 1; else return 2; } } } }
+  void c() { enum E { A { void f() throws Exception { java.io.FileReader r = new java.io.FileReader("x"); r.read(); } } } }
+  void d() { enum E { A { boolean f(Object o) { Object p = o; return p == p; } } } }
+  Object e = new Object() { enum E { A { enum F { B { void f() { String s = null; s.length(); } } } } } };
+  Runnable f = () -> { enum E { A { Object g = ((Object) null).hashCode(); void f() { String s = null; s.length(); } } } };
+  enum G { A { void f() { String s = null; s.length(); } } }
+}
+"#;
+    let expected = [
+        (2, 16, "The type E is never used locally"),
+        (
+            2,
+            29,
+            "The method f() from the type new E(){} is never used locally",
+        ),
+        (
+            2,
+            52,
+            "Null pointer access: The variable s can only be null at this location",
+        ),
+        (
+            2,
+            95,
+            "Null pointer access: The variable s can only be null at this location",
+        ),
+        (3, 16, "The type E is never used locally"),
+        (
+            3,
+            28,
+            "The method f() from the type new E(){} is never used locally",
+        ),
+        (3, 59, "Dead code"),
+        (4, 16, "The type E is never used locally"),
+        (
+            4,
+            29,
+            "The method f() from the type new E(){} is never used locally",
+        ),
+        (4, 71, "Resource leak: 'r' is never closed"),
+        (5, 16, "The type E is never used locally"),
+        (
+            5,
+            32,
+            "The method f(Object) from the type new E(){} is never used locally",
+        ),
+        (5, 67, "Comparing identical expressions"),
+        (6, 31, "The type new Object(){}.E is never used locally"),
+        (
+            6,
+            44,
+            "The type new new Object(){}.E(){}.F is never used locally",
+        ),
+        (
+            6,
+            57,
+            "The method f() from the type new new new Object(){}.E(){}.F(){} is never used locally",
+        ),
+        (
+            6,
+            80,
+            "Null pointer access: The variable s can only be null at this location",
+        ),
+        (7, 26, "The type E is never used locally"),
+        (7, 41, "The value of the field new E(){}.g is not used"),
+        (
+            7,
+            78,
+            "The method f() from the type new E(){} is never used locally",
+        ),
+        (
+            7,
+            101,
+            "Null pointer access: The variable s can only be null at this location",
+        ),
+        (
+            8,
+            18,
+            "The method f() from the type new C.G(){} is never used locally",
+        ),
+        (
+            8,
+            41,
+            "Null pointer access: The variable s can only be null at this location",
+        ),
+    ];
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        fs::write(work.path().join("C.java"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .args(["--mode=ecj", "-21", "-proc:none", "-cp", ".", "-d", "none"])
+            .args(["-warn:+null,resource,compareIdentical", "C.java"])
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let found: Vec<(usize, usize, &str)> = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                let (_, line) = l.split_once(" (at line ")?;
+                let marks = lines.get(i + 2)?.trim_start_matches('\t');
+                let line = line.trim_end_matches(')').parse().ok()?;
+                Some((line, marks.find('^')?, *lines.get(i + 3)?))
+            })
+            .collect();
+        assert_eq!(found, expected, "{} {text}", jdk.feature);
+    }
+}

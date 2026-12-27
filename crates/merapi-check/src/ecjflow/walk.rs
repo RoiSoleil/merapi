@@ -343,6 +343,11 @@ impl<'a> Walker<'a> {
                             self.children(&n, flow);
                             self.rl_pop_scope(scope);
                         }
+                        let mut bodies = child.children().filter(|n| n.kind() == CLASS_BODY);
+                        if let Some(body) = bodies.next().filter(|_| self.outer.is_some()) {
+                            let flow = self.member_root();
+                            self.local_type(&body, &flow);
+                        }
                     }
                 }
                 _ => self.members(root, &child, tainted),
