@@ -13433,3 +13433,21 @@ fn bodies_in_dead_code_stay_checked_like_ecj() {
         &[(4, undefined), (6, undefined)],
     );
 }
+
+#[test]
+fn final_assignments_in_a_single_pass_do_loop_like_ecj() {
+    let assigned = "The final local variable x may already have been assigned";
+    check(
+        r#"class C {
+  static void a(boolean b) { final int x; do { x = 2; if (b) break; } while (false); }
+  static void b(boolean b) { final int x; do { if (b) continue; x = 2; } while (b && false); }
+  static void c(boolean b) { final int x; do { x = 2; } while (b & false); }
+  static void d(boolean b) { final int x; for (;;) { do { x = 2; } while (b ? false : !true); break; } }
+  static void e(boolean b) { int x; do { x = 2; Runnable r = () -> System.out.print(x); } while (b & false); }
+  static void f(boolean b) { final int x; do { x = 2; if (b) break; } while (b); }
+  static void g(boolean b) { final int x; while (b) { do { x = 2; if (b) break; } while (false); } }
+}
+"#,
+        &[(7, assigned), (8, assigned)],
+    );
+}

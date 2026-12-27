@@ -1113,6 +1113,7 @@ impl<'u> Assign<'u> {
                 self.resolve(Jump::Break(*target), saved);
             }
             StmtKind::DoWhile { target, body, cond } => {
+                let once = self.ecj && optimized_bool(cond) == Some(false);
                 let saved = std::mem::take(&mut self.pending);
                 let prev_kind = self.flow_kind;
                 let prev_floor = self.loop_floor;
@@ -1133,12 +1134,15 @@ impl<'u> Assign<'u> {
                     self.stmt(body);
                     self.resolve_continues(*target);
                     self.scan_cond(cond);
-                    self.complain_final();
+                    if !once {
+                        self.complain_final();
+                    }
                     if self.flow_kind == FlowKind::Normal {
                         inits_skip = self.f_inits.clone();
                         uninits_skip = self.f_uninits.clone();
                     }
-                    if self.errors() != prev_errors
+                    if once
+                        || self.errors() != prev_errors
                         || self.flow_kind == FlowKind::SpeculativeLoop
                         || uninits_entry
                             .clone()
@@ -1773,4 +1777,46 @@ pub fn assign(
         a.capture_events,
         a.resource_scans,
     )
+}
+
+fn optimized_bool(e: &Expr) -> Option<bool> {
+    if let Some(value) = e.constant.as_ref().and_then(Const::as_bool) {
+        return Some(value);
+    }
+    let (and, a, b) = match &e.kind {
+        ExprKind::Not(x) => return optimized_bool(x).map(|v| !v),
+        ExprKind::Conditional {
+            cond,
+            then,
+            otherwise,
+            ..
+        } => {
+            let (t, f) = (optimized_bool(then), optimized_bool(otherwise));
+            return match optimized_bool(cond) {
+                Some(true) => t,
+                Some(false) => f,
+                None => t.filter(|_| t == f),
+            };
+        }
+        ExprKind::CondAnd(a, b) => (true, a, b),
+        ExprKind::CondOr(a, b) => (false, a, b),
+        ExprKind::Binary {
+            op: BinaryOp::And,
+            lhs,
+            rhs,
+            ..
+        } => (true, lhs, rhs),
+        ExprKind::Binary {
+            op: BinaryOp::Or,
+            lhs,
+            rhs,
+            ..
+        } => (false, lhs, rhs),
+        _ => return None,
+    };
+    match (optimized_bool(a), optimized_bool(b)) {
+        (Some(v), _) | (_, Some(v)) if v != and => Some(v),
+        (Some(_), right) => right,
+        (None, _) => None,
+    }
 }
