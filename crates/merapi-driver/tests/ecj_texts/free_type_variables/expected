@@ -1,0 +1,269 @@
+false
+----------
+1. WARNING in Inferred.java (at line 2)
+	class Inferred {
+	      ^^^^^^^^
+A default nullness annotation has not been specified for the type Inferred
+----------
+2. WARNING in Inferred.java (at line 7)
+	@NonNull String v = w;
+	                ^
+The value of the local variable v is not used
+----------
+3. INFO in Inferred.java (at line 7)
+	@NonNull String v = w;
+	                    ^
+Null type mismatch: required '@NonNull String' but the provided value is inferred as @Nullable
+----------
+4. INFO in Inferred.java (at line 8)
+	return z == null ? w : z;
+	                   ^
+Null type mismatch: required '@NonNull String' but the provided value is inferred as @Nullable
+----------
+5. INFO in Inferred.java (at line 13)
+	take(w);
+	     ^
+Null type mismatch: required '@NonNull String' but the provided value is inferred as @Nullable
+----------
+6. INFO in Inferred.java (at line 14)
+	return w;
+	       ^
+Null type mismatch: required '@NonNull String' but the provided value is inferred as @Nullable
+----------
+7. INFO in Inferred.java (at line 17)
+	void lo(boolean b) { String w = ""; while (b) { take(w); if (b) w = null; } @NonNull String u; u = w; }
+	                                                     ^
+Null type mismatch: required '@NonNull String' but the provided value is inferred as @Nullable
+----------
+8. WARNING in Inferred.java (at line 17)
+	void lo(boolean b) { String w = ""; while (b) { take(w); if (b) w = null; } @NonNull String u; u = w; }
+	                                                                                            ^
+The value of the local variable u is not used
+----------
+9. INFO in Inferred.java (at line 17)
+	void lo(boolean b) { String w = ""; while (b) { take(w); if (b) w = null; } @NonNull String u; u = w; }
+	                                                                                                   ^
+Null type mismatch: required '@NonNull String' but the provided value is inferred as @Nullable
+----------
+10. ERROR in Inferred.java (at line 18)
+	@NonNull String f = b() ? "" : null; boolean b() { return true; }
+	                               ^^^^
+Null type mismatch: required '@NonNull String' but the provided value is null
+----------
+11. INFO in Inferred.java (at line 19)
+	@NonNull Object g(boolean b) { Object o = b ? null : "x"; return o; }
+	                                                                 ^
+Null type mismatch: required '@NonNull Object' but the provided value is inferred as @Nullable
+----------
+12. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	      ^^^^
+A default nullness annotation has not been specified for the type Free<T>
+----------
+13. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                         ^^^^
+Null type mismatch (type annotations): 'null' is not compatible to the free type variable 'T'
+----------
+14. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                               ^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+15. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                             ^^^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+16. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                             ^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+17. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                ^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+18. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                                              ^
+The value of the local variable o is not used
+----------
+19. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                                                                ^
+The value of the local variable u is not used
+----------
+20. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                                                                                     ^^^
+Null type safety: required '@NonNull' but this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+21. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                                                                                                ^
+Null type safety: required '@NonNull' but this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+22. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                                                                                                      ^
+The value of the local variable z is not used
+----------
+23. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                                                                                                          ^^^^
+Null type mismatch (type annotations): 'null' is not compatible to the free type variable 'T'
+----------
+24. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                                                                                                                                                  ^^^^
+Null type mismatch (type annotations): 'null' is not compatible to the free type variable 'T'
+----------
+25. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                                                                                                                                                          ^^^^
+Null type mismatch (type annotations): 'null' is not compatible to the free type variable 'T'
+----------
+26. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                                                                                                                                                                               ^^^^
+Null type mismatch (type annotations): 'null' is not compatible to the free type variable 'T'
+----------
+27. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                                                                                                                                                                                                ^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+28. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                                                                                                                                                                                                                                  ^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+29. WARNING in Inferred.java (at line 21)
+	class Free<T> { T f; T g; T m() { return null; } void n(T t) { t.hashCode(); m().hashCode(); f.hashCode(); this.f.hashCode(); @NonNull Object o = t; @NonNull T u = t; take(t); take(m()); take(f); T z = null; z = t; T w = t; w.toString(); f = null; n(null); g = b() ? t : null; T a = m(); a.hashCode(); Free<T> c = this; c.f.hashCode(); c.m().hashCode(); }
+	                                                                                                                                                                                                                                                                                                                                                ^^^^^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+30. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	^^^^^^
+The field g may not have been initialized, whereas its type 'T' is a free type variable that may represent a '@NonNull' type
+----------
+31. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	             ^^^^
+Null type mismatch (type annotations): 'null' is not compatible to the free type variable 'T'
+----------
+32. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                     ^^^^^^^^^^^
+The field f may not have been initialized, whereas its type 'T' is a free type variable that may represent a '@NonNull' type
+----------
+33. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                     ^^^^^^^^^^^
+The field g may not have been initialized, whereas its type 'T' is a free type variable that may represent a '@NonNull' type
+----------
+34. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                    ^
+Potential null pointer access: this expression has type 'U', a free type variable that may represent a '@Nullable' type
+----------
+35. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                  ^^^^
+Null type mismatch (type annotations): 'null' is not compatible to the free type variable 'U'
+----------
+36. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                       ^
+Potential null pointer access: this expression has type 'U', a free type variable that may represent a '@Nullable' type
+----------
+37. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                    ^^^^^^^^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+38. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                                                       ^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+39. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                                                                                       ^^^^
+Null type mismatch (type annotations): 'null' is not compatible to the free type variable 'T'
+----------
+40. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                                                                                                             ^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+41. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                      ^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+42. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+43. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+44. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ^
+Null type safety: required '@NonNull' but this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+45. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ^
+Null type safety: required '@NonNull' but this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+46. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      ^^^
+Null type safety: required '@NonNull' but this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+47. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ^^^^^
+Potential null pointer access: this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+48. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      ^
+The value of the local variable x is not used
+----------
+49. WARNING in Inferred.java (at line 22)
+	Free() { f = null; } Free(int x) { } boolean b() { return true; } void take(@NonNull Object o) { } <U> U gen(U u) { u.hashCode(); if (b()) return null; return u; } <U extends Number> void bnd(U u) { u.intValue(); } T arr(T[] ts, List<T> l) { ts[0].hashCode(); l.get(0).hashCode(); for (T t : l) t.hashCode(); T q; if (b()) q = null; else q = ts[0]; q.hashCode(); return q; } void sync(T t) { synchronized (t) { } } String s(T t) { return "" + t; } Runnable lam(T t) { return () -> t.hashCode(); } Runnable ref(T t) { return t::hashCode; } @Nullable T nt() { return null; } @NonNull T nn(T t) { return t; } @NonNull T cond(T t) { return b() ? t : m(); } static <V> V st(List<V> v) { return v.get(0); } void call(List<T> v) { st(v).hashCode(); @NonNull Object x = st(v); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          ^^^^^
+Null type safety: required '@NonNull' but this expression has type 'T', a free type variable that may represent a '@Nullable' type
+----------
+50. WARNING in Inferred.java (at line 23)
+	class Bound extends Free<String> { void d() { m().hashCode(); f.hashCode(); @NonNull String s = m(); } }
+	      ^^^^^
+A default nullness annotation has not been specified for the type Bound
+----------
+51. WARNING in Inferred.java (at line 23)
+	class Bound extends Free<String> { void d() { m().hashCode(); f.hashCode(); @NonNull String s = m(); } }
+	                                                                                            ^
+The value of the local variable s is not used
+----------
+52. WARNING in Inferred.java (at line 23)
+	class Bound extends Free<String> { void d() { m().hashCode(); f.hashCode(); @NonNull String s = m(); } }
+	                                                                                                ^^^
+Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'
+----------
+----------
+53. WARNING in Packaged.java (at line 1)
+	package u . v ; interface Packaged { class In { } }
+	        ^^^^^
+A default nullness annotation has not been specified for the package u.v
+----------
+53 problems (1 error, 45 warnings, 7 infos)

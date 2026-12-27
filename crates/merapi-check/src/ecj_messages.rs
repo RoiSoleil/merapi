@@ -945,6 +945,14 @@ pub const EMULATED_CONSTRUCTOR_ACCESS: MessageKey = ecj(
     "W4985",
     "Access to enclosing constructor {0}({1}) is emulated by a synthetic accessor method",
 );
+pub const MISSING_NULL_DEFAULT_ON_PACKAGE: MessageKey = ecj(
+    "W4991",
+    "A default nullness annotation has not been specified for the package {0}",
+);
+pub const MISSING_NULL_DEFAULT_ON_TYPE: MessageKey = ecj(
+    "W4992",
+    "A default nullness annotation has not been specified for the type {0}",
+);
 pub const EMULATED_REFERENCE: MessageKey = ecj(
     "W4990",
     "Access to {1}({2}) from the type {0} is emulated by a synthetic accessor method",

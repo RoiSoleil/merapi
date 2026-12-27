@@ -26,6 +26,87 @@ struct Checker<'a, 'b> {
     out: Vec<Diagnostic>,
 }
 
+pub fn missing_defaults(
+    sources: &Sources,
+    types: &crate::types::Types<'_>,
+    env: &nulls::NullEnv<'_>,
+) -> Vec<Diagnostic> {
+    let n = Nulls::new(types.model, sources, env, types.mt);
+    let options = &env.options;
+    let annotations: Vec<&str> = [
+        &options.nonnull,
+        &options.nullable,
+        &options.nonnull_by_default,
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|name| Some(name.rsplit_once('.')?.0))
+    .collect();
+    let mut packages: Vec<Symbol> = Vec::new();
+    let described = |f: &crate::enter::FileData| {
+        f.path
+            .file_name()
+            .is_some_and(|name| name == "package-info.java")
+    };
+    let infos: Vec<Symbol> = sources
+        .files
+        .iter()
+        .filter(|f| described(f))
+        .map(|f| f.package)
+        .collect();
+    let mut out = Vec::new();
+    for f in &sources.files {
+        let root = SyntaxNode::new_root(f.green.clone());
+        let mut tops = f.classes.iter().filter_map(|&i| {
+            let node = sources.class_node(i)?;
+            crate::enter::class_decl_kind(node.kind()).then_some((node, sources.classes()[i].id))
+        });
+        if f.package.as_str().is_empty() {
+            for (node, class) in tops {
+                if node.parent().as_ref() != Some(&root) || n.class_default_own(class).is_some() {
+                    continue;
+                }
+                let Some(range) = crate::check::ecj_type_name_range(&node) else {
+                    continue;
+                };
+                out.push(
+                    Diagnostic::warning(em::MISSING_NULL_DEFAULT_ON_TYPE)
+                        .arg(crate::unused::Short(types.model).short_class(class))
+                        .at(Span::new(f.file, range)),
+                );
+            }
+            continue;
+        }
+        let shown = f.package.as_str().replace('/', ".");
+        let info = described(f);
+        let reported = packages.contains(&f.package);
+        if reported || annotations.contains(&shown.as_str()) || !info && infos.contains(&f.package)
+        {
+            continue;
+        }
+        let name = format!("{}/package-info", f.package.as_str());
+        let found = types.model.find(&name);
+        let missing = match (info, tops.next()) {
+            (true, _) => found.is_none_or(|p| n.class_default_own(p).is_none()),
+            (false, None) => false,
+            (false, Some(_)) => found.is_none(),
+        };
+        let declared = root
+            .children()
+            .find(|c| c.kind() == PACKAGE_DECL)
+            .and_then(|d| d.children().find(|c| c.kind() == NAME));
+        if let Some(declared) = declared.filter(|_| missing) {
+            packages.push(f.package);
+            out.push(
+                Diagnostic::warning(em::MISSING_NULL_DEFAULT_ON_PACKAGE)
+                    .arg(shown)
+                    .at(Span::new(f.file, crate::unused::trimmed_range(&declared))),
+            );
+        }
+    }
+    out
+}
+
 pub(super) fn check_unit(n: &Nulls<'_>, sources: &Sources, unit: &ClassUnit) -> Vec<Diagnostic> {
     let Some(index) = sources.class_index(unit.class) else {
         return Vec::new();

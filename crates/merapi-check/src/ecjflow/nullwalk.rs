@@ -16,7 +16,7 @@ use super::walk::{Walker, strip};
 use crate::ecj_messages as em;
 use crate::unused::trimmed_range;
 use merapi_model::ClassId;
-use merapi_span::Symbol;
+use merapi_span::{Symbol, TextRange};
 
 const FREE_TYPEVARIABLE: u32 = POTENTIALLY_NULL | POTENTIALLY_NON_NULL;
 
@@ -343,10 +343,23 @@ impl<'a> Walker<'a> {
         self.nf()?.decls.get(&l.pos)
     }
 
+    pub(super) fn is_free(&self, t: &NType) -> bool {
+        is_free_var(t)
+            && self
+                .nulls
+                .is_some_and(|n| n.type_use && n.env.options.pessimistic_free_type_variables)
+    }
+
+    fn report_free_dereference(&mut self, t: &NType, range: TextRange) {
+        let name = self.var_name(t);
+        let (_, nullable) = self.null_names();
+        self.report(em::FREE_TYPE_VARIABLE_REFERENCE, &[&name, &nullable], range);
+    }
+
     pub(super) fn free_var_name(&self, l: &Local) -> Option<String> {
         let n = self.nulls?;
         let t = self.decl_type(l)?;
-        if !n.type_use || !is_free_var(t) {
+        if !self.is_free(t) {
             return None;
         }
         let NKind::Var(v) = t.kind else {
@@ -369,7 +382,7 @@ impl<'a> Walker<'a> {
                 if tag == 0 {
                     tag = call.ret.tag & MASK;
                 }
-                if tag == 0 && is_free_var(&call.ret) && self.type_use() {
+                if tag == 0 && self.is_free(&call.ret) {
                     return Some(FREE_TYPEVARIABLE);
                 }
                 Some(nulls::status_from_tag(tag))
@@ -381,7 +394,7 @@ impl<'a> Walker<'a> {
                     Some(NON_NULL)
                 } else if tag & NULLABLE != 0 {
                     Some(POTENTIALLY_NULL)
-                } else if is_free_var(&f.ty) && self.type_use() {
+                } else if self.is_free(&f.ty) {
                     Some(FREE_TYPEVARIABLE)
                 } else {
                     Some(UNKNOWN)
@@ -389,7 +402,7 @@ impl<'a> Walker<'a> {
             }
             ARRAY_ACCESS => {
                 let t = self.provided_type(&s);
-                if t.tag & MASK == 0 && is_free_var(&t) && self.type_use() {
+                if self.is_free(&t) {
                     return Some(FREE_TYPEVARIABLE);
                 }
                 Some(nulls::status_from_tag(t.tag))
@@ -563,7 +576,7 @@ impl<'a> Walker<'a> {
             flow.mark_as_definitely_non_null(l.var);
         } else if tag == NULLABLE {
             flow.mark_potentially_null_bit(l.var);
-        } else if self.type_use() && is_free_var(t) {
+        } else if self.is_free(t) {
             flow.mark_null_status(l.var, FREE_TYPEVARIABLE);
         }
     }
@@ -579,7 +592,9 @@ impl<'a> Walker<'a> {
             METHOD_CALL => {
                 let call = self.null_call(&s)?;
                 let status = self.annotated_status(&s).unwrap_or(UNKNOWN);
-                if status & POTENTIALLY_NULL != 0 {
+                if status == FREE_TYPEVARIABLE && self.is_free(&call.ret) {
+                    self.report_free_dereference(&call.ret, expr_range(&s));
+                } else if status & POTENTIALLY_NULL != 0 {
                     let readable = call.readable.clone();
                     self.report(
                         em::POTENTIAL_NULL_MESSAGE_SEND,
@@ -621,6 +636,10 @@ impl<'a> Walker<'a> {
                 }
                 if self.type_use() && f.ty.tag & NULLABLE != 0 {
                     self.report(em::DEREFERENCING_NULLABLE, &[&nullable], name_range);
+                    return Some(true);
+                }
+                if self.is_free(&f.ty) {
+                    self.report_free_dereference(&f.ty, name_range);
                     return Some(true);
                 }
                 if f.decl_tag & NULLABLE != 0 {
@@ -1567,7 +1586,7 @@ impl<'a> Walker<'a> {
             }
             return NON_NULL;
         } else if lhs_tag == NULLABLE && status == UNKNOWN {
-            if self.type_use() && is_free_var(&provided) {
+            if self.is_free(&provided) {
                 return POTENTIALLY_NULL | POTENTIALLY_NON_NULL;
             }
             return POTENTIALLY_NULL | POTENTIALLY_UNKNOWN;
@@ -1796,7 +1815,7 @@ impl<'a> Walker<'a> {
             && m.is_potentially_null_mismatch()
             && provided.tag & NULLABLE == 0
         {
-            if is_free_var(provided) && !provided.has_null_annotations() {
+            if self.is_free(provided) && !provided.has_null_annotations() {
                 let p = self.render(provided);
                 let nn = n.nonnull_name.clone();
                 let nl = n.nullable_name.clone();

@@ -1,0 +1,1 @@
+package org.eclipse.jdt.annotation; public @interface NonNullByDefault { DefaultLocation[] value() default { DefaultLocation.PARAMETER, DefaultLocation.RETURN_TYPE, DefaultLocation.FIELD }; }

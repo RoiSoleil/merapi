@@ -2615,7 +2615,11 @@ fn attempt(
                     "org.eclipse.jdt.core.compiler.problem.redundantNullCheck",
                 ]
                 .iter()
-                .any(|k| c.enabled(k)),
+                .any(|k| c.enabled(k))
+                    || c.get("org.eclipse.jdt.core.compiler.annotation.nullanalysis") == "enabled"
+                        && c.get(
+                            "org.eclipse.jdt.core.compiler.problem.pessimisticNullAnalysisForFreeTypeVariables",
+                        ) != "ignore",
                 asserts: c.get("org.eclipse.jdt.core.compiler.problem.includeNullInfoFromAsserts")
                     == "enabled",
                 comparing_identical: c
@@ -2852,6 +2856,19 @@ fn attempt(
             c.enabled("org.eclipse.jdt.core.compiler.problem.nonExternalizedStringLiteral")
         }) {
             reporter.emit(&merapi_check::ecj_analyses::string_literals(&sources_db));
+        }
+        if let Some(env) = &null_env
+            && options.ecj.as_ref().is_some_and(|c| {
+                c.enabled(
+                    "org.eclipse.jdt.core.compiler.annotation.missingNonNullByDefaultAnnotation",
+                )
+            })
+        {
+            reporter.emit(&merapi_check::ecjflow::missing_defaults(
+                &sources_db,
+                &types,
+                env,
+            ));
         }
         if ecj_flow.is_some_and(|o| o.empty_statement) {
             reporter.emit(&merapi_check::ecjflow::compilation_unit_empty_statements(

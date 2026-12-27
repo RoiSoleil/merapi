@@ -1465,9 +1465,7 @@ impl<'a> Walker<'a> {
                     super::nulls::NKind::Array(_)
                 );
                 let elem_status = match elem.tag & super::nulls::MASK {
-                    0 if self.type_use() && super::nullwalk::is_free_var(&elem) => {
-                        POTENTIALLY_NULL | POTENTIALLY_NON_NULL
-                    }
+                    0 if self.is_free(&elem) => POTENTIALLY_NULL | POTENTIALLY_NON_NULL,
                     0 => UNKNOWN,
                     super::nulls::NONNULL => NON_NULL,
                     _ => POTENTIALLY_NON_NULL | POTENTIALLY_NULL,

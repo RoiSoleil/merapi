@@ -34,6 +34,8 @@ pub struct Options {
     pub leak_owning: bool,
 }
 
+pub use nulldefaults::missing_defaults;
+
 pub type Analysis = (Vec<Diagnostic>, Vec<(FileId, TextRange)>);
 
 pub fn analyse(

@@ -151,6 +151,13 @@ impl Config {
         }
     }
 
+    fn settle_null_severity(&mut self) {
+        let key = format!("{P}nullSpecViolation");
+        if self.get(&key) == super::IGNORE {
+            self.put(&key, ERROR);
+        }
+    }
+
     pub fn get(&self, key: &str) -> &str {
         self.settings.get(key).map_or("", String::as_str)
     }
@@ -1293,6 +1300,7 @@ fn configure_with(
         let current = config.get(ENCODING).to_string();
         config.multiple_encodings = Some(bind("configure.multipleencodings", &[&current, &all]));
     }
+    config.settle_null_severity();
     Ok(config)
 }
 
