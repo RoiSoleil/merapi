@@ -105,7 +105,7 @@ merapi --mode=javac --times -d out @sources.txt`,
     <dependency>
       <groupId>io.github.roisoleil</groupId>
       <artifactId>merapi-maven</artifactId>
-      <version>0.1.0</version>
+      <version>1.0.0</version>
     </dependency>
   </dependencies>
 </plugin>`,
@@ -120,21 +120,22 @@ function setup() {
   $('#copy').textContent = 'Copy';
   $('#hint').textContent = [
     'List your .java files in sources.txt, one path per line. --times reports the duration of each phase.',
-    'On JDK 21+, install the JAR from the latest archive, then add this plugin to pom.xml.',
+    'On JDK 21+, add this plugin to pom.xml. Maven downloads Merapi from Maven Central.',
     'On Linux or macOS, create a Merapi JDK, then add this snippet to build.gradle.kts.'
   ][tool];
   $('#snippet').textContent = examples[tool];
   $('#guide').href = 'https://github.com/RoiSoleil/merapi#use-'+['from-the-command-line','with-maven','with-gradle'][tool];
   let command = $('#prepare');
   if (command) command.remove();
-  if (tool) {
+  if (tool === 1) $('#copy').textContent = 'Copy XML';
+  if (tool === 2) {
     command = document.createElement('pre');
     command.id = 'prepare';
     const code = document.createElement('code');
-    code.textContent = tool === 1 ? 'mvn install:install-file -Dfile=/path/to/merapi/lib/merapi-maven.jar' : '/path/to/merapi/merapi-jdk.sh /path/to/merapi/merapi "$JAVA_HOME" ~/merapi-jdk';
+    code.textContent = '/path/to/merapi/merapi-jdk.sh /path/to/merapi/merapi "$JAVA_HOME" ~/merapi-jdk';
     command.append(code);
     $('#hint').after(command);
-    $('#copy').textContent = 'Copy '+(tool===1?'XML':'KTS');
+    $('#copy').textContent = 'Copy KTS';
   }
 }
 for (const id of ['metrics','tools']) {
