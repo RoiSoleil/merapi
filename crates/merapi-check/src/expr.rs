@@ -3583,6 +3583,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 .iter()
                                 .zip(&erased)
                                 .all(|(a, b)| self.types().erasure(a) == *b)
+                            && (self.syms().ecj
+                                || targs.is_none()
+                                || self.same_declared_params(&v.ty, x, f))
                     });
                     match dup {
                         None => {
@@ -3951,7 +3954,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             &cands
         };
         let use_infer = self.types().mt.is_some()
-            && (cargs.has_poly() || cands.iter().any(|c| c.infer))
+            && (cargs.has_poly()
+                || cands.iter().any(|c| c.infer)
+                || !self.syms().ecj && targs.is_some() && self.compares_type_params(&cands))
             || hidden.as_ref().is_some_and(|h| self.infers_hidden(h));
         let mut expected_saved = None;
         let (mut cand, phase, args, arg_unchecked): (
@@ -8116,7 +8121,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             return (Expr::error(pos), Type::Error);
         }
         let use_infer = self.types().mt.is_some()
-            && (diamond || cargs.has_poly() || cands.iter().any(|c| c.infer))
+            && (diamond
+                || cargs.has_poly()
+                || cands.iter().any(|c| c.infer)
+                || !self.syms().ecj && targs.is_some() && self.compares_type_params(&cands))
             || hidden.as_ref().is_some_and(|h| self.infers_hidden(h));
         let mut created = site_ty.clone();
         if ecj_args_bail {

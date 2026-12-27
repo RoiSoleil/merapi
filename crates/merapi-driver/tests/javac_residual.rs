@@ -998,3 +998,89 @@ class C {
         assert_eq!(lines, ["13", "14", "15", "16", "17", "18", "22"], "{text}");
     }
 }
+
+#[test]
+fn explicit_type_arguments_do_not_decide_the_most_specific_method() {
+    let source = r#"import java.util.*;
+class C {
+  static void r(String s) { System.out.print(s); }
+  static void m(String s) { r("a"); }
+  static <T> void m(T t) { r("b"); }
+  static <T> void n(T t) { r("c"); }
+  static <T> void n(String t) { r("d"); }
+  static void v(CharSequence... s) { r("e"); }
+  static <T> void v(T... t) { r("f"); }
+  static void i(int x) { r("g"); }
+  static <T> void i(T x) { r("h"); }
+  static <T extends Number> void p(T x) { r("i"); }
+  static <T, U> void p(Integer x) { r("j"); }
+  interface D { default void k(String s) { r("k"); } default <T> void k(T t) { r("l"); } }
+  static class A implements D {
+    A(String s) { r("m"); }
+    <T> A(T t) { r("n"); }
+    A() { <String>this("b"); }
+    void q() { this.<String>k("b"); }
+  }
+  static class B extends A {
+    B() { <String>super("b"); }
+    void q() { super.<String>k("b"); }
+  }
+  static <V extends A> void w(V v) { v.<String>k("b"); }
+  interface I { void y(CharSequence a); }
+  interface J { <Q extends CharSequence> void y(Q a); }
+  interface K extends I, J { }
+  static class L implements K { public void y(CharSequence a) { r("o"); } }
+  static <V extends I & J> void s(V v) { v.<String>y("b"); }
+  static void z(K k) { k.<String>y("b"); }
+  public static void main(String[] x) {
+    C.<String>m("b"); C.<Object>m("b"); C.<Integer>m(1); C.<String>n("b"); C.<String>v("b", "c");
+    C.<Integer>i(1); C.<Integer>p(1);
+    new <String>A("b"); new <String>A("b") { }; new A().q(); new B().q(); w(new B());
+    java.util.function.Consumer<String> f = C::<String>m; f.accept("b");
+    s(new L()); z(new L());
+  }
+}
+"#;
+    let exact = r#"class C {
+  static class E {
+    <A, B> E(String s) { }
+    <A> E(A a) { }
+  }
+  Object o = new <String>E("b");
+}
+"#;
+    let two = r#"class C {
+  static void m(String s) { System.out.print("a"); }
+  static <T> void m(T t) { System.out.print("b"); }
+  public static void main(String[] x) { C.<String>m("b"); }
+}
+"#;
+    for jdk in jdk::discover().into_iter().filter(|j| j.feature >= 21) {
+        for (mode, source, expected) in [("javac", source, "aabdegimmmkmkmkaoo"), ("ecj", two, "a")]
+        {
+            let work = tempfile::tempdir().unwrap();
+            let compile = |source: &str| {
+                std::fs::write(work.path().join("C.java"), source).unwrap();
+                Command::new(env!("CARGO_BIN_EXE_merapi"))
+                    .current_dir(work.path())
+                    .env("JAVA_HOME", &jdk.home)
+                    .arg(format!("--mode={mode}"))
+                    .args(["-nowarn", "--release", "21", "-d", ".", "C.java"])
+                    .output()
+                    .unwrap()
+            };
+            let output = compile(source);
+            assert!(output.status.success(), "{mode} {output:?}");
+            let run = Command::new(jdk.java())
+                .args(["-XX:-UsePerfData", "-cp", ".", "C"])
+                .current_dir(work.path())
+                .output()
+                .unwrap();
+            let called = String::from_utf8_lossy(&run.stdout);
+            assert_eq!(called, expected, "{mode} {run:?}");
+            if mode == "javac" {
+                assert!(compile(exact).status.success());
+            }
+        }
+    }
+}

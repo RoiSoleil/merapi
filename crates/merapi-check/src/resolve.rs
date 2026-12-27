@@ -4024,6 +4024,24 @@ impl Attr<'_, '_> {
         ok && (k..length).all(|i| subtype(m1, m2, i))
     }
 
+    pub(crate) fn same_declared_params(&self, site: &Type, a: &Cand, b: &Cand) -> bool {
+        let types = self.types();
+        let declared = |c: &Cand| -> Option<Vec<Type>> {
+            let info = self.model().method(c.method?)?;
+            let member = |p| types.erasure(&types.member_type(site, c.owner, p));
+            Some(info.params.iter().map(member).collect())
+        };
+        declared(a) == declared(b)
+    }
+
+    pub(crate) fn compares_type_params(&self, cands: &[Cand]) -> bool {
+        let generic = |c: &Cand| {
+            let info = c.method.and_then(|m| self.model().method(m));
+            info.is_some_and(|info| !info.type_params.is_empty())
+        };
+        cands.len() > 1 && cands.iter().any(generic)
+    }
+
     pub fn select(&self, cands: &[Cand], args: &[Expr]) -> Selection {
         let k = args.len();
         if cands.len() == 1 {
