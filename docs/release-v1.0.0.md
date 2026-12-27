@@ -37,19 +37,25 @@ For Maven and Gradle, follow the [README](https://github.com/RoiSoleil/merapi/bl
 
 Each project was built with `javac` and with Merapi, on the same JDK.
 
-| Measure | 2026-12-19 | Release |
+| Measure | 2026-12-19 | Release (2026-12-27) |
 |---|---|---|
-| Projects built by both compilers | 996 of 999 | TO FILL |
-| Compilation time, median | 2.86 times faster than `javac` | TO FILL |
-| Projects compiled faster by Merapi | 917 of 992 | TO FILL |
-| Full build time, median | 1.31 times faster | TO FILL |
-| Peak memory, median | 12.4% lower | TO FILL |
-| Compilation time with annotation processors or plug-ins, median | 1.59 times faster | TO FILL |
-| Compilation time without them, median | 4.66 times faster | TO FILL |
+| Projects built by both compilers | 996 of 999 | 999 of 999 |
+| Compilation time, median | 2.86 times faster than `javac` | 2.80 times faster |
+| Projects compiled faster by Merapi | 917 of 992 | 958 of 995 |
+| Full build time, median | 1.31 times faster | 1.36 times faster |
+| Peak memory, median | 12.4% lower | 20.8% lower |
+| Compilation time with annotation processors or plug-ins, median | 1.59 times faster | 1.64 times faster |
+| Compilation time without them, median | 4.66 times faster | 4.46 times faster |
 
-Source: [run of 2026-12-19](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105), Merapi `f40214e1`. A successful build does not prove that the class files are equivalent: 53 of the 992 pairs had different numbers of classes.
+Sources: [run of 2026-12-19](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105), Merapi `f40214e1`, and [run of 2026-12-27](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/52141068671), Merapi `ceb0c28ca`, which has the code of this release. Both runs were on Linux.
 
-On Windows, Merapi built 976 of 999 projects in the [run of 2026-12-25](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/51799274492), Merapi `917419a30`. 15 builds failed and 8 did not use Merapi. That run has no `javac` build to compare with.
+- **The two sides did not always do the same work.** In 82 projects, the test bench asked only `javac` to run the annotation processors of the class path. In 10 projects, one of the builds waited for Maven Central, which limited the downloads. Without these projects, the median compilation is 2.85 times faster and the full build 1.36 times faster. The table keeps them.
+- **48 projects have different numbers of classes, and the test bench explains them.** In 44, Merapi has more: the bench uses a newer Maven compiler plug-in with it, which adds `package-info` classes. In 4, Merapi has fewer: the bench did not run the annotation processors or the Groovy compiler with it.
+- **A successful build does not prove that the class files are equivalent.** The same number of classes does not prove it either.
+
+On Windows, run of 2026-12-27: TO FILL.
+
+Before that, Merapi built 976 of 999 projects on Windows in the [run of 2026-12-25](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/51799274492), Merapi `917419a30`. 15 builds failed and 8 did not use Merapi. That run has no `javac` build to compare with.
 
 ### Same verdict as the reference compilers
 
@@ -59,7 +65,7 @@ This local measure has a limit: many dependencies were not on the machine. The r
 
 In a first run, 31 comparisons with ECJ gave different verdicts. Those class paths had a jar with packages of the JDK, such as `org.w3c.dom`. These jars were removed for the figures above, and Merapi gives the verdict of ECJ in this case since then.
 
-On the release commit: TO FILL.
+This measure was not repeated on the release commit. There, the Linux run above shows one thing: `javac` and Merapi both accept the 999 projects.
 
 ### Single modules
 
