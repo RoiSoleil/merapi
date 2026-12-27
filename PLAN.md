@@ -238,10 +238,12 @@ Still refused by mistake in `ecj` mode: `run(() -> { new Object() { { throw new 
 
 ECJ behaviors that depend on the order and are not replicated in `ecj` mode:
 
-- `SwitchStatement.unenumeratedConstants` returns a `HashSet` of bindings without `hashCode`, so the order of the missing enum constants changes between runs. Merapi keeps the declaration order.
+- `SwitchStatement.unenumeratedConstants` returns a `HashSet` of bindings without `hashCode`, so the order of the missing enum constants changes between runs (seen on jetty-server). Merapi keeps the declaration order.
 - A parameterized type first met in a class file never reports its access restriction: with `class G { public String run() { ... } public static void t(a.F<String, String> f) { } }` in a class file and the rule `[-a/**]`, ECJ says nothing about `a.F<String, String> f` in `void m(b.G g) { g.run(); a.F<String, String> f; }`, and reports it without `g.run()`. `ParameterizedTypeBinding.initialize` copies the modifiers of the class before it is read. Merapi always reports it.
 - The same generic call is accepted once and refused the second time: with `class FF<V> extends LF<V>`, `List<FF<?>> l` and `static <V> FC<V> one(Iterable<? extends LF<? extends V>> f)`, ECJ compiles a class with one method `FC<Object> a() { return one(l); }`, and refuses two of them ("The method one(...) is not applicable for the arguments (List<FF<?>>)"). This is why it refuses `Futures.whenAllComplete(inputFutures())` in `ClosingFuture` of Guava, after `whenAllSucceed` with the same argument. The call is valid (JLS 18.5.1), and Merapi and `javac` accept it.
 - `new DataInputStream(in).readInt()` with a parameter `in` is a resource leak for ECJ only while the hierarchy of the wrapper is not resolved yet (`AllocationExpression.analyseCode` reads `BitWrapperCloseable` too early). An earlier use of the class hides it. Merapi never reports it (`wrapped_parameters_without_owning`).
+
+Follow-up in `ecj` mode: the number in `capture#48-of ?` differs from ECJ in some warnings of mockito and camel-jaxb.
 
 Compatibility checks to retain from earlier triage: type annotations in method bodies (method-reference lowering, intersection casts, nested array dimensions), pre-10 uses of `var`, `LocalVariableTable` and `LineNumberTable` ranges, boxed postfix operations on qualified `super` fields and the order of `sun.proprietary` warnings. Track ECJ diagnostics separately from [bytecode comparisons](docs/ecj-mode.md).
 
