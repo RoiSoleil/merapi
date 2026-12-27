@@ -8581,7 +8581,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(ct) = n.ty() else {
             return Expr::error(pos);
         };
-        self.created_type_annotations(&ct);
+        self.created_type_annotations(&ct, false);
         let mut diags = Vec::new();
         let (created, diamond) = crate::enter::with_lenient_type_args(|| match &qualifier {
             Some(q) => self.qualified_member_type(q, &ct, &mut diags),

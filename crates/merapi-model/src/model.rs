@@ -3750,6 +3750,11 @@ impl Model {
         self.unreported_classes.contains(class) && !self.orders_reads()
     }
 
+    #[inline]
+    pub fn was_unreported(&self, class: ClassId) -> bool {
+        self.unreported_classes.contains(class) && !self.has_newer.load(Ordering::Acquire)
+    }
+
     pub fn mark_unreported(&self, class: ClassId) {
         self.unreported_classes.insert(class);
     }

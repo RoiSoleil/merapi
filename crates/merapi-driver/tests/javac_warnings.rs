@@ -226,3 +226,129 @@ public class P extends AbstractProcessor {
         }
     }
 }
+
+#[test]
+fn deprecated_annotations_are_reported_at_each_use() {
+    let source = "import java.lang.annotation.*;
+import java.util.*;
+
+@Deprecated @interface D { int v() default 0; }
+
+@Deprecated(forRemoval = true) @interface R { }
+
+@Deprecated @Target(ElementType.TYPE_USE) @interface T { }
+
+@D class OnClass { @R class Member { } }
+
+enum OnConstant { @D A, B }
+
+@interface OnElement { @D int x() default 1; D d() default @D; }
+
+class Main {
+    @D int field;
+
+    @D @R int first, second;
+
+    @D(v = 1) void method(@R int parameter) { @D int local = 0; for (@D int i = 0; i < 1; i++) { } }
+
+    @D Main() { }
+
+    List<@T String> list;
+
+    Object created = new @T Object();
+
+    Object cast = (@T Object) null;
+
+    @SuppressWarnings(\"deprecation\") @D int quiet;
+
+    @SuppressWarnings({ \"deprecation\", \"removal\" }) void silent(@D @R int p) { @D int l; }
+
+    @Deprecated @D void old(@D int p) { }
+
+    @interface Own { }
+
+    @Own int own;
+}
+
+record Implicit(@D int a, @R int b) { }
+
+record Compact(@D int a) { Compact { } }
+
+record Accessor(@D int a) { public int a() { return a; } }
+
+record Canonical(@D int a) { Canonical(int a) { this.a = a; } }
+";
+    for options in [
+        &["-Xlint:deprecation,removal"][..],
+        &["-nowarn"],
+        &["-Xlint:deprecation", "-Werror"],
+    ] {
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("Main.java"), source).unwrap();
+        for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 17) {
+            let run = |program: &Path, mode: Option<&str>| {
+                let output = Command::new(program)
+                    .current_dir(work.path())
+                    .env("JAVA_HOME", &jdk.home)
+                    .args(mode)
+                    .args(["-XDrawDiagnostics", "-d", "out"])
+                    .args(options)
+                    .arg("Main.java")
+                    .output()
+                    .unwrap();
+                let (success, text) = shown(&output);
+                let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+                lines.sort();
+                (success, lines)
+            };
+            let found = run(
+                Path::new(env!("CARGO_BIN_EXE_merapi")),
+                Some("--mode=javac"),
+            );
+            let expected = run(&jdk.javac(), None);
+            assert_eq!(found, expected, "{} {options:?}", jdk.feature);
+        }
+    }
+}
+
+#[test]
+fn deprecated_packages_only_report_the_annotations_before() {
+    let annotations = [
+        "@Deprecated @p.D",
+        "@p.D @Deprecated",
+        "@p.D",
+        "@Deprecated @p.R",
+    ];
+    for modifiers in annotations {
+        let work = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(work.path().join(name), text).unwrap();
+        std::fs::create_dir(work.path().join("p")).unwrap();
+        write("p/package-info.java", &format!("{modifiers} package p;"));
+        write("p/D.java", "package p; @Deprecated public @interface D { }");
+        write(
+            "p/R.java",
+            "package p; @Deprecated(forRemoval = true) public @interface R { }",
+        );
+        for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 17) {
+            let files = ["p/package-info.java", "p/D.java", "p/R.java"];
+            let args: Vec<&str> = ["-Xlint:deprecation,removal"]
+                .into_iter()
+                .chain(files)
+                .collect();
+            compare_on(jdk, work.path(), &args);
+        }
+    }
+}
+
+#[test]
+fn deprecated_annotations_of_bindings_follow_each_jdk() {
+    let source = "@Deprecated @interface D { }
+
+class Main {
+    void m(Object o) { if (o instanceof @D String s) { } }
+
+    void n(Object o) { switch (o) { case @D String s -> { } default -> { } } }
+}
+";
+    compare_since(21, source, &["-Xlint:deprecation"]);
+}

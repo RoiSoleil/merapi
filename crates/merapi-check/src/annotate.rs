@@ -737,6 +737,66 @@ impl Attr<'_, '_> {
         self.values_of_missing_annotation(a);
     }
 
+    pub(crate) fn lint_type_annotations(&mut self, ty: &SyntaxNode) {
+        if self.speculative {
+            return;
+        }
+        for a in ty.descendants().filter_map(ast::Annotation::cast) {
+            let mark = self.diags.len();
+            let found = self.resolve_annotation_type(&a);
+            self.diags.truncate(mark);
+            if let Some(class) = found {
+                self.lint_annotation_type(class, &a);
+            }
+        }
+    }
+
+    fn ecj_deprecated_element(
+        &mut self,
+        annotation: ClassId,
+        name: Symbol,
+        flags: Flags,
+        pos: TextSize,
+    ) {
+        if !self.cx.sources.options.ecj.deprecation || !crate::ecj_deprecation::flagged(flags) {
+            return;
+        }
+        let shown = self.ecj_short_type(&Type::class(annotation));
+        let what = crate::ecj_deprecation::DeprecatedUse::Method(name.to_string(), String::new());
+        let range = TextRange::at(pos, TextSize::of(name.as_str()));
+        let model = self.model();
+        let methods = model.methods_named(annotation, name.as_str());
+        let mut methods = methods.unwrap_or_default().into_iter();
+        let descriptor = methods.find_map(|m| {
+            let method = model.method(m).filter(|m| m.params.is_empty());
+            method.map(|m| m.descriptor)
+        });
+        let signature = (descriptor.as_ref().map(|d| d.as_str()), 0);
+        self.ecj_deprecated(what, flags, annotation, shown, signature, range);
+    }
+
+    #[inline]
+    fn lint_annotation_type(&mut self, class: ClassId, a: &ast::Annotation) {
+        if !self.speculative
+            && !self.model().was_unreported(class)
+            && crate::lints::is_reported_class(self.cx, class)
+        {
+            self.lint_reported_annotation(class, a);
+        }
+    }
+
+    #[cold]
+    fn lint_reported_annotation(&mut self, class: ClassId, a: &ast::Annotation) {
+        let Some(name) = a.name() else {
+            return;
+        };
+        let node = name.syntax();
+        match node.green().children().len() {
+            1 => self.check_class_ref(class, start(node), node),
+            _ => self.lint_deprecated_name(class, node),
+        }
+    }
+
     pub(crate) fn compound(
         &mut self,
         a: &ast::Annotation,
@@ -748,6 +808,9 @@ impl Attr<'_, '_> {
             }
             return None;
         };
+        if !self.syms().ecj {
+            self.lint_annotation_type(ty, a);
+        }
         let name_node = a.name().map(|n| n.syntax().clone());
         let name_at = match &name_node {
             Some(n) => self.span_at(start(n), n),
@@ -787,7 +850,10 @@ impl Attr<'_, '_> {
         if self.syms().ecj
             && let Some(name) = &name_node
         {
-            self.ecj_deprecated_class(ty, start(name), name);
+            match name.green().children().len() {
+                1 => self.ecj_deprecated_class(ty, start(name), name),
+                _ => self.lint_deprecated_name(ty, name),
+            }
         }
         let args: Vec<SyntaxNode> = a
             .args()
@@ -832,7 +898,11 @@ impl Attr<'_, '_> {
                 }
                 continue;
             };
-            if deprecated.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0)) {
+            if self.syms().ecj {
+                self.ecj_deprecated_element(ty, name, deprecated, name_pos);
+            } else if self.cx.sources.options.javac >= 21
+                && deprecated.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0))
+            {
                 self.check_deprecated_where(
                     deprecated,
                     ty,
@@ -2435,6 +2505,15 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn expr_type_annotations(&mut self, node: &SyntaxNode, ty: &Type) -> Vec<PathAnno> {
+        self.attributed_type_annotations(node, ty, false)
+    }
+
+    fn attributed_type_annotations(
+        &mut self,
+        node: &SyntaxNode,
+        ty: &Type,
+        single: bool,
+    ) -> Vec<PathAnno> {
         if self.speculative || (node.kind() != ANNOTATION && !green_has_annotation(&node.green())) {
             return Vec::new();
         }
@@ -2448,6 +2527,9 @@ impl Attr<'_, '_> {
                 self.no_static_fallback = true;
                 self.inner_type_annotations(&t, ty, Vec::new(), &mut out);
                 self.no_static_fallback = saved;
+                if !single {
+                    self.repeat_warnings(mark);
+                }
             }
             None => {
                 let mut group = Vec::new();
@@ -2466,7 +2548,9 @@ impl Attr<'_, '_> {
                                     .children_with_tokens()
                                     .filter(|e| e.kind() == L_BRACK)
                                     .count();
+                                let dims_mark = self.diags.len();
                                 out.extend(self.dims_annotations(&n, idx));
+                                self.repeat_warnings(dims_mark);
                                 idx += count;
                             }
                         }
@@ -2492,6 +2576,7 @@ impl Attr<'_, '_> {
                             .into_iter()
                             .map(|c| (c, Vec::new(), 0)),
                     );
+                    self.repeat_warnings(mark);
                 }
             }
         }
@@ -2500,18 +2585,30 @@ impl Attr<'_, '_> {
         out
     }
 
-    pub(crate) fn declared_type_annotations(&mut self, ty: &ast::Type) {
-        if green_has_annotation(&ty.syntax().green()) {
+    fn repeat_warnings(&mut self, mark: usize) {
+        if self.syms().ecj || self.diags.len() == mark {
+            return;
+        }
+        let warnings = self.diags[mark..].iter();
+        let warnings = warnings.filter(|d| d.severity == merapi_diag::Severity::Warning);
+        let again: Vec<Diagnostic> = warnings.cloned().collect();
+        self.diags.extend(again);
+    }
+
+    pub(crate) fn declared_type_annotations(&mut self, ty: &ast::Type) -> bool {
+        let annotated = green_has_annotation(&ty.syntax().green());
+        if annotated {
             let mark = self.diags.len();
             self.validate_annotated_type(ty);
             self.defer_type_annotation_diags(mark);
         }
+        annotated
     }
 
-    pub(crate) fn created_type_annotations(&mut self, ct: &ast::ClassType) {
+    pub(crate) fn created_type_annotations(&mut self, ct: &ast::ClassType, single: bool) {
         if green_has_annotation(&ct.syntax().green()) {
             self.validate_annotated_type(&ast::Type::ClassType(ct.clone()));
-            self.expr_type_annotations(ct.syntax(), &Type::Error);
+            self.attributed_type_annotations(ct.syntax(), &Type::Error, single);
         }
     }
 
@@ -3223,8 +3320,12 @@ fn collect_annotations(
             out.package_annotated = pd
                 .modifiers()
                 .is_some_and(|m| m.annotations().next().is_some());
+            let mark = attr.diags.len();
             let a = attr.annotate(pd.modifiers().as_ref(), DeclKind::Package, "");
             out.class = a.decl;
+            if !attr.syms().ecj && attr.diags.len() > mark {
+                hide_after_deprecated(attr, &pd, mark);
+            }
             if crate::enter::deprecation_flags(pd.modifiers().as_ref()) != 0
                 && let Some(name) = pd.name()
             {
@@ -3347,6 +3448,7 @@ fn collect_annotations(
     let members = cx.members();
     let header = cx.header;
     let mut constants: Option<Vec<ast::EnumConstant>> = None;
+    let fields_mark = attr.diags.len();
     for (fi, source) in header.fields.iter().enumerate() {
         let Some(finfo) = info.fields.get(fi) else {
             continue;
@@ -3445,6 +3547,9 @@ fn collect_annotations(
                 ..MemberAnnotations::default()
             });
         }
+    }
+    if !attr.syms().ecj {
+        single_warnings(&mut attr.diags, fields_mark);
     }
     attr.is_static = false;
     for (mi, source) in header.methods.iter().enumerate() {
@@ -3698,6 +3803,70 @@ fn minfo_pos(m: &ast::Member) -> TextSize {
     start(m.syntax())
 }
 
+fn hide_after_deprecated(attr: &mut Attr<'_, '_>, package: &ast::PackageDecl, mark: usize) {
+    let modifiers = package.modifiers();
+    let mut annotations = modifiers.iter().flat_map(|m| m.annotations());
+    let deprecated = annotations.find(|a| {
+        let name = a.name().and_then(|n| ident_segments(n.syntax()).pop());
+        name.is_some_and(|n| n == "Deprecated")
+    });
+    let Some(end) = deprecated.map(|a| a.syntax().text_range().end()) else {
+        return;
+    };
+    let mut kept = attr.diags.split_off(mark);
+    kept.retain(|d| {
+        d.lint != Some("deprecation")
+            || d.primary
+                .as_ref()
+                .is_none_or(|label| label.span.range.start() < end)
+    });
+    attr.diags.extend(kept);
+}
+
+fn single_warnings(diags: &mut Vec<Diagnostic>, mark: usize) {
+    if diags.len() < mark + 2 {
+        return;
+    }
+    let mut seen: Vec<Diagnostic> = Vec::new();
+    for d in diags.split_off(mark) {
+        if d.severity == merapi_diag::Severity::Warning {
+            if seen.contains(&d) {
+                continue;
+            }
+            seen.push(d.clone());
+        }
+        diags.push(d);
+    }
+}
+
+fn repeat_component_warnings(
+    cx: &ClassCx<'_>,
+    attr: &mut Attr<'_, '_>,
+    components: &[ast::RecordComponent],
+    warned: &[(usize, Diagnostic)],
+    canonical: Option<usize>,
+) {
+    let methods = &cx.header.methods;
+    let trees_only = cx.sources.options.defers_lints();
+    let compact = canonical.is_some_and(|mi| methods[mi] != MethodSource::RecordCanonical);
+    let in_type = |i: usize, d: &Diagnostic| {
+        let range = components[i].ty().map(|t| t.syntax().text_range());
+        d.primary
+            .as_ref()
+            .zip(range)
+            .is_some_and(|(label, range)| range.contains(label.span.range.start()))
+    };
+    if canonical.is_some() && (!trees_only || compact) {
+        let parameters = warned.iter().filter(|(i, d)| !trees_only || in_type(*i, d));
+        attr.diags.extend(parameters.map(|(_, d)| d.clone()));
+    }
+    if !trees_only {
+        let implicit = |i: usize| methods.contains(&MethodSource::RecordAccessor { component: i });
+        let accessors = warned.iter().filter(|(i, _)| implicit(*i));
+        attr.diags.extend(accessors.map(|(_, d)| d.clone()));
+    }
+}
+
 fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut ClassAnnotations) {
     let Some(record) = &cx.header.record else {
         return;
@@ -3724,10 +3893,12 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
                 .canonical
                 .and_then(|(mi, k)| (k == crate::enter::CanonicalKind::Compact).then_some(mi))
         });
+    let mut warned: Vec<(usize, Diagnostic)> = Vec::new();
     for (i, (name, ty, pos)) in record.components.iter().enumerate() {
         let Some(c) = syntax.get(i) else {
             continue;
         };
+        let mark = attr.diags.len();
         let mods = c.modifiers();
         let a = attr.annotate(mods.as_ref(), DeclKind::RecordComponent, name.as_str());
         let mut constant_attr = Vec::new();
@@ -3879,6 +4050,15 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
             c.syntax(),
         ));
         canonical_params.push(param);
+        if !attr.syms().ecj && attr.diags.len() > mark {
+            single_warnings(&mut attr.diags, mark);
+            let warnings = attr.diags[mark..].iter();
+            let warnings = warnings.filter(|d| d.severity == merapi_diag::Severity::Warning);
+            warned.extend(warnings.map(|d| (i, d.clone())));
+        }
+    }
+    if !warned.is_empty() {
+        repeat_component_warnings(cx, attr, &syntax, &warned, canonical);
     }
     canonical_types.extend(canonical_elements.into_iter().flatten());
     let as_field = !cx.syms.ecj

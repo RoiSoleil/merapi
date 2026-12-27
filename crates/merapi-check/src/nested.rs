@@ -1761,7 +1761,7 @@ impl<'a> Attr<'a, '_> {
             return Expr::error(pos);
         }
         if !self.syms().ecj && self.cx.sources.options.javac >= 26 {
-            self.created_type_annotations(&ct);
+            self.created_type_annotations(&ct, true);
         } else {
             self.declared_type_annotations(&ast::Type::ClassType(ct.clone()));
         }

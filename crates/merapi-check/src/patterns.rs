@@ -1410,9 +1410,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 {
                     self.check_preview_primitive(node);
                 }
+                let annotations_mark = self.diags.len();
                 self.check_annotation_types(tp.syntax(), |a| crate::annotate::DeclKind::Local {
                     var: tp.ty().is_some_and(|t| a.is_var_local(&t)),
                 });
+                if self.defers_lints() {
+                    let javac = self.cx.sources.options.javac;
+                    crate::deferred::split_deferred(&mut self.diags, annotations_mark, javac);
+                }
                 let name = tp.name();
                 let var = match &name {
                     Some(tok) if tok.kind() == UNDERSCORE || tok.text() == "_" => None,

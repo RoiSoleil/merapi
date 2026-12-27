@@ -28,15 +28,40 @@ fn integral_value(c: &Const) -> Option<i64> {
     }
 }
 
-fn is_reported_class(cx: &crate::attr::ClassCx<'_>, class: ClassId) -> bool {
-    if cx.model.is_known_unreported(class) {
-        return false;
-    }
+#[inline]
+pub(crate) fn is_reported_class(cx: &crate::attr::ClassCx<'_>, class: ClassId) -> bool {
+    !cx.model.is_known_unreported(class) && settle_reported_class(cx, class)
+}
+
+fn settle_reported_class(cx: &crate::attr::ClassCx<'_>, class: ClassId) -> bool {
     let reported = may_report_class(cx, class);
     if !reported {
         cx.model.mark_unreported(class);
     }
     reported
+}
+
+fn may_be_auxiliary(
+    cx: &crate::attr::ClassCx<'_>,
+    class: ClassId,
+    info: &merapi_model::ClassInfo,
+) -> bool {
+    if info.nesting != merapi_model::Nesting::TopLevel {
+        return false;
+    }
+    let simple = info.simple_name.as_str();
+    let sources = cx.sources;
+    match sources.class_index(class) {
+        Some(i) => {
+            let data = &sources.files[sources.classes()[i].file];
+            !info.flags.contains(merapi_model::Flags::PUBLIC)
+                && data.path.file_stem().is_none_or(|s| s != simple)
+        }
+        None => info
+            .source_file
+            .and_then(|file| file.as_str().strip_suffix(".java"))
+            .is_some_and(|stem| stem != simple),
+    }
 }
 
 fn may_report_class(cx: &crate::attr::ClassCx<'_>, class: ClassId) -> bool {
@@ -48,7 +73,7 @@ fn may_report_class(cx: &crate::attr::ClassCx<'_>, class: ClassId) -> bool {
     let Ok(info) = model.complete(class) else {
         return true;
     };
-    cx.sources.options.lints & auxiliary != 0
+    cx.sources.options.lints & auxiliary != 0 && may_be_auxiliary(cx, class, info)
         || cx.preview
         || info.flags.intersects(preview)
         || cx

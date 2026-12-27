@@ -13537,3 +13537,63 @@ fn packages_of_the_class_path_and_of_a_module_conflict_like_ecj() {
         assert!(accepted, "{source}\n{text}");
     }
 }
+
+#[test]
+fn deprecated_annotations_are_placed_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let source = r#"@p.D class C {
+  @p.O.In int a;
+  @p.M(x = 1) void m() { }
+  void n(java.util.List<String> l) { for (@p.D String s : l) { } }
+}
+"#;
+    let annotations = [
+        ("D", "@Deprecated public @interface D { }"),
+        (
+            "O",
+            "public class O { @Deprecated public @interface In { } }",
+        ),
+        ("M", "public @interface M { @Deprecated int x(); }"),
+    ];
+    fs::create_dir(work.path().join("p")).unwrap();
+    for (name, text) in annotations {
+        let path = work.path().join(format!("p/{name}.java"));
+        fs::write(path, format!("package p; {text}")).unwrap();
+    }
+    fs::write(work.path().join("C.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .args([
+            "--mode=ecj",
+            "-21",
+            "-warn:deprecation",
+            "-proc:none",
+            "-d",
+            "none",
+        ])
+        .args(["-cp", ".", "-sourcepath", ".", "C.java"])
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let found: Vec<(&str, &str)> = lines
+        .windows(2)
+        .filter(|l| l[0].trim_start().starts_with('^'))
+        .map(|l| (l[0].trim_start_matches('\t'), l[1]))
+        .collect();
+    let expected = [
+        ("   ^", "The type D is deprecated"),
+        ("     ^^", "The type O.In is deprecated"),
+        ("     ^", "The method x() from the type M is deprecated"),
+        (
+            "                                           ^",
+            "The type D is deprecated",
+        ),
+    ];
+    assert_eq!(found, expected, "{text}");
+}

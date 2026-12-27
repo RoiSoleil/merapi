@@ -255,7 +255,9 @@ impl Attr<'_, '_> {
                         );
                         known.push(ResourceBinding::Local(var));
                         if let Some(tnode) = r.ty() {
-                            self.declared_type_annotations(&tnode);
+                            if self.declared_type_annotations(&tnode) {
+                                self.lint_type_annotations(tnode.syntax());
+                            }
                             let (mut annos, preceding_len) = if is_var_decl {
                                 let collected = self.collect_type_annos(r.syntax(), &tnode, &ty);
                                 let len = collected.len();
@@ -381,6 +383,11 @@ impl Attr<'_, '_> {
             self.check_annotation_types(param.syntax(), |_| kind);
             let type_nodes = param.types();
             let multi = type_nodes.len() > 1;
+            if crate::annotate::green_has_annotation(&param.syntax().green()) {
+                for tn in &type_nodes {
+                    self.lint_type_annotations(tn.syntax());
+                }
+            }
             let mut alts: Vec<(Type, TextSize)> = Vec::new();
             let mut alt_annos: Vec<Vec<crate::annotate::PathAnno>> = Vec::new();
             let ecj = self.cx.sources.options.ecj.active;

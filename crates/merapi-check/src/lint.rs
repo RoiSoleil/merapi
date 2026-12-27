@@ -305,7 +305,12 @@ pub fn suppression_ranges(green: &rowan::GreenNode) -> Vec<(merapi_span::TextRan
                 {
                     let set = if matches!(
                         parent,
-                        LOCAL_VAR_DECL | PARAMETER | RESOURCE | CATCH_PARAMETER | PACKAGE_DECL
+                        LOCAL_VAR_DECL
+                            | PARAMETER
+                            | RESOURCE
+                            | CATCH_PARAMETER
+                            | PACKAGE_DECL
+                            | TYPE_PATTERN
                     ) {
                         crate::enter::green_variable_suppressions_node(green)
                     } else {
