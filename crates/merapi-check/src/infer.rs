@@ -199,7 +199,7 @@ fn is_standalone(node: &SyntaxNode) -> bool {
     false
 }
 
-fn strip(e: &ast::Expr) -> ast::Expr {
+pub(crate) fn strip(e: &ast::Expr) -> ast::Expr {
     let mut e = e.clone();
     while let ast::Expr::ParenExpr(p) = &e {
         match p.expr() {

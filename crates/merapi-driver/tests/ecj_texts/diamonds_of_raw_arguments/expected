@@ -1,0 +1,671 @@
+true
+----------
+1. WARNING in After.java (at line 7)
+	void m(List l) {
+	       ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+2. WARNING in After.java (at line 8)
+	List<String> a = new ArrayList<>(l);
+	             ^
+The value of the local variable a is not used
+----------
+3. WARNING in After.java (at line 8)
+	List<String> a = new ArrayList<>(l);
+	                 ^^^^^^^^^^^^^^^^^^
+Type safety: The constructor ArrayList(Collection) belongs to the raw type ArrayList. References to generic type ArrayList<E> should be parameterized
+----------
+4. WARNING in After.java (at line 8)
+	List<String> a = new ArrayList<>(l);
+	                 ^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type ArrayList needs unchecked conversion to conform to List<String>
+----------
+5. WARNING in After.java (at line 9)
+	ArrayDeque raw = new ArrayDeque();
+	^^^^^^^^^^
+ArrayDeque is a raw type. References to generic type ArrayDeque<E> should be parameterized
+----------
+6. WARNING in After.java (at line 9)
+	ArrayDeque raw = new ArrayDeque();
+	                     ^^^^^^^^^^
+ArrayDeque is a raw type. References to generic type ArrayDeque<E> should be parameterized
+----------
+7. WARNING in After.java (at line 10)
+	raw.add("");
+	^^^^^^^^^^^
+Type safety: The method add(Object) belongs to the raw type ArrayDeque. References to generic type ArrayDeque<E> should be parameterized
+----------
+8. WARNING in After.java (at line 11)
+	Deque<String> d = new ArrayDeque<>(l);
+	              ^
+The value of the local variable d is not used
+----------
+9. WARNING in After.java (at line 11)
+	Deque<String> d = new ArrayDeque<>(l);
+	                  ^^^^^^^^^^^^^^^^^^^
+Type safety: The constructor ArrayDeque(Collection<?>) belongs to the raw type ArrayDeque. References to generic type ArrayDeque<E> should be parameterized
+----------
+10. WARNING in After.java (at line 11)
+	Deque<String> d = new ArrayDeque<>(l);
+	                  ^^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type ArrayDeque needs unchecked conversion to conform to Deque<String>
+----------
+----------
+11. WARNING in Creations.java (at line 19)
+	void first(List l, Map m) {
+	           ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+12. WARNING in Creations.java (at line 19)
+	void first(List l, Map m) {
+	                   ^^^
+Map is a raw type. References to generic type Map<K,V> should be parameterized
+----------
+13. WARNING in Creations.java (at line 20)
+	List<String> a = new ArrayList<>(l);
+	             ^
+The value of the local variable a is not used
+----------
+14. WARNING in Creations.java (at line 20)
+	List<String> a = new ArrayList<>(l);
+	                 ^^^^^^^^^^^^^^^^^^
+Type safety: The constructor ArrayList(Collection<?>) belongs to the raw type ArrayList. References to generic type ArrayList<E> should be parameterized
+----------
+15. WARNING in Creations.java (at line 20)
+	List<String> a = new ArrayList<>(l);
+	                 ^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type ArrayList needs unchecked conversion to conform to List<String>
+----------
+16. WARNING in Creations.java (at line 21)
+	Map<String, String> b = new HashMap<>(m);
+	                    ^
+The value of the local variable b is not used
+----------
+17. WARNING in Creations.java (at line 21)
+	Map<String, String> b = new HashMap<>(m);
+	                        ^^^^^^^^^^^^^^^^
+Type safety: The constructor HashMap(Map) belongs to the raw type HashMap. References to generic type HashMap<K,V> should be parameterized
+----------
+18. WARNING in Creations.java (at line 21)
+	Map<String, String> b = new HashMap<>(m);
+	                        ^^^^^^^^^^^^^^^^
+Type safety: The expression of type HashMap needs unchecked conversion to conform to Map<String,String>
+----------
+19. WARNING in Creations.java (at line 22)
+	take(new ArrayList<>(l));
+	     ^^^^^^^^^^^^^^^^^^
+Type safety: The constructor ArrayList(Collection<?>) belongs to the raw type ArrayList. References to generic type ArrayList<E> should be parameterized
+----------
+20. WARNING in Creations.java (at line 22)
+	take(new ArrayList<>(l));
+	     ^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type ArrayList needs unchecked conversion to conform to List<String>
+----------
+21. WARNING in Creations.java (at line 24)
+	List<String> second(List l, Map m, Collection c) {
+	                    ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+22. WARNING in Creations.java (at line 24)
+	List<String> second(List l, Map m, Collection c) {
+	                            ^^^
+Map is a raw type. References to generic type Map<K,V> should be parameterized
+----------
+23. WARNING in Creations.java (at line 24)
+	List<String> second(List l, Map m, Collection c) {
+	                                   ^^^^^^^^^^
+Collection is a raw type. References to generic type Collection<E> should be parameterized
+----------
+24. WARNING in Creations.java (at line 25)
+	Map<String, String> b = new HashMap<>(m);
+	                    ^
+The value of the local variable b is not used
+----------
+25. WARNING in Creations.java (at line 25)
+	Map<String, String> b = new HashMap<>(m);
+	                        ^^^^^^^^^^^^^^^^
+Type safety: The constructor HashMap(Map<?,?>) belongs to the raw type HashMap. References to generic type HashMap<K,V> should be parameterized
+----------
+26. WARNING in Creations.java (at line 25)
+	Map<String, String> b = new HashMap<>(m);
+	                        ^^^^^^^^^^^^^^^^
+Type safety: The expression of type HashMap needs unchecked conversion to conform to Map<String,String>
+----------
+27. WARNING in Creations.java (at line 26)
+	TreeSet<String> s = new TreeSet<>(c);
+	                ^
+The value of the local variable s is not used
+----------
+28. WARNING in Creations.java (at line 26)
+	TreeSet<String> s = new TreeSet<>(c);
+	                    ^^^^^^^^^^^^^^^^
+Type safety: The constructor TreeSet(Collection) belongs to the raw type TreeSet. References to generic type TreeSet<E> should be parameterized
+----------
+29. WARNING in Creations.java (at line 26)
+	TreeSet<String> s = new TreeSet<>(c);
+	                    ^^^^^^^^^^^^^^^^
+Type safety: The expression of type TreeSet needs unchecked conversion to conform to TreeSet<String>
+----------
+30. WARNING in Creations.java (at line 27)
+	return new ArrayList<>(l);
+	       ^^^^^^^^^^^^^^^^^^
+Type safety: The constructor ArrayList(Collection<?>) belongs to the raw type ArrayList. References to generic type ArrayList<E> should be parameterized
+----------
+31. WARNING in Creations.java (at line 27)
+	return new ArrayList<>(l);
+	       ^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type ArrayList needs unchecked conversion to conform to List<String>
+----------
+32. WARNING in Creations.java (at line 29)
+	void own(List l) {
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+33. WARNING in Creations.java (at line 30)
+	Holder<String> a = new Holder<>(l);
+	               ^
+The value of the local variable a is not used
+----------
+34. WARNING in Creations.java (at line 30)
+	Holder<String> a = new Holder<>(l);
+	                   ^^^^^^^^^^^^^^^
+Type safety: The constructor Creations.Holder(List) belongs to the raw type Creations.Holder. References to generic type Creations.Holder<T> should be parameterized
+----------
+35. WARNING in Creations.java (at line 30)
+	Holder<String> a = new Holder<>(l);
+	                   ^^^^^^^^^^^^^^^
+Type safety: The expression of type Creations.Holder needs unchecked conversion to conform to Creations.Holder<String>
+----------
+36. WARNING in Creations.java (at line 31)
+	Holder<String> b = new Holder<>(l);
+	               ^
+The value of the local variable b is not used
+----------
+37. WARNING in Creations.java (at line 31)
+	Holder<String> b = new Holder<>(l);
+	                   ^^^^^^^^^^^^^^^
+Type safety: The constructor Creations.Holder(List) belongs to the raw type Creations.Holder. References to generic type Creations.Holder<T> should be parameterized
+----------
+38. WARNING in Creations.java (at line 31)
+	Holder<String> b = new Holder<>(l);
+	                   ^^^^^^^^^^^^^^^
+Type safety: The expression of type Creations.Holder needs unchecked conversion to conform to Creations.Holder<String>
+----------
+39. WARNING in Creations.java (at line 32)
+	Holder<String> c = new Holder<>("", l);
+	               ^
+The value of the local variable c is not used
+----------
+40. WARNING in Creations.java (at line 32)
+	Holder<String> c = new Holder<>("", l);
+	                   ^^^^^^^^^^^^^^^^^^^
+Type safety: The constructor Creations.Holder(Object, List) belongs to the raw type Creations.Holder. References to generic type Creations.Holder<T> should be parameterized
+----------
+41. WARNING in Creations.java (at line 32)
+	Holder<String> c = new Holder<>("", l);
+	                   ^^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type Creations.Holder needs unchecked conversion to conform to Creations.Holder<String>
+----------
+42. WARNING in Creations.java (at line 33)
+	Holder<String> d = new Holder<>(1, l, l);
+	               ^
+The value of the local variable d is not used
+----------
+43. WARNING in Creations.java (at line 33)
+	Holder<String> d = new Holder<>(1, l, l);
+	                   ^^^^^^^^^^^^^^^^^^^^^
+Type safety: The constructor Creations.Holder(int, List...) belongs to the raw type Creations.Holder. References to generic type Creations.Holder<T> should be parameterized
+----------
+44. WARNING in Creations.java (at line 33)
+	Holder<String> d = new Holder<>(1, l, l);
+	                   ^^^^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type Creations.Holder needs unchecked conversion to conform to Creations.Holder<String>
+----------
+45. WARNING in Creations.java (at line 34)
+	Getter<String> e = new Getter<>(l);
+	               ^
+The value of the local variable e is not used
+----------
+46. WARNING in Creations.java (at line 34)
+	Getter<String> e = new Getter<>(l);
+	                   ^^^^^^^^^^^^^^^
+Type safety: The constructor Creations.Getter(List) belongs to the raw type Creations.Getter. References to generic type Creations.Getter<T> should be parameterized
+----------
+47. WARNING in Creations.java (at line 34)
+	Getter<String> e = new Getter<>(l);
+	                   ^^^^^^^^^^^^^^^
+Type safety: The expression of type Creations.Getter needs unchecked conversion to conform to Creations.Getter<String>
+----------
+48. WARNING in Creations.java (at line 35)
+	Getter<String> f = new Getter<>(l);
+	               ^
+The value of the local variable f is not used
+----------
+49. WARNING in Creations.java (at line 35)
+	Getter<String> f = new Getter<>(l);
+	                   ^^^^^^^^^^^^^^^
+Type safety: The constructor Creations.Getter(List<Object>) belongs to the raw type Creations.Getter. References to generic type Creations.Getter<T> should be parameterized
+----------
+50. WARNING in Creations.java (at line 35)
+	Getter<String> f = new Getter<>(l);
+	                   ^^^^^^^^^^^^^^^
+Type safety: The expression of type Creations.Getter needs unchecked conversion to conform to Creations.Getter<String>
+----------
+51. WARNING in Creations.java (at line 35)
+	Getter<String> f = new Getter<>(l);
+	                                ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<Object>
+----------
+52. WARNING in Creations.java (at line 38)
+	void quiet(List l) {
+	           ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+53. WARNING in Creations.java (at line 39)
+	List<String> a = new ArrayList<>(l);
+	             ^
+The value of the local variable a is not used
+----------
+54. WARNING in Creations.java (at line 41)
+	void explicit(List l, List<?> w, List<String> s) {
+	              ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+55. WARNING in Creations.java (at line 42)
+	List<String> a = new ArrayList<String>(l);
+	             ^
+The value of the local variable a is not used
+----------
+56. WARNING in Creations.java (at line 42)
+	List<String> a = new ArrayList<String>(l);
+	                                       ^
+Type safety: The expression of type List needs unchecked conversion to conform to Collection<? extends String>
+----------
+57. WARNING in Creations.java (at line 43)
+	List<Object> b = new ArrayList<>(w);
+	             ^
+The value of the local variable b is not used
+----------
+58. WARNING in Creations.java (at line 44)
+	List<String> c = new ArrayList<>(s);
+	             ^
+The value of the local variable c is not used
+----------
+----------
+59. WARNING in Nested.java (at line 18)
+	static class Kept extends LinkedHashSet {}
+	             ^^^^
+The serializable class Kept does not declare a static final serialVersionUID field of type long
+----------
+60. WARNING in Nested.java (at line 18)
+	static class Kept extends LinkedHashSet {}
+	                          ^^^^^^^^^^^^^
+LinkedHashSet is a raw type. References to generic type LinkedHashSet<E> should be parameterized
+----------
+61. WARNING in Nested.java (at line 19)
+	static Future raw() { return null; }
+	       ^^^^^^
+Future is a raw type. References to generic type Future<V> should be parameterized
+----------
+62. WARNING in Nested.java (at line 20)
+	static List list() { return null; }
+	       ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+63. WARNING in Nested.java (at line 22)
+	List<String> diamond(List l) { return new ArrayList<>(new HashSet<>(l)); }
+	                     ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+64. WARNING in Nested.java (at line 22)
+	List<String> diamond(List l) { return new ArrayList<>(new HashSet<>(l)); }
+	                                                      ^^^^^^^^^^^^^^^^
+Type safety: The constructor HashSet(Collection<?>) belongs to the raw type HashSet. References to generic type HashSet<E> should be parameterized
+----------
+65. WARNING in Nested.java (at line 22)
+	List<String> diamond(List l) { return new ArrayList<>(new HashSet<>(l)); }
+	                                                      ^^^^^^^^^^^^^^^^
+Type safety: The expression of type HashSet needs unchecked conversion to conform to Collection<? extends String>
+----------
+66. WARNING in Nested.java (at line 23)
+	List<String> call(List l) { return new ArrayList<>(same(l)); }
+	                  ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+67. WARNING in Nested.java (at line 23)
+	List<String> call(List l) { return new ArrayList<>(same(l)); }
+	                                                   ^^^^^^^
+Type safety: Unchecked invocation same(List) of the generic method same(List<T>) of type Nested
+----------
+68. WARNING in Nested.java (at line 23)
+	List<String> call(List l) { return new ArrayList<>(same(l)); }
+	                                                   ^^^^^^^
+Type safety: The expression of type List needs unchecked conversion to conform to Collection<? extends String>
+----------
+69. WARNING in Nested.java (at line 23)
+	List<String> call(List l) { return new ArrayList<>(same(l)); }
+	                                                        ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<Object>
+----------
+70. WARNING in Nested.java (at line 24)
+	void variables(List<Pair<String, Future<String>>> z) { z.add(new Pair<>("", raw())); }
+	                                                                            ^^^^^
+Type safety: The expression of type Future needs unchecked conversion to conform to Future<String>
+----------
+71. WARNING in Nested.java (at line 25)
+	List<String> plain() { return new ArrayList<>(list()); }
+	                              ^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: The constructor ArrayList(Collection<?>) belongs to the raw type ArrayList. References to generic type ArrayList<E> should be parameterized
+----------
+72. WARNING in Nested.java (at line 25)
+	List<String> plain() { return new ArrayList<>(list()); }
+	                              ^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type ArrayList needs unchecked conversion to conform to List<String>
+----------
+73. WARNING in Nested.java (at line 26)
+	List<String> cast(List l) { return new ArrayList<>((Collection) same(l)); }
+	                  ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+74. WARNING in Nested.java (at line 26)
+	List<String> cast(List l) { return new ArrayList<>((Collection) same(l)); }
+	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: The constructor ArrayList(Collection<?>) belongs to the raw type ArrayList. References to generic type ArrayList<E> should be parameterized
+----------
+75. WARNING in Nested.java (at line 26)
+	List<String> cast(List l) { return new ArrayList<>((Collection) same(l)); }
+	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type ArrayList needs unchecked conversion to conform to List<String>
+----------
+76. WARNING in Nested.java (at line 26)
+	List<String> cast(List l) { return new ArrayList<>((Collection) same(l)); }
+	                                                    ^^^^^^^^^^
+Collection is a raw type. References to generic type Collection<E> should be parameterized
+----------
+77. WARNING in Nested.java (at line 26)
+	List<String> cast(List l) { return new ArrayList<>((Collection) same(l)); }
+	                                                                ^^^^^^^
+Type safety: Unchecked invocation same(List) of the generic method same(List<T>) of type Nested
+----------
+78. WARNING in Nested.java (at line 26)
+	List<String> cast(List l) { return new ArrayList<>((Collection) same(l)); }
+	                                                                     ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<Object>
+----------
+79. WARNING in Nested.java (at line 27)
+	List<String> parenthesized(List l) { return (new ArrayList<>((l))); }
+	                           ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+80. WARNING in Nested.java (at line 27)
+	List<String> parenthesized(List l) { return (new ArrayList<>((l))); }
+	                                            ^^^^^^^^^^^^^^^^^^^^^^
+Type safety: The constructor ArrayList(Collection<?>) belongs to the raw type ArrayList. References to generic type ArrayList<E> should be parameterized
+----------
+81. WARNING in Nested.java (at line 27)
+	List<String> parenthesized(List l) { return (new ArrayList<>((l))); }
+	                                            ^^^^^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type ArrayList needs unchecked conversion to conform to List<String>
+----------
+82. WARNING in Nested.java (at line 28)
+	void anonymous(List l) { Object o = new Vector<>(l) { }; Object p = new Vector<>(l); }
+	               ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+83. WARNING in Nested.java (at line 28)
+	void anonymous(List l) { Object o = new Vector<>(l) { }; Object p = new Vector<>(l); }
+	                                ^
+The value of the local variable o is not used
+----------
+84. WARNING in Nested.java (at line 28)
+	void anonymous(List l) { Object o = new Vector<>(l) { }; Object p = new Vector<>(l); }
+	                                    ^^^^^^^^^^^^^^^^^^^
+Type safety: The constructor Vector(Collection) belongs to the raw type Vector. References to generic type Vector<E> should be parameterized
+----------
+85. WARNING in Nested.java (at line 28)
+	void anonymous(List l) { Object o = new Vector<>(l) { }; Object p = new Vector<>(l); }
+	                                        ^^^^^^^^^^^
+Type safety: The constructor Vector(Collection) belongs to the raw type Vector. References to generic type Vector<E> should be parameterized
+----------
+86. WARNING in Nested.java (at line 28)
+	void anonymous(List l) { Object o = new Vector<>(l) { }; Object p = new Vector<>(l); }
+	                                                                ^
+The value of the local variable p is not used
+----------
+87. WARNING in Nested.java (at line 28)
+	void anonymous(List l) { Object o = new Vector<>(l) { }; Object p = new Vector<>(l); }
+	                                                                    ^^^^^^^^^^^^^^^
+Type safety: The constructor Vector(Collection<?>) belongs to the raw type Vector. References to generic type Vector<E> should be parameterized
+----------
+88. WARNING in Nested.java (at line 29)
+	void read(Deque d, ArrayDeque r, TreeSet s, List l) {
+	          ^^^^^
+Deque is a raw type. References to generic type Deque<E> should be parameterized
+----------
+89. WARNING in Nested.java (at line 29)
+	void read(Deque d, ArrayDeque r, TreeSet s, List l) {
+	                   ^^^^^^^^^^
+ArrayDeque is a raw type. References to generic type ArrayDeque<E> should be parameterized
+----------
+90. WARNING in Nested.java (at line 29)
+	void read(Deque d, ArrayDeque r, TreeSet s, List l) {
+	                                 ^^^^^^^
+TreeSet is a raw type. References to generic type TreeSet<E> should be parameterized
+----------
+91. WARNING in Nested.java (at line 29)
+	void read(Deque d, ArrayDeque r, TreeSet s, List l) {
+	                                            ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+92. WARNING in Nested.java (at line 31)
+	Deque<String> a = new ArrayDeque<>(l);
+	              ^
+The value of the local variable a is not used
+----------
+93. WARNING in Nested.java (at line 31)
+	Deque<String> a = new ArrayDeque<>(l);
+	                  ^^^^^^^^^^^^^^^^^^^
+Type safety: The constructor ArrayDeque(Collection<?>) belongs to the raw type ArrayDeque. References to generic type ArrayDeque<E> should be parameterized
+----------
+94. WARNING in Nested.java (at line 31)
+	Deque<String> a = new ArrayDeque<>(l);
+	                  ^^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type ArrayDeque needs unchecked conversion to conform to Deque<String>
+----------
+95. WARNING in Nested.java (at line 33)
+	Set<String> b = new TreeSet<>(l);
+	            ^
+The value of the local variable b is not used
+----------
+96. WARNING in Nested.java (at line 33)
+	Set<String> b = new TreeSet<>(l);
+	                ^^^^^^^^^^^^^^^^
+Type safety: The constructor TreeSet(Collection<?>) belongs to the raw type TreeSet. References to generic type TreeSet<E> should be parameterized
+----------
+97. WARNING in Nested.java (at line 33)
+	Set<String> b = new TreeSet<>(l);
+	                ^^^^^^^^^^^^^^^^
+Type safety: The expression of type TreeSet needs unchecked conversion to conform to Set<String>
+----------
+98. WARNING in Nested.java (at line 35)
+	Set<String> inherited(List l) { return new LinkedHashSet<>(l); }
+	                      ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+99. WARNING in Nested.java (at line 35)
+	Set<String> inherited(List l) { return new LinkedHashSet<>(l); }
+	                                       ^^^^^^^^^^^^^^^^^^^^^^
+Type safety: The constructor LinkedHashSet(Collection<?>) belongs to the raw type LinkedHashSet. References to generic type LinkedHashSet<E> should be parameterized
+----------
+100. WARNING in Nested.java (at line 35)
+	Set<String> inherited(List l) { return new LinkedHashSet<>(l); }
+	                                       ^^^^^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type LinkedHashSet needs unchecked conversion to conform to Set<String>
+----------
+101. WARNING in Nested.java (at line 36)
+	void cells(List l) {
+	           ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+102. WARNING in Nested.java (at line 37)
+	class Cell<T> { Cell(List<T> l) {} T t() { return null; } }
+	                                     ^^^
+The method t() from the type Cell<T> is never used locally
+----------
+103. WARNING in Nested.java (at line 38)
+	Cell<String> a = new Cell<>(l);
+	             ^
+The value of the local variable a is not used
+----------
+104. WARNING in Nested.java (at line 38)
+	Cell<String> a = new Cell<>(l);
+	                 ^^^^^^^^^^^^^
+Type safety: The constructor Cell(List) belongs to the raw type Cell. References to generic type Cell<T> should be parameterized
+----------
+105. WARNING in Nested.java (at line 38)
+	Cell<String> a = new Cell<>(l);
+	                 ^^^^^^^^^^^^^
+Type safety: The expression of type Cell needs unchecked conversion to conform to Cell<String>
+----------
+106. WARNING in Nested.java (at line 39)
+	Cell<String> b = new Cell<>(l);
+	             ^
+The value of the local variable b is not used
+----------
+107. WARNING in Nested.java (at line 39)
+	Cell<String> b = new Cell<>(l);
+	                 ^^^^^^^^^^^^^
+Type safety: The constructor Cell(List<Object>) belongs to the raw type Cell. References to generic type Cell<T> should be parameterized
+----------
+108. WARNING in Nested.java (at line 39)
+	Cell<String> b = new Cell<>(l);
+	                 ^^^^^^^^^^^^^
+Type safety: The expression of type Cell needs unchecked conversion to conform to Cell<String>
+----------
+109. WARNING in Nested.java (at line 39)
+	Cell<String> b = new Cell<>(l);
+	                            ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<Object>
+----------
+110. WARNING in Nested.java (at line 41)
+	void cells2(List l) {
+	            ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+111. WARNING in Nested.java (at line 42)
+	class Cell<T> { Cell(List<T> l) {} T t() { return null; } }
+	                                     ^^^
+The method t() from the type Cell<T> is never used locally
+----------
+112. WARNING in Nested.java (at line 43)
+	Cell<String> a = new Cell<>(l);
+	             ^
+The value of the local variable a is not used
+----------
+113. WARNING in Nested.java (at line 43)
+	Cell<String> a = new Cell<>(l);
+	                 ^^^^^^^^^^^^^
+Type safety: The constructor Cell(List) belongs to the raw type Cell. References to generic type Cell<T> should be parameterized
+----------
+114. WARNING in Nested.java (at line 43)
+	Cell<String> a = new Cell<>(l);
+	                 ^^^^^^^^^^^^^
+Type safety: The expression of type Cell needs unchecked conversion to conform to Cell<String>
+----------
+115. WARNING in Nested.java (at line 44)
+	Cell<String> b = new Cell<>(l);
+	             ^
+The value of the local variable b is not used
+----------
+116. WARNING in Nested.java (at line 44)
+	Cell<String> b = new Cell<>(l);
+	                 ^^^^^^^^^^^^^
+Type safety: The constructor Cell(List<Object>) belongs to the raw type Cell. References to generic type Cell<T> should be parameterized
+----------
+117. WARNING in Nested.java (at line 44)
+	Cell<String> b = new Cell<>(l);
+	                 ^^^^^^^^^^^^^
+Type safety: The expression of type Cell needs unchecked conversion to conform to Cell<String>
+----------
+118. WARNING in Nested.java (at line 44)
+	Cell<String> b = new Cell<>(l);
+	                            ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<Object>
+----------
+119. WARNING in Nested.java (at line 46)
+	Set<String> field = new HashSet<>(list());
+	                    ^^^^^^^^^^^^^^^^^^^^^
+Type safety: The constructor HashSet(Collection<?>) belongs to the raw type HashSet. References to generic type HashSet<E> should be parameterized
+----------
+120. WARNING in Nested.java (at line 46)
+	Set<String> field = new HashSet<>(list());
+	                    ^^^^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type HashSet needs unchecked conversion to conform to Set<String>
+----------
+----------
+121. WARNING in Quiet.java (at line 8)
+	void first(List l, Set raw) {
+	           ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+122. WARNING in Quiet.java (at line 8)
+	void first(List l, Set raw) {
+	                   ^^^
+Set is a raw type. References to generic type Set<E> should be parameterized
+----------
+123. WARNING in Quiet.java (at line 9)
+	List<String> a = new LinkedList<>(l);
+	             ^
+The value of the local variable a is not used
+----------
+124. WARNING in Quiet.java (at line 12)
+	void second(List l) {
+	            ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+125. WARNING in Quiet.java (at line 13)
+	List<String> a = new LinkedList<>(l);
+	             ^
+The value of the local variable a is not used
+----------
+126. WARNING in Quiet.java (at line 13)
+	List<String> a = new LinkedList<>(l);
+	                 ^^^^^^^^^^^^^^^^^^^
+Type safety: The constructor LinkedList(Collection<?>) belongs to the raw type LinkedList. References to generic type LinkedList<E> should be parameterized
+----------
+127. WARNING in Quiet.java (at line 13)
+	List<String> a = new LinkedList<>(l);
+	                 ^^^^^^^^^^^^^^^^^^^
+Type safety: The expression of type LinkedList needs unchecked conversion to conform to List<String>
+----------
+128. WARNING in Quiet.java (at line 14)
+	Set<String> b = new HashSet<>(l);
+	            ^
+The value of the local variable b is not used
+----------
+129. WARNING in Quiet.java (at line 14)
+	Set<String> b = new HashSet<>(l);
+	                ^^^^^^^^^^^^^^^^
+Type safety: The constructor HashSet(Collection<?>) belongs to the raw type HashSet. References to generic type HashSet<E> should be parameterized
+----------
+130. WARNING in Quiet.java (at line 14)
+	Set<String> b = new HashSet<>(l);
+	                ^^^^^^^^^^^^^^^^
+Type safety: The expression of type HashSet needs unchecked conversion to conform to Set<String>
+----------
+131. WARNING in Quiet.java (at line 15)
+	Set<String> c = new HashSet<>(l);
+	            ^
+The value of the local variable c is not used
+----------
+132. WARNING in Quiet.java (at line 15)
+	Set<String> c = new HashSet<>(l);
+	                ^^^^^^^^^^^^^^^^
+Type safety: The constructor HashSet(Collection<?>) belongs to the raw type HashSet. References to generic type HashSet<E> should be parameterized
+----------
+133. WARNING in Quiet.java (at line 15)
+	Set<String> c = new HashSet<>(l);
+	                ^^^^^^^^^^^^^^^^
+Type safety: The expression of type HashSet needs unchecked conversion to conform to Set<String>
+----------
+133 problems (133 warnings)

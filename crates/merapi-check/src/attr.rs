@@ -3869,7 +3869,13 @@ pub fn attribute_with<'a>(
     } else if sources.classes()[index].kind == crate::enter::NestKind::Member {
         crate::hiding::check_member_enclosing_collision(&cx);
     }
-    if !sources.options.ecj.active {
+    if sources.options.ecj.active {
+        let local = matches!(
+            sources.classes()[index].kind,
+            crate::enter::NestKind::Local | crate::enter::NestKind::Anonymous
+        );
+        diagnostics.extend(crate::gattr::ecj_inherited_raw_types(&cx, local, start_pos));
+    } else {
         diagnostics.extend(enclosing_name_clash(&cx, &class_node));
     }
     let mut unit_flags = info.flags;

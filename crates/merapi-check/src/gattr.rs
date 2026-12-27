@@ -1,6 +1,6 @@
 use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{ClassId, Type};
-use merapi_span::Span;
+use merapi_span::{Span, Symbol};
 use merapi_syntax::ast::{self, AstNode};
 use merapi_syntax::{SyntaxKind, SyntaxNode};
 
@@ -222,7 +222,7 @@ impl Attr<'_, '_> {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            let (key, args) = if cand.name.as_str() == "<init>" {
+            let (key, mut args) = if cand.name.as_str() == "<init>" {
                 (
                     crate::ecj_messages::UNSAFE_RAW_CONSTRUCTOR,
                     vec![short.raw_short(m.class), params, short.short_class(m.class)],
@@ -238,6 +238,9 @@ impl Attr<'_, '_> {
                     ],
                 )
             };
+            if crate::generics::raw_members_name_a_variable(model, m.class, Some(cand.name)) {
+                args.push(model.class_name(m.class).to_string());
+            }
             let root = self.cx.sources.root(self.cx.scope.file_index);
             let at = match root.syntax().covering_element(at.range) {
                 rowan::NodeOrToken::Node(n)
@@ -268,6 +271,175 @@ impl Attr<'_, '_> {
         );
     }
 
+    fn ecj_raw_diamond(
+        &mut self,
+        cand: &Cand,
+        phase: u8,
+        applied: &[crate::ir::Expr],
+        nodes: Option<&ast::ArgList>,
+        ctx: &CallCtx<'_>,
+    ) -> Option<Option<Vec<Type>>> {
+        if cand.name.as_str() != "<init>" {
+            return None;
+        }
+        let (at, site) = (ctx.at, ctx.site);
+        let nodes: Vec<ast::Expr> = nodes?.args().collect();
+        let innermost = self.constructor_call(at)?;
+        let creation = innermost
+            .ancestors()
+            .take_while(|n| crate::unused::trimmed_range(n).start() == at.range.start())
+            .filter_map(ast::NewExpr::cast)
+            .find(|n| crate::unused::trimmed_range(n.syntax()).contains_range(at.range))
+            .or_else(|| ast::NewExpr::cast(innermost.clone()))?;
+        if !crate::infer::new_is_diamond(&creation) {
+            return None;
+        }
+        let model = self.model();
+        let id = cand.method?;
+        let (method, class) = (model.method(id)?, model.complete(id.class).ok()?);
+        let mt = self.types().mt?;
+        let unchecked: Vec<usize> = applied
+            .iter()
+            .zip(&nodes)
+            .enumerate()
+            .filter(|(i, (arg, node))| {
+                let param = method.params.get(*i).or(method.params.last());
+                let param = match param {
+                    Some(Type::Array(e)) if phase == 3 && i + 1 >= method.params.len() => {
+                        Some(&**e)
+                    }
+                    param => param,
+                };
+                param.is_some_and(|param| self.ecj_infers_unchecked(arg, node, param))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if unchecked.is_empty() {
+            return None;
+        }
+        let vars: Vec<Type> = class
+            .type_params
+            .iter()
+            .map(|v| Type::TypeVar(*v))
+            .collect();
+        let bounds: Vec<Type> = vars.iter().map(|v| self.types().erasure(v)).collect();
+        let generic = !method.type_params.is_empty();
+        let mut erased = Vec::new();
+        let mut substituted = Vec::new();
+        for (i, param) in method.params.iter().enumerate() {
+            let replaced = mt.subst(param, &vars, &bounds);
+            erased.push(self.types().erasure(param));
+            substituted.push(match cand.params.get(i) {
+                Some(inferred) if generic && replaced == *param => inferred.clone(),
+                _ => replaced,
+            });
+        }
+        let shown = |types: &[Type]| {
+            let mut types = types.to_vec();
+            let last = match types.last_mut() {
+                Some(last) if method.is_varargs() => match last {
+                    Type::Array(e) => {
+                        *last = (**e).clone();
+                        "..."
+                    }
+                    _ => "",
+                },
+                _ => "",
+            };
+            format!("{}{last}", self.ecj_render_types(&types).join(", "))
+        };
+        let short = crate::unused::Short(model);
+        let mut args = vec![
+            short.raw_short(id.class),
+            shown(&erased),
+            short.short_class(id.class),
+        ];
+        match site {
+            Some(Type::Class(site)) if site.outer.is_some() => {
+                let outer = site.outer.as_ref()?;
+                args[0] = format!("{}.{}", short.short_type(outer), short.simple(id.class));
+            }
+            _ => {
+                let inner = !class.flags.contains(merapi_model::Flags::STATIC);
+                if let merapi_model::Nesting::Member { outer } = class.nesting
+                    && inner
+                    && self.types().is_generic(outer)
+                {
+                    return None;
+                }
+            }
+        }
+        let outermost = std::iter::successors(Some(creation.syntax().clone()), |n| {
+            n.parent()
+                .filter(|p| p.kind() == merapi_syntax::SyntaxKind::PAREN_EXPR)
+        });
+        let range = crate::unused::trimmed_range(&outermost.last()?);
+        let key = crate::ecj_messages::UNSAFE_RAW_CONSTRUCTOR;
+        let anonymous = creation
+            .syntax()
+            .children()
+            .any(|n| n.kind() == merapi_syntax::SyntaxKind::CLASS_BODY);
+        let settles = crate::generics::raw_members_name_a_variable(model, id.class, None);
+        if anonymous {
+            let list = creation.syntax().children().find_map(ast::ArgList::cast)?;
+            let end = crate::unused::trimmed_range(list.syntax()).end();
+            let start = crate::unused::trimmed_range(creation.ty()?.syntax()).start();
+            let call = merapi_span::TextRange::new(start, end);
+            self.warn("unchecked", key, Span::new(at.file, range), &args);
+            if settles {
+                args.push(model.class_name(id.class).to_string());
+            }
+            self.warn("unchecked", key, Span::new(at.file, call), &args);
+            return Some(None);
+        }
+        if settles {
+            args.push(model.class_name(id.class).to_string());
+            args.push(shown(&substituted));
+            for node in unchecked.iter().filter_map(|i| nodes.get(*i)) {
+                args.push(u32::from(self.span_of(node.syntax()).range.start()).to_string());
+            }
+        }
+        self.warn("unchecked", key, Span::new(at.file, range), &args);
+        Some(settles.then_some(substituted))
+    }
+
+    fn ecj_infers_unchecked(&self, arg: &crate::ir::Expr, node: &ast::Expr, param: &Type) -> bool {
+        use crate::ir::ExprKind;
+        fn leaf(ty: &Type) -> &Type {
+            match ty {
+                Type::Array(element) => leaf(element),
+                ty => ty,
+            }
+        }
+        if !matches!(leaf(param), Type::Class(c) if !c.args.is_empty()) {
+            return false;
+        }
+        let node = crate::infer::strip(node);
+        let inferred = match &node {
+            ast::Expr::MethodCall(call) => {
+                let explicit = call
+                    .syntax()
+                    .children()
+                    .any(|n| ast::TypeArguments::can_cast(n.kind()));
+                let ExprKind::Invoke { method, .. } = &arg.kind else {
+                    return false;
+                };
+                let info = self.model().complete(method.owner).ok();
+                let info = info.as_ref().and_then(|info| {
+                    let same = |m: &&merapi_model::MethodInfo| {
+                        m.name == method.name && m.descriptor == method.descriptor
+                    };
+                    info.methods.iter().find(same)
+                });
+                !explicit && info.is_none_or(|m| self.mentions_method_tvar(&m.ret))
+            }
+            ast::Expr::NewExpr(new) => crate::infer::new_is_diamond(new),
+            ast::Expr::ConditionalExpr(_) | ast::Expr::SwitchExpr(_) => true,
+            _ => false,
+        };
+        !inferred && self.is_unchecked_conversion(&arg.ty, param)
+    }
+
     fn invocation_names(&self, cand: &Cand) -> (bool, String, String) {
         let ctor = cand.name.as_str() == "<init>";
         let name = if ctor {
@@ -278,12 +450,37 @@ impl Attr<'_, '_> {
         (ctor, name, cand.name.to_string())
     }
 
+    fn ecj_settle_raw_types(&mut self, raw: &Type, name: Symbol, at: Span) {
+        let model = self.model();
+        let mut seen = Vec::new();
+        let mut next = raw.class_id();
+        while let Some(class) = next.filter(|c| !seen.contains(c)) {
+            seen.push(class);
+            next = model.complete(class).ok().and_then(|i| i.superclass_id());
+        }
+        let settled: Vec<String> = seen
+            .into_iter()
+            .filter(|c| crate::generics::raw_members_name_a_variable(model, *c, Some(name)))
+            .map(|c| model.class_name(c).to_string())
+            .collect();
+        for class in settled {
+            self.diags.push(settled_raw_type(class, at));
+        }
+    }
+
     pub fn check_raw_call(
         &mut self,
         cand: &Cand,
         node: &SyntaxNode,
         (at_deferred, deferred): (usize, usize),
     ) {
+        if let Some(raw) = &cand.raw_site
+            && !cand.erased_params_changed
+            && self.cx.sources.options.ecj.active
+        {
+            let at = Span::new(self.cx.file, crate::unused::statement_range(node));
+            self.ecj_settle_raw_types(&raw.clone(), cand.name, at);
+        }
         if let Some(raw) = &cand.raw_site
             && cand.erased_params_changed
         {
@@ -446,8 +643,12 @@ impl Attr<'_, '_> {
         {
             self.ecj_redundant_argument_types(cand, phase, nodes);
         }
+        let mut raw_creation = None;
         if self.syms().ecj {
             let ecj_at = self.ecj_invocation_span(at);
+            if !param_missing && (!unchecked.is_empty() || cand.unchecked_infer) {
+                raw_creation = self.ecj_raw_diamond(cand, phase, args, nodes.as_ref(), &ctx);
+            }
             if phase == 3
                 && !param_missing
                 && !cand.flags.contains(merapi_model::Flags::SAFE_VARARGS)
@@ -466,6 +667,7 @@ impl Attr<'_, '_> {
                 );
             }
             if !param_missing
+                && raw_creation.is_none()
                 && cand.raw_site.is_none()
                 && (!unchecked.is_empty()
                     || cand.unchecked_targs
@@ -699,8 +901,10 @@ impl Attr<'_, '_> {
                     Some(n) => self.span_of(n.syntax()),
                     None => at,
                 };
-                let shown_req = match &declared {
-                    Some(d) if phase < 3 || i + 1 < d.len() => d[i].clone(),
+                let shown_req = match (&declared, &raw_creation) {
+                    (_, Some(None)) => continue,
+                    (_, Some(Some(params))) if i < params.len() => params[i].clone(),
+                    (Some(d), _) if phase < 3 || i + 1 < d.len() => d[i].clone(),
                     _ => t,
                 };
                 let forced = nodes
@@ -708,7 +912,8 @@ impl Attr<'_, '_> {
                     .and_then(|l| l.args().nth(i))
                     .zip(args.get(i))
                     .is_some_and(|(n, a)| self.ecj_forced_to_be_raw(a, n.syntax()));
-                if !forced {
+                let fits = raw_creation.is_some() && !self.is_unchecked_conversion(&s, &shown_req);
+                if !forced && !fits {
                     self.warn_unchecked_assign(at, &s, &shown_req);
                 }
             }
@@ -2956,4 +3161,42 @@ impl Attr<'_, '_> {
 
 fn is_super_wildcard(t: &Type) -> bool {
     matches!(t, Type::Wildcard(w) if matches!(&**w, merapi_model::Wildcard::Super(_)))
+}
+
+fn settled_raw_type(class: String, at: Span) -> Diagnostic {
+    let mut args = vec![String::new(); 4];
+    args.push(class);
+    let mut d = Diagnostic::warning(crate::ecj_messages::UNSAFE_RAW_METHOD).at(at);
+    d.args = args;
+    d
+}
+
+pub(crate) fn ecj_inherited_raw_types(
+    cx: &crate::attr::ClassCx<'_>,
+    local: bool,
+    start: merapi_span::TextSize,
+) -> Vec<Diagnostic> {
+    let model = cx.model;
+    let mut out = Vec::new();
+    let mut raw = false;
+    let mut seen = Vec::new();
+    let mut superclass = cx.info.superclass.clone();
+    while let Some(Type::Class(class)) = superclass {
+        if seen.contains(&class.class) {
+            break;
+        }
+        seen.push(class.class);
+        let Ok(info) = model.complete(class.class) else {
+            break;
+        };
+        raw |= class.args.is_empty() && !info.type_params.is_empty();
+        if raw && crate::generics::raw_members_name_a_variable(model, class.class, None) {
+            let start = if local { start } else { 0.into() };
+            let at = Span::new(cx.file, merapi_span::TextRange::empty(start));
+            let name = model.class_name(class.class).to_string();
+            out.push(settled_raw_type(name, at));
+        }
+        superclass = info.superclass.clone();
+    }
+    out
 }

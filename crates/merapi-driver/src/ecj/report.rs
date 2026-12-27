@@ -26,6 +26,7 @@ pub struct EcjReport {
     config: Arc<Config>,
     buffered: Vec<Diagnostic>,
     buffered_mandatory: Vec<bool>,
+    quiet_raw_members: Vec<Diagnostic>,
     errors: usize,
     suppressions: Suppressions,
     used_suppressions: FxHashSet<(FileId, TextRange)>,
@@ -171,6 +172,89 @@ fn is_static(method: &merapi_syntax::SyntaxNode) -> bool {
     tokens.any(|t| t.kind() == STATIC_KW)
 }
 
+fn raw_member(d: &Diagnostic) -> Option<usize> {
+    let length = match d.key {
+        key if key == merapi_check::ecj_messages::UNSAFE_RAW_CONSTRUCTOR => 3,
+        key if key == merapi_check::ecj_messages::UNSAFE_RAW_METHOD => 4,
+        _ => return None,
+    };
+    (d.args.len() > length).then_some(length)
+}
+
+fn resolution_order(root: &merapi_syntax::SyntaxNode, range: TextRange) -> Vec<(u8, TextSize)> {
+    use merapi_syntax::SyntaxKind::{
+        CLASS_BODY, COMPACT_CONSTRUCTOR_DECL, CONSTRUCTOR_DECL, ENUM_CONSTANT, FIELD_DECL,
+        INITIALIZER, METHOD_DECL, NEW_EXPR,
+    };
+    let token = root.token_at_offset(range.start()).right_biased();
+    let members = token.into_iter().flat_map(|t| t.parent_ancestors());
+    let mut order: Vec<(u8, TextSize)> = members
+        .filter_map(|n| {
+            let step = match n.kind() {
+                FIELD_DECL | INITIALIZER | ENUM_CONSTANT => 1,
+                METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => 2,
+                CLASS_BODY if n.parent().is_some_and(|p| p.kind() == NEW_EXPR) => 0,
+                kind if merapi_check::is_type_decl(kind) => 0,
+                _ => return None,
+            };
+            Some((step, n.text_range().start()))
+        })
+        .collect();
+    order.reverse();
+    order.push((0, range.end()));
+    order
+}
+
+fn settle_raw_types<K: Ord>(
+    all: &mut Vec<Diagnostic>,
+    quiet: Vec<Diagnostic>,
+    rank: impl Fn(&Diagnostic) -> K,
+) {
+    let open = |d: &Diagnostic| raw_member(d).is_some_and(|length| d.args.len() > length + 1);
+    if !all.iter().any(open) {
+        for d in all.iter_mut() {
+            if let Some(length) = raw_member(d) {
+                d.args.truncate(length);
+            }
+        }
+        return;
+    }
+    let reported = all.len();
+    all.extend(quiet);
+    let mut members: Vec<usize> = (0..all.len())
+        .filter(|&i| raw_member(&all[i]).is_some())
+        .collect();
+    members.sort_by_cached_key(|&i| rank(&all[i]));
+    let mut settled: FxHashSet<String> = FxHashSet::default();
+    let mut dropped: FxHashSet<(Option<FileId>, u32)> = FxHashSet::default();
+    for i in members {
+        let d = &mut all[i];
+        let Some(length) = raw_member(d) else {
+            continue;
+        };
+        let added = d.args.split_off(length);
+        let first = settled.insert(added[0].clone());
+        let file = d.primary.as_ref().map(|l| l.span.file);
+        match added.get(1) {
+            Some(_) if first => {
+                let starts = added[2..].iter().filter_map(|start| start.parse().ok());
+                dropped.extend(starts.map(|start| (file, start)));
+            }
+            Some(params) => d.args[1] = params.clone(),
+            None => {}
+        }
+    }
+    all.truncate(reported);
+    if !dropped.is_empty() {
+        all.retain(|d| {
+            let at = d.primary.as_ref().map(|l| l.span);
+            let start = at.map_or(0, |at| u32::from(at.range.start()));
+            d.key != merapi_check::messages::UNCHECKED_ASSIGN
+                || !dropped.contains(&(at.map(|at| at.file), start))
+        });
+    }
+}
+
 fn drop_unimplemented(all: &mut Vec<Diagnostic>) {
     let internal = |d: &Diagnostic| d.key == merapi_diag::messages::NOT_IMPLEMENTED;
     let file = |d: &Diagnostic| d.primary.as_ref().map(|label| label.span.file);
@@ -191,6 +275,7 @@ impl EcjReport {
             config,
             buffered: Vec::new(),
             buffered_mandatory: Vec::new(),
+            quiet_raw_members: Vec::new(),
             errors: 0,
             suppressions: FxHashMap::default(),
             used_suppressions: FxHashSet::default(),
@@ -408,7 +493,14 @@ impl EcjReport {
         let Some(severity) = self.severity(d) else {
             return;
         };
+        if raw_member(d).is_some() && d.args[0].is_empty() {
+            self.quiet_raw_members.push(d.clone());
+            return;
+        }
         if self.suppressible(d, severity) && self.suppressed(d, tree) {
+            if raw_member(d).is_some() {
+                self.quiet_raw_members.push(d.clone());
+            }
             return;
         }
         let mandatory = d.severity == Severity::Error;
@@ -660,6 +752,15 @@ impl EcjReport {
         all.retain(|d| {
             d.key != merapi_check::messages::PACKAGE_EMPTY_OR_NOT_FOUND
                 || !incomplete.contains(&file(d))
+        });
+        let quiet = std::mem::take(&mut self.quiet_raw_members);
+        settle_raw_types(&mut all, quiet, |d| {
+            let (unplaced, module, file, ..) = rank(d);
+            let order = d.primary.as_ref().map(|l| l.span).map(|at| {
+                let root = tree(at.file).map(|g| merapi_syntax::SyntaxNode::new_root(g.clone()));
+                root.map_or_else(Vec::new, |root| resolution_order(&root, at.range))
+            });
+            (unplaced, module, file, order)
         });
         drop_low_priorities(&mut all, max, tree);
         all.sort_by_cached_key(|d| rank(d));

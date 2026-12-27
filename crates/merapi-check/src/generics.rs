@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use merapi_model::{ClassId, Type, TypeVarId, Wildcard};
+use merapi_model::{ClassId, Flags, Model, Type, TypeVarId, Wildcard};
+use merapi_span::Symbol;
 
 use crate::types::{Types, prim_widens};
 
@@ -598,4 +599,25 @@ impl TypeOps for Types<'_> {
         let site = self.this_type(origin);
         self.member_type(&site, owner, t).erasure(self.model)
     }
+}
+
+pub(crate) fn raw_members_name_a_variable(
+    model: &Model,
+    class: ClassId,
+    name: Option<Symbol>,
+) -> bool {
+    fn leaf(ty: &Type) -> &Type {
+        match ty {
+            Type::Array(element) => leaf(element),
+            ty => ty,
+        }
+    }
+    let variable = |ty: &Type| matches!(leaf(ty), Type::TypeVar(_));
+    model.complete(class).is_ok_and(|info| {
+        info.methods
+            .iter()
+            .filter(|m| m.type_params.is_empty() && !m.flags.contains(Flags::STATIC))
+            .filter(|m| name.is_none_or(|name| m.name == name))
+            .any(|m| m.params.iter().chain(&m.throws).any(variable) || variable(&m.ret))
+    })
 }
