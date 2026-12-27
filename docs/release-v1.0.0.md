@@ -40,16 +40,20 @@ Each project was built with `javac` and with Merapi, on the same JDK.
 | Measure | 2026-12-19 | Release (2026-12-27) |
 |---|---|---|
 | Projects built by both compilers | 996 of 999 | 999 of 999 |
-| Compilation time, median | 2.86 times faster than `javac` | 2.80 times faster |
-| Projects compiled faster by Merapi | 917 of 992 | 958 of 995 |
+| Compilation time, median | 4.20 times faster than `javac` | 4.30 times faster |
+| Projects compiled faster by Merapi | 940 of 992 | 975 of 995 |
 | Full build time, median | 1.31 times faster | 1.36 times faster |
 | Peak memory, median | 12.4% lower | 20.8% lower |
-| Compilation time with annotation processors or plug-ins, median | 1.59 times faster | 1.64 times faster |
-| Compilation time without them, median | 4.66 times faster | 4.46 times faster |
+| Compilation time with annotation processors or plug-ins, median | 1.79 times faster | 2.06 times faster |
+| Compilation time without them, median | 5.71 times faster | 6.04 times faster |
 
 Sources: [run of 2026-12-19](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105), Merapi `f40214e1`, and [run of 2026-12-27](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/52141068671), Merapi `ceb0c28ca`, which has the code of this release. Both runs were on Linux.
 
-- **The two sides did not always do the same work.** In 82 projects, the test bench asked only `javac` to run the annotation processors of the class path. In 10 projects, one of the builds waited for Maven Central, which limited the downloads. Without these projects, the median compilation is 2.85 times faster and the full build 1.36 times faster. The table keeps them.
+- **Only the compilation is 4.3 times faster.** The full build is 1.36 times faster, because Maven also downloads dependencies and runs other plug-ins.
+- **The gain depends on the size of the project.** When Merapi needs at least one second, compilation is 2.74 times faster (median of 567 projects). With annotation processors or plug-ins, it is 2.06 times faster (381 projects).
+- **The median has a margin.** Its 95% interval goes from 3.98 to 4.57. The test bench often uses a newer Maven compiler plug-in with Merapi. In the 736 projects with the same version on both sides, the median is 3.80.
+- **The compilation times are corrected.** The previous measure, 2.86 then 2.80 times faster, counted downloads between two modules as compilation. It is corrected for both compilers and both runs.
+- **The two sides did not always do the same work.** In 82 projects, the test bench asked only `javac` to run the annotation processors of the class path. In 10 projects, one of the builds waited for Maven Central, which limited the downloads. Without these projects, the median compilation is 4.35 times faster and the full build 1.36 times faster. The table keeps them.
 - **48 projects have different numbers of classes, and the test bench explains them.** In 44, Merapi has more: the bench uses a newer Maven compiler plug-in with it, which adds `package-info` classes. In 4, Merapi has fewer: the bench did not run the annotation processors or the Groovy compiler with it.
 - **A successful build does not prove that the class files are equivalent.** The same number of classes does not prove it either.
 
