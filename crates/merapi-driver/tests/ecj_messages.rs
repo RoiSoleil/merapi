@@ -28299,3 +28299,46 @@ fn ecj_patches_the_sources_named_after_the_patch() {
         assert!(text.contains("Must declare a named package"), "{text}");
     }
 }
+
+#[test]
+fn recovery_stops_when_the_parser_accepts_like_ecj() {
+    let source = "class X { void f() { o = new @A int [2]";
+    let end = format!("\t{}^", " ".repeat(38));
+    let mut expected = vec!["----------".to_string()];
+    for (number, position, message) in [
+        (1, "\t        ^", "insert \"}\" to complete ClassBody"),
+        (
+            2,
+            end.as_str(),
+            "insert \"ArrayInitializer\" to complete Expression",
+        ),
+        (3, end.as_str(), "insert \";\" to complete BlockStatements"),
+        (4, end.as_str(), "insert \"}\" to complete MethodBody"),
+    ] {
+        expected.extend([
+            format!("{number}. ERROR in X.java (at line 1)"),
+            format!("\t{source}"),
+            position.to_string(),
+            format!("Syntax error, {message}"),
+            "----------".to_string(),
+        ]);
+    }
+    expected.push("4 problems (4 errors)\n".to_string());
+    let expected = expected.join("\n");
+    for jdk in jdk::discover().into_iter().filter(|j| j.feature >= 21) {
+        for extra in [&[][..], &["-proceedOnError"]] {
+            let work = tempfile::tempdir().unwrap();
+            std::fs::write(work.path().join("X.java"), source).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .args(["--mode=ecj", "-cp", ".", "-d", "out", "X.java"])
+                .args(extra)
+                .output()
+                .unwrap();
+            let text = normalize_paths(decode(&output.stderr), work.path());
+            assert_eq!(exit_code(&output.status), Some(255), "{text}");
+            assert_eq!(text, expected);
+        }
+    }
+}

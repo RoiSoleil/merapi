@@ -280,7 +280,9 @@ impl<'s> Recovery<'s> {
 
     pub fn run(&mut self) {
         while self.resume() && !self.src.exhausted() {
-            self.parse();
+            if self.parse() {
+                break;
+            }
         }
         self.update_unit();
         self.name_constructors();
@@ -481,7 +483,7 @@ impl<'s> Recovery<'s> {
         }
     }
 
-    fn parse(&mut self) {
+    fn parse(&mut self) -> bool {
         let tables = self.tables;
         let mut act = START_STATE;
         self.token = self.first;
@@ -493,12 +495,12 @@ impl<'s> Recovery<'s> {
             act = tables.t_action(act, self.token);
             self.stack.unstacked = act;
             if act == ERROR_ACTION || self.restart || self.src.exhausted() {
-                return;
+                return false;
             }
             if act <= NUM_RULES {
                 self.stack.top -= 1;
             } else if act == ACCEPT_ACTION {
-                return;
+                return true;
             } else {
                 self.consume_token();
                 self.check_token();
@@ -516,7 +518,7 @@ impl<'s> Recovery<'s> {
                 self.stack.unstacked = act;
                 self.reduce(rule);
                 if act == ACCEPT_ACTION {
-                    return;
+                    return true;
                 }
                 if act > NUM_RULES {
                     break;
