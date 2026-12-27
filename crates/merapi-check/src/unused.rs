@@ -1,8 +1,8 @@
 use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{ClassId, FieldId, Flags, MethodId, Model, Nesting, Type, Wildcard};
 use merapi_span::{FileId, Span, TextRange, TextSize};
-use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
+use merapi_syntax::{SyntaxKind, SyntaxNode};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ecj_messages as em;
@@ -1307,8 +1307,13 @@ pub fn unused_declarations(
 impl Unused<'_> {
     fn collect_writes<'u>(&mut self, unit: &'u ClassUnit) {
         let file = unit.file;
+        let Some(index) = self.sources.class_index(unit.class) else {
+            return;
+        };
+        let data = &self.sources.files[self.sources.classes()[index].file];
         let mut w = Writes {
             file,
+            root: SyntaxNode::new_root(data.green.clone()),
             out: &mut self.writes,
             assigned: &mut self.assigned,
             dead: &self.tainted.dead_compounds,
@@ -2700,6 +2705,7 @@ type Discarded<'u> = (TextSize, &'u Expr, bool, &'u [crate::ir::LocalVar]);
 
 struct Writes<'o, 'u> {
     file: FileId,
+    root: SyntaxNode,
     out: &'o mut FxHashSet<(FileId, TextSize)>,
     assigned: &'o mut FxHashSet<(FileId, TextSize)>,
     dead: &'o FxHashSet<(FileId, TextSize)>,
@@ -2781,22 +2787,39 @@ impl<'u> Writes<'_, 'u> {
         }
     }
 
+    fn parenthesized(&self, target: &Expr) -> bool {
+        let access = self.root.token_at_offset(target.pos).right_biased();
+        let access = access.and_then(|t| t.parent());
+        std::iter::successors(access, |n| n.children().next())
+            .take_while(|n| {
+                matches!(
+                    n.kind(),
+                    SyntaxKind::NAME_EXPR | SyntaxKind::FIELD_ACCESS | SyntaxKind::PAREN_EXPR
+                )
+            })
+            .any(|n| n.kind() == SyntaxKind::PAREN_EXPR)
+    }
+
     fn parameterized(&self, target: &Expr) -> bool {
-        let mut class = match &target.kind {
+        let (field, access, reference) = match &target.kind {
             ExprKind::Field {
                 receiver, field, ..
-            } if implicit(receiver, target) || !named(receiver) => field.owner,
-            ExprKind::StaticField {
+            } => (
                 field,
-                simple: true,
-                ..
-            } => field.owner,
-            ExprKind::Seq { first, then } if !named(first) => match &then.kind {
-                ExprKind::StaticField { field, .. } => field.owner,
+                target,
+                implicit(receiver, target) || !named(receiver),
+            ),
+            ExprKind::StaticField { field, simple, .. } => (field, target, *simple),
+            ExprKind::Seq { first, then } => match &then.kind {
+                ExprKind::StaticField { field, .. } => (field, &**then, !named(first)),
                 _ => return false,
             },
             _ => return false,
         };
+        self.generic(field.owner) && (reference || self.parenthesized(access))
+    }
+
+    fn generic(&self, mut class: ClassId) -> bool {
         while let Ok(info) = self.model.complete(class) {
             if !info.type_params.is_empty() {
                 return true;

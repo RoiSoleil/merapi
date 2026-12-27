@@ -1,0 +1,18 @@
+true
+----------
+1. WARNING in Boxes.java (at line 1)
+	class Named<T> { private int s; void m(Named<T> p) { p.s++; } }
+	                             ^
+The value of the field Named<T>.s is not used
+----------
+2. WARNING in Boxes.java (at line 4)
+	class Shared<T> { private static int s; void m(Shared<T> p) { (p).s++; } }
+	                                                                  ^
+The static field Shared<T>.s should be accessed in a static way
+----------
+3. WARNING in Boxes.java (at line 5)
+	class Plain { private int s; Plain q; void m(Plain p) { (p).s++; (p.q).s += 1; } }
+	                          ^
+The value of the field Plain.s is not used
+----------
+3 problems (3 warnings)
