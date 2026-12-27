@@ -2219,10 +2219,7 @@ pub(crate) fn overridden(
     let Some(m) = model.method(id) else {
         return (false, false);
     };
-    if m.is_constructor()
-        || m.flags
-            .intersects(Flags(Flags::STATIC.0 | Flags::PRIVATE.0))
-    {
+    if m.is_constructor() || m.flags.contains(Flags::PRIVATE) {
         return (false, false);
     }
     let mut inherited: Vec<(ClassId, Flags)> = Vec::new();
@@ -2240,9 +2237,8 @@ pub(crate) fn overridden(
             };
             if other.name == m.name
                 && other.params.len() == m.params.len()
-                && !other
-                    .flags
-                    .intersects(Flags(Flags::PRIVATE.0 | Flags::STATIC.0))
+                && !other.flags.contains(Flags::PRIVATE)
+                && other.flags.contains(Flags::STATIC) == m.flags.contains(Flags::STATIC)
                 && mtypes.overrides(id, other_id, id.class, false)
             {
                 inherited.push((class, other.flags));

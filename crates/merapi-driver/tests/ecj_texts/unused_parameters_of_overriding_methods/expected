@@ -1,0 +1,168 @@
+true
+----------
+1. WARNING in Overridden.java (at line 1)
+	interface Id { default void a(int p) { } void b(int p); static void s(int p) { } default void two(int p) { } }
+	                                  ^
+The value of the parameter p is not used
+----------
+2. WARNING in Overridden.java (at line 1)
+	interface Id { default void a(int p) { } void b(int p); static void s(int p) { } default void two(int p) { } }
+	                                                                          ^
+The value of the parameter p is not used
+----------
+3. WARNING in Overridden.java (at line 1)
+	interface Id { default void a(int p) { } void b(int p); static void s(int p) { } default void two(int p) { } }
+	                                                                                                      ^
+The value of the parameter p is not used
+----------
+4. WARNING in Overridden.java (at line 4)
+	abstract class Ab { static void s(int x) { } abstract void c(int p); void d(int p) { } abstract void e(int p); public void two(int p) { } public void u(int p) { } private void v(int p) { } public static void t(int p) { } }
+	                                      ^
+The value of the parameter x is not used
+----------
+5. WARNING in Overridden.java (at line 4)
+	abstract class Ab { static void s(int x) { } abstract void c(int p); void d(int p) { } abstract void e(int p); public void two(int p) { } public void u(int p) { } private void v(int p) { } public static void t(int p) { } }
+	                                                                                ^
+The value of the parameter p is not used
+----------
+6. WARNING in Overridden.java (at line 4)
+	abstract class Ab { static void s(int x) { } abstract void c(int p); void d(int p) { } abstract void e(int p); public void two(int p) { } public void u(int p) { } private void v(int p) { } public static void t(int p) { } }
+	                                                                                                                                   ^
+The value of the parameter p is not used
+----------
+7. WARNING in Overridden.java (at line 4)
+	abstract class Ab { static void s(int x) { } abstract void c(int p); void d(int p) { } abstract void e(int p); public void two(int p) { } public void u(int p) { } private void v(int p) { } public static void t(int p) { } }
+	                                                                                                                                                            ^
+The value of the parameter p is not used
+----------
+8. WARNING in Overridden.java (at line 4)
+	abstract class Ab { static void s(int x) { } abstract void c(int p); void d(int p) { } abstract void e(int p); public void two(int p) { } public void u(int p) { } private void v(int p) { } public static void t(int p) { } }
+	                                                                                                                                                                                ^^^^^^^^
+The method v(int) from the type Ab is never used locally
+----------
+9. WARNING in Overridden.java (at line 4)
+	abstract class Ab { static void s(int x) { } abstract void c(int p); void d(int p) { } abstract void e(int p); public void two(int p) { } public void u(int p) { } private void v(int p) { } public static void t(int p) { } }
+	                                                                                                                                                                                      ^
+The value of the parameter p is not used
+----------
+10. WARNING in Overridden.java (at line 4)
+	abstract class Ab { static void s(int x) { } abstract void c(int p); void d(int p) { } abstract void e(int p); public void two(int p) { } public void u(int p) { } private void v(int p) { } public static void t(int p) { } }
+	                                                                                                                                                                                                                      ^
+The value of the parameter p is not used
+----------
+11. WARNING in Overridden.java (at line 6)
+	class Cc extends Bb { void c(int p) { } void d(int p) { } void e(int p) { } void v(int p) { } }
+	                                 ^
+The value of the parameter p is not used
+----------
+12. WARNING in Overridden.java (at line 6)
+	class Cc extends Bb { void c(int p) { } void d(int p) { } void e(int p) { } void v(int p) { } }
+	                                                   ^
+The value of the parameter p is not used
+----------
+13. WARNING in Overridden.java (at line 6)
+	class Cc extends Bb { void c(int p) { } void d(int p) { } void e(int p) { } void v(int p) { } }
+	                                                                     ^
+The value of the parameter p is not used
+----------
+14. WARNING in Overridden.java (at line 6)
+	class Cc extends Bb { void c(int p) { } void d(int p) { } void e(int p) { } void v(int p) { } }
+	                                                                                       ^
+The value of the parameter p is not used
+----------
+15. WARNING in Overridden.java (at line 7)
+	class X1 extends Ab { static void s(int x) { } void c(int p) { } void e(int p) { } public static void t(int p) { } }
+	                                        ^
+The value of the parameter x is not used
+----------
+16. WARNING in Overridden.java (at line 7)
+	class X1 extends Ab { static void s(int x) { } void c(int p) { } void e(int p) { } public static void t(int p) { } }
+	                                                                                                            ^
+The value of the parameter p is not used
+----------
+17. WARNING in Overridden.java (at line 8)
+	class X2 implements Id { public void a(int p) { } public void b(int p) { } static void s(int p) { } }
+	                                                                                             ^
+The value of the parameter p is not used
+----------
+18. WARNING in Overridden.java (at line 10)
+	class X4 extends X2 { public void a(int p) { } public void b(int p) { } }
+	                                        ^
+The value of the parameter p is not used
+----------
+19. WARNING in Overridden.java (at line 10)
+	class X4 extends X2 { public void a(int p) { } public void b(int p) { } }
+	                                                                 ^
+The value of the parameter p is not used
+----------
+20. WARNING in Overridden.java (at line 11)
+	class X5 extends X2 implements Id { public void a(int p) { } public void b(int p) { } }
+	                                                      ^
+The value of the parameter p is not used
+----------
+21. WARNING in Overridden.java (at line 11)
+	class X5 extends X2 implements Id { public void a(int p) { } public void b(int p) { } }
+	                                                                               ^
+The value of the parameter p is not used
+----------
+22. WARNING in Overridden.java (at line 15)
+	interface Ig<T> { void g(T t); default void h(T t) { } } class Y1 implements Ig<String> { public void g(String t) { } public void h(String t) { } } class Y2 extends Y1 { public void g(String t) { } public void h(String t) { } }
+	                                                ^
+The value of the parameter t is not used
+----------
+23. WARNING in Overridden.java (at line 15)
+	interface Ig<T> { void g(T t); default void h(T t) { } } class Y1 implements Ig<String> { public void g(String t) { } public void h(String t) { } } class Y2 extends Y1 { public void g(String t) { } public void h(String t) { } }
+	                                                                                                                                                                                               ^
+The value of the parameter t is not used
+----------
+24. WARNING in Overridden.java (at line 15)
+	interface Ig<T> { void g(T t); default void h(T t) { } } class Y1 implements Ig<String> { public void g(String t) { } public void h(String t) { } } class Y2 extends Y1 { public void g(String t) { } public void h(String t) { } }
+	                                                                                                                                                                                                                           ^
+The value of the parameter t is not used
+----------
+25. WARNING in Overridden.java (at line 16)
+	abstract class Y3 extends Ab { abstract void c(int p); void d(int p) { } } class Y4 extends Y3 { void c(int p) { } void d(int p) { } void e(int p) { } }
+	                                                                  ^
+The value of the parameter p is not used
+----------
+26. WARNING in Overridden.java (at line 16)
+	abstract class Y3 extends Ab { abstract void c(int p); void d(int p) { } } class Y4 extends Y3 { void c(int p) { } void d(int p) { } void e(int p) { } }
+	                                                                                                                              ^
+The value of the parameter p is not used
+----------
+27. WARNING in Overridden.java (at line 17)
+	class Y5 { public boolean equals(Object o) { return true; } } class Y6 extends Y5 { public boolean equals(Object o) { return true; } } enum Y7 implements If { A { public void two(int p) { } }; public void two(int p) { } public void u(int p) { } public void w(int p) { } }
+	                                        ^
+The value of the parameter o is not used
+----------
+28. WARNING in Overridden.java (at line 17)
+	class Y5 { public boolean equals(Object o) { return true; } } class Y6 extends Y5 { public boolean equals(Object o) { return true; } } enum Y7 implements If { A { public void two(int p) { } }; public void two(int p) { } public void u(int p) { } public void w(int p) { } }
+	                                                                                                                 ^
+The value of the parameter o is not used
+----------
+29. WARNING in Overridden.java (at line 17)
+	class Y5 { public boolean equals(Object o) { return true; } } class Y6 extends Y5 { public boolean equals(Object o) { return true; } } enum Y7 implements If { A { public void two(int p) { } }; public void two(int p) { } public void u(int p) { } public void w(int p) { } }
+	                                                                                                                                                                                       ^
+The value of the parameter p is not used
+----------
+30. WARNING in Overridden.java (at line 18)
+	class Y8 { { new X2() { public void a(int p) { } }; new Id() { public void a(int p) { } public void b(int p) { } }; } } interface Ih extends Id { default void a(int p) { } } interface Ii extends Id { void a(int p); } class Y9 implements Ih, Ii { public void a(int p) { } public void b(int p) { } }
+	                                          ^
+The value of the parameter p is not used
+----------
+31. WARNING in Overridden.java (at line 19)
+	abstract class Ta { abstract void z() throws java.io.IOException; void y() throws java.io.IOException { } static void x() throws java.io.IOException { } } interface Tb { default void w() throws java.io.IOException { } } class Tc extends Ta implements Tb { void z() throws java.io.IOException { } void y() throws java.io.IOException { } static void x() throws java.io.IOException { } public void w() throws java.io.IOException { } }
+	                                                                                  ^^^^^^^^^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method y() from type Ta
+----------
+32. WARNING in Overridden.java (at line 19)
+	abstract class Ta { abstract void z() throws java.io.IOException; void y() throws java.io.IOException { } static void x() throws java.io.IOException { } } interface Tb { default void w() throws java.io.IOException { } } class Tc extends Ta implements Tb { void z() throws java.io.IOException { } void y() throws java.io.IOException { } static void x() throws java.io.IOException { } public void w() throws java.io.IOException { } }
+	                                                                                                                                 ^^^^^^^^^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method x() from type Ta
+----------
+33. WARNING in Overridden.java (at line 19)
+	abstract class Ta { abstract void z() throws java.io.IOException; void y() throws java.io.IOException { } static void x() throws java.io.IOException { } } interface Tb { default void w() throws java.io.IOException { } } class Tc extends Ta implements Tb { void z() throws java.io.IOException { } void y() throws java.io.IOException { } static void x() throws java.io.IOException { } public void w() throws java.io.IOException { } }
+	                                                                                                                                                                                                  ^^^^^^^^^^^^^^^^^^^
+The declared exception IOException is not actually thrown by the method w() from type Tb
+----------
+33 problems (33 warnings)
