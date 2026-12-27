@@ -1,0 +1,2 @@
+import java.util.function.*;
+class Receivers { String f; void a() { String s = null; Supplier<Integer> x = s::length; } void b(boolean z) { String s = z ? null : ""; Supplier<Integer> x = s::length; s.length(); } void c() { Supplier<Integer> x = f::length; Supplier<Receivers> y = Receivers::new; Function<String, Integer> l = String::length; Supplier<String> t = this::toString; } void d(String p) { if (p == null) { Supplier<Integer> x = p::length; } } }

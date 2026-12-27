@@ -1,0 +1,48 @@
+true
+----------
+1. WARNING in Receivers.java (at line 2)
+	class Receivers { String f; void a() { String s = null; Supplier<Integer> x = s::length; } void b(boolean z) { String s = z ? null : ""; Supplier<Integer> x = s::length; s.length(); } void c() { Supplier<Integer> x = f::length; Supplier<Receivers> y = Receivers::new; Function<String, Integer> l = String::length; Supplier<String> t = this::toString; } void d(String p) { if (p == null) { Supplier<Integer> x = p::length; } } }
+	                                                                          ^
+The value of the local variable x is not used
+----------
+2. WARNING in Receivers.java (at line 2)
+	class Receivers { String f; void a() { String s = null; Supplier<Integer> x = s::length; } void b(boolean z) { String s = z ? null : ""; Supplier<Integer> x = s::length; s.length(); } void c() { Supplier<Integer> x = f::length; Supplier<Receivers> y = Receivers::new; Function<String, Integer> l = String::length; Supplier<String> t = this::toString; } void d(String p) { if (p == null) { Supplier<Integer> x = p::length; } } }
+	                                                                              ^
+Null pointer access: The variable s can only be null at this location
+----------
+3. WARNING in Receivers.java (at line 2)
+	class Receivers { String f; void a() { String s = null; Supplier<Integer> x = s::length; } void b(boolean z) { String s = z ? null : ""; Supplier<Integer> x = s::length; s.length(); } void c() { Supplier<Integer> x = f::length; Supplier<Receivers> y = Receivers::new; Function<String, Integer> l = String::length; Supplier<String> t = this::toString; } void d(String p) { if (p == null) { Supplier<Integer> x = p::length; } } }
+	                                                                                                                                                           ^
+The value of the local variable x is not used
+----------
+4. WARNING in Receivers.java (at line 2)
+	class Receivers { String f; void a() { String s = null; Supplier<Integer> x = s::length; } void b(boolean z) { String s = z ? null : ""; Supplier<Integer> x = s::length; s.length(); } void c() { Supplier<Integer> x = f::length; Supplier<Receivers> y = Receivers::new; Function<String, Integer> l = String::length; Supplier<String> t = this::toString; } void d(String p) { if (p == null) { Supplier<Integer> x = p::length; } } }
+	                                                                                                                                                                                                                     ^
+The value of the local variable x is not used
+----------
+5. WARNING in Receivers.java (at line 2)
+	class Receivers { String f; void a() { String s = null; Supplier<Integer> x = s::length; } void b(boolean z) { String s = z ? null : ""; Supplier<Integer> x = s::length; s.length(); } void c() { Supplier<Integer> x = f::length; Supplier<Receivers> y = Receivers::new; Function<String, Integer> l = String::length; Supplier<String> t = this::toString; } void d(String p) { if (p == null) { Supplier<Integer> x = p::length; } } }
+	                                                                                                                                                                                                                                                        ^
+The value of the local variable y is not used
+----------
+6. WARNING in Receivers.java (at line 2)
+	class Receivers { String f; void a() { String s = null; Supplier<Integer> x = s::length; } void b(boolean z) { String s = z ? null : ""; Supplier<Integer> x = s::length; s.length(); } void c() { Supplier<Integer> x = f::length; Supplier<Receivers> y = Receivers::new; Function<String, Integer> l = String::length; Supplier<String> t = this::toString; } void d(String p) { if (p == null) { Supplier<Integer> x = p::length; } } }
+	                                                                                                                                                                                                                                                                                                      ^
+The value of the local variable l is not used
+----------
+7. WARNING in Receivers.java (at line 2)
+	class Receivers { String f; void a() { String s = null; Supplier<Integer> x = s::length; } void b(boolean z) { String s = z ? null : ""; Supplier<Integer> x = s::length; s.length(); } void c() { Supplier<Integer> x = f::length; Supplier<Receivers> y = Receivers::new; Function<String, Integer> l = String::length; Supplier<String> t = this::toString; } void d(String p) { if (p == null) { Supplier<Integer> x = p::length; } } }
+	                                                                                                                                                                                                                                                                                                                                           ^
+The value of the local variable t is not used
+----------
+8. WARNING in Receivers.java (at line 2)
+	class Receivers { String f; void a() { String s = null; Supplier<Integer> x = s::length; } void b(boolean z) { String s = z ? null : ""; Supplier<Integer> x = s::length; s.length(); } void c() { Supplier<Integer> x = f::length; Supplier<Receivers> y = Receivers::new; Function<String, Integer> l = String::length; Supplier<String> t = this::toString; } void d(String p) { if (p == null) { Supplier<Integer> x = p::length; } } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                       ^
+The value of the local variable x is not used
+----------
+9. WARNING in Receivers.java (at line 2)
+	class Receivers { String f; void a() { String s = null; Supplier<Integer> x = s::length; } void b(boolean z) { String s = z ? null : ""; Supplier<Integer> x = s::length; s.length(); } void c() { Supplier<Integer> x = f::length; Supplier<Receivers> y = Receivers::new; Function<String, Integer> l = String::length; Supplier<String> t = this::toString; } void d(String p) { if (p == null) { Supplier<Integer> x = p::length; } } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                           ^
+Null pointer access: The variable p can only be null at this location
+----------
+9 problems (9 warnings)

@@ -3469,6 +3469,10 @@ impl<'a> Walker<'a> {
                 {
                     self.rl_method_ref_close(q.syntax(), &mut flow);
                 }
+                let receiver = node.children().find(|n| ast::Expr::can_cast(n.kind()));
+                if let Some(receiver) = receiver {
+                    self.check_npe(&receiver, &mut flow);
+                }
                 flow
             }
             _ => self.children(node, flow),
