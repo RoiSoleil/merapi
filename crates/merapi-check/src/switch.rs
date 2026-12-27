@@ -1269,6 +1269,27 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             self.ecj_missing_constants(&cases, &cases_ast, class, selector.syntax(), has_default);
         }
+        let nulls_or_patterns = || {
+            let labels = cases.iter().flat_map(|c| &c.pats);
+            labels
+                .into_iter()
+                .any(|(l, _)| matches!(l, CaseLabel::Pattern(_) | CaseLabel::Null))
+        };
+        if let (Some(class), Some(selector)) = (enum_class, &selector_node)
+            && !expression
+            && has_default
+            && self.cx.sources.options.ecj.enum_case_despite_default
+            && nulls_or_patterns()
+            && !ecj_omitted_cases(&cases_ast)
+        {
+            let names = self.enum_constant_names(class);
+            let constants = Self::ecj_label_constants(&cases, &cases_ast, &names);
+            if constants.len() < names.len() {
+                let range = crate::unused::trimmed_range(selector.syntax());
+                let at = Span::new(self.cx.file, range);
+                self.error(messages::NOT_EXHAUSTIVE_STATEMENT, at, &[]);
+            }
+        }
         if !expression
             && kind != SelKind::Error
             && match enum_class {

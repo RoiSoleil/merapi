@@ -1,0 +1,33 @@
+false
+----------
+1. ERROR in Pedantic.java (at line 3)
+	void together(Color c) { switch (c) { case RED -> { } case null, default -> { } } }
+	                                 ^
+An enhanced switch statement should be exhaustive; a default label expected
+----------
+2. ERROR in Pedantic.java (at line 4)
+	void apart(Color c) { switch (c) { case RED -> { } case null -> { } default -> { } } }
+	                              ^
+An enhanced switch statement should be exhaustive; a default label expected
+----------
+3. ERROR in Pedantic.java (at line 5)
+	void guarded(Color c, int n) { switch (c) { case RED -> { } case Color x when n > 1 -> { } default -> { } } }
+	                                       ^
+An enhanced switch statement should be exhaustive; a default label expected
+----------
+4. ERROR in Pedantic.java (at line 8)
+	switch (c) {
+	        ^
+An enhanced switch statement should be exhaustive; a default label expected
+----------
+5. ERROR in Pedantic.java (at line 14)
+	void old(Color c) { switch (c) { case RED: break; case null: default: break; } }
+	                            ^
+An enhanced switch statement should be exhaustive; a default label expected
+----------
+6. WARNING in Pedantic.java (at line 15)
+	void plain(Color c) { switch (c) { case RED -> { } default -> { } } }
+	                              ^
+The enum constant BLUE should have a corresponding case label in this enum switch on Pedantic.Color. To suppress this problem, add a comment //$CASES-OMITTED$ on the line above the 'default:'
+----------
+6 problems (5 errors, 1 warning)
