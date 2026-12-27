@@ -3302,8 +3302,7 @@ impl<'a> Walker<'a> {
             NEW_EXPR => {
                 let mut flow = flow;
                 if let Some(outer) = ast::NewExpr::cast(node.clone()).and_then(|n| n.outer()) {
-                    flow = Flow::U(self.expr(outer.syntax(), flow).unconditional_inits());
-                    self.check_npe(outer.syntax(), &mut flow);
+                    flow = self.expr(outer.syntax(), flow);
                 }
                 let mut flow = self.arguments(node, flow);
                 if let Some(body) = node.children().find(|c| c.kind() == CLASS_BODY) {

@@ -1,0 +1,13 @@
+true
+----------
+1. WARNING in Outer.java (at line 5)
+	void nothing() { Outer m = null; Object o = m.new In(); o.hashCode(); m.n(); }
+	                                                                      ^
+Null pointer access: The variable m can only be null at this location
+----------
+2. WARNING in Outer.java (at line 6)
+	void argument() { Outer m = null; Object o = m.new In(m.n()); o.hashCode(); }
+	                                                      ^
+Null pointer access: The variable m can only be null at this location
+----------
+2 problems (2 warnings)
