@@ -227,13 +227,18 @@ function renderFrame(t) {
     setT($('lane-merapi'), (1 - laneIn2) * -34, 0, 1);
 
     const raceStart = at('s5', -0.064);
-    const pj = clamp(seg(t, raceStart, raceStart + 4.3) * 0.13);
-    const pm = easeOut(seg(t, raceStart, raceStart + 1.75));
+    const raceTime = 3.2;
+    const merapiShare = 0.2323;
+    const pj = seg(t, raceStart, raceStart + raceTime);
+    const pm = seg(t, raceStart, raceStart + raceTime * merapiShare);
     $('fill-javac').style.width = (pj * 100).toFixed(2) + '%';
-    $('fill-merapi').style.width = (pm * 100).toFixed(2) + '%';
+    $('fill-merapi').style.width = (pm * merapiShare * 100).toFixed(2) + '%';
+    setO($('speed-axis'), laneIn1);
+    setO($('value-merapi'), pop(t, raceStart + raceTime * merapiShare, 0.35));
+    setO($('value-javac'), pop(t, raceStart + raceTime, 0.35));
     laneSparks.forEach((s, i) => {
       const age = ((t - raceStart) * (1.5 + (i % 5) * 0.15) + i * 0.13) % 1;
-      const head = 1300 * pm;
+      const head = 1300 * merapiShare * pm;
       if (t < raceStart || pm <= 0.01 || pm >= 0.995) { s.style.opacity = '0'; return; }
       const x = Math.max(0, head - 20 - age * 120);
       const y = 14 + ((i * 37) % 32);
@@ -245,10 +250,10 @@ function renderFrame(t) {
     const statP = pop(t, at('s5', 2.036), 0.55);
     setO($('speed-stat'), statP);
     setT($('speed-stat'), 0, (1 - statP) * 40, lerp(0.86, 1, statP));
-    const subP = pop(t, at('s5', 2.766), 0.5);
+    const subP = pop(t, at('s5', 4.2), 0.5);
     setO($('speed-sub'), subP);
     setT($('speed-sub'), 0, (1 - subP) * 18, 1);
-    const noteP = pop(t, at('s5', 3.4), 0.5);
+    const noteP = pop(t, at('s5', 5.1), 0.5);
     setO($('speed-note'), noteP);
     setT($('speed-note'), 0, (1 - noteP) * 14, 1);
   }
@@ -344,29 +349,29 @@ function renderFrame(t) {
     setO($('tested-left'), leftIn);
     setT($('tested-left'), 0, (1 - leftIn) * 30, 1);
     $$('.jdk-tile').forEach((el, i) => {
-      const p = pop(t, at('s9', [2.9, 3.6, 4.4, 5.1][i]), 0.42);
+      const p = pop(t, at('s9', [2.75, 3.48, 4.25, 5.01, 5.76][i]), 0.42);
       setO(el, p);
       setT(el, 0, (1 - p) * 22, 1);
     });
-    const jtregP = pop(t, at('s9', 6.4), 0.45), jdtP = pop(t, at('s9', 7.2), 0.45);
+    const jtregP = pop(t, at('s9', 6.9), 0.45), jdtP = pop(t, at('s9', 7.5), 0.45);
     setO($('suite-jtreg'), jtregP); setT($('suite-jtreg'), 0, (1 - jtregP) * 20, 1);
     setO($('suite-jdt'), jdtP); setT($('suite-jdt'), 0, (1 - jdtP) * 20, 1);
-    const oracleP = pop(t, at('s9', 7.9), 0.45);
+    const oracleP = pop(t, at('s9', 8.2), 0.45);
     setO($('oracle-row'), oracleP);
     setT($('oracle-row'), 0, (1 - oracleP) * 16, 1);
-    const footP = pop(t, at('s9', 8.5), 0.5);
+    const footP = pop(t, at('s9', 8.9), 0.5);
     document.querySelector('.tested-foot').style.opacity = footP.toFixed(3);
 
     const rightIn = easeOut(seg(t, at('s9', -0.398), at('s9', 0.002)));
     setO($('tested-right'), rightIn);
     setT($('tested-right'), 0, (1 - rightIn) * 30, 1);
 
-    const countStart = at('s10', 0.018), countEnd = at('s10', 1.888);
+    const countStart = at('s10', 0.018), countEnd = at('s10', 2.1);
     const cp = easeInOut(seg(t, countStart, countEnd));
-    const val = Math.round(93 * cp);
+    const val = Math.round(999 * cp);
     $('ring-val').textContent = String(val);
     const circ = 2 * Math.PI * 146;
-    $('ring-arc').style.strokeDashoffset = (circ * (1 - 0.93 * cp)).toFixed(2);
+    $('ring-arc').style.strokeDashoffset = (circ * (1 - cp)).toFixed(2);
     $('ring-arc').style.strokeDasharray = circ.toFixed(2);
     const numP = pop(t, at('s10', -0.012), 0.4);
     setO($('ring-num'), numP);
@@ -377,10 +382,10 @@ function renderFrame(t) {
     setT($('ring-label'), 0, (1 - labP) * 16, 1);
     const meterP = pop(t, at('s10', 0.588), 0.45);
     setO($('ring-meter'), meterP);
-    $('ring-meter-fill').style.width = (93 * cp).toFixed(2) + '%';
+    $('ring-meter-fill').style.width = (100 * cp).toFixed(2) + '%';
     const scaleP = pop(t, at('s10', 0.688), 0.45);
     setO($('ring-scale'), scaleP);
-    const prevP = pop(t, at('s10', 2.738), 0.55);
+    const prevP = pop(t, at('s10', 3.6), 0.55);
     setO($('preview-note'), prevP);
   }
 

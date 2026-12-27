@@ -67,7 +67,7 @@
       <span class="wm-l">m</span><span class="wm-l">e</span><span class="wm-l">r</span><span class="wm-l">a</span><span class="wm-l">p</span><span class="wm-l wm-i">ı<span class="i-accent"></span></span>
     </div>
     <div class="intro-tagline mono" id="intro-tagline">A JAVA COMPILER WRITTEN IN RUST</div>
-    <div class="intro-sub" id="intro-sub">Drop-in replacement for <span class="mono">javac</span> — equivalent class files, same diagnostics, much faster.</div>
+    <div class="intro-sub" id="intro-sub">Drop-in replacement for <span class="mono">javac</span> — equivalent class files, diagnostics in the same format, much faster.</div>
   </section>
 
   <!-- ================= EASY ================= -->
@@ -97,14 +97,14 @@
     </div>
 
     <div class="easy-right">
-      <div class="check-card" id="check1"><div class="check-ico">✓</div><div><div class="check-title">Same command line</div><div class="check-sub mono">every javac option, parsed like javac</div></div></div>
-      <div class="check-card" id="check2"><div class="check-ico">✓</div><div><div class="check-title">Equivalent class files</div><div class="check-sub mono">same behaviour &amp; signatures, deterministic</div></div></div>
-      <div class="check-card" id="check3"><div class="check-ico">✓</div><div><div class="check-title">Same diagnostics</div><div class="check-sub mono">javac messages &amp; exit codes</div></div></div>
+      <div class="check-card" id="check1"><div class="check-ico">✓</div><div><div class="check-title">Same command line</div><div class="check-sub mono">the options of javac, argument files included</div></div></div>
+      <div class="check-card" id="check2"><div class="check-ico">✓</div><div><div class="check-title">Equivalent class files</div><div class="check-sub mono">same behaviour, not always the same bytes</div></div></div>
+      <div class="check-card" id="check3"><div class="check-ico">✓</div><div><div class="check-title">Familiar diagnostics</div><div class="check-sub mono">errors and warnings in the format of javac</div></div></div>
 
       <div class="integration-card alias-card" id="int-alias">
         <div class="int-label mono">ALIAS</div>
         <div class="alias-line"><span class="mono alias-javac">javac</span><span class="alias-arrow">→</span><span class="mono alias-merapi">merapi</span></div>
-        <div class="int-sub">javac-identical output</div>
+        <div class="int-sub">Merapi under the name javac</div>
       </div>
       <div class="integration-card maven-card" id="int-maven">
         <div class="int-label mono">MAVEN</div>
@@ -125,17 +125,18 @@
   <!-- ================= SPEED ================= -->
   <section class="scene" id="sc-speed">
     <div class="speed-title" id="speed-title">Built for speed.</div>
+    <div class="speed-axis" id="speed-axis">Compilation time, median per project (<span class="mono">javac</span> = 100%)</div>
     <div class="lane" id="lane-javac">
-      <div class="lane-label"><span class="lane-ico javac-ico"></span><span>cold <span class="mono">javac</span></span></div>
-      <div class="lane-track"><div class="lane-fill javac-fill" id="fill-javac"></div></div>
+      <div class="lane-label"><span class="lane-ico javac-ico"></span><span class="mono">javac</span></div>
+      <div class="lane-track"><div class="lane-fill javac-fill" id="fill-javac"></div><div class="lane-value lane-value-in mono" id="value-javac">100%</div></div>
     </div>
     <div class="lane" id="lane-merapi">
       <div class="lane-label"><span class="lane-ico merapi-ico">M</span><span><span class="mono">merapi</span></span></div>
-      <div class="lane-track"><div class="lane-fill merapi-fill" id="fill-merapi"></div><div class="lane-sparks" id="lane-sparks"></div></div>
+      <div class="lane-track"><div class="lane-fill merapi-fill" id="fill-merapi"></div><div class="lane-sparks" id="lane-sparks"></div><div class="lane-value lane-value-out mono" id="value-merapi">23%</div></div>
     </div>
-    <div class="speed-stat" id="speed-stat">3–30× <span class="speed-stat-word">faster</span></div>
-    <div class="speed-sub" id="speed-sub">than a cold <span class="mono">javac</span> on a full module</div>
-    <div class="speed-note" id="speed-note">With annotation processors, about as fast as <span class="mono">javac</span>: the processing runs in <span class="mono">javac</span>.</div>
+    <div class="speed-stat" id="speed-stat">4.3× <span class="speed-stat-word">faster compilation</span></div>
+    <div class="speed-sub" id="speed-sub">median of 995 real projects · Linux run, December 27, 2026</div>
+    <div class="speed-note" id="speed-note">Full build: <b>1.36×</b><span class="speed-sep">·</span>Compilation with annotation processors: <b>2.06×</b></div>
   </section>
 
   <!-- ================= COMPATIBILITY ================= -->
@@ -224,18 +225,19 @@
       <div class="jdk-row" id="jdk-row">
         <div class="jdk-tile"><div class="jdk-num">21</div><div class="jdk-k mono">JDK</div><div class="jdk-check">✓</div></div>
         <div class="jdk-tile"><div class="jdk-num">25</div><div class="jdk-k mono">JDK</div><div class="jdk-check">✓</div></div>
+        <div class="jdk-tile"><div class="jdk-num">26</div><div class="jdk-k mono">JDK</div><div class="jdk-check">✓</div></div>
         <div class="jdk-tile"><div class="jdk-num">27</div><div class="jdk-k mono">JDK</div><div class="jdk-check">✓</div></div>
         <div class="jdk-tile"><div class="jdk-num">28</div><div class="jdk-k mono">JDK EA</div><div class="jdk-check">✓</div></div>
       </div>
       <div class="suite-row">
-        <div class="suite-tile" id="suite-jtreg"><div class="suite-ico">✓</div><div><div class="suite-t">jtreg <span class="mono">langtools</span></div><div class="suite-sub mono">positive &amp; negative suites</div></div></div>
-        <div class="suite-tile" id="suite-jdt"><div class="suite-ico">✓</div><div><div class="suite-t">JDT Core</div><div class="suite-sub mono">ECJ regression tests</div></div></div>
+        <div class="suite-tile" id="suite-jtreg"><div class="suite-ico">›</div><div><div class="suite-t">jtreg <span class="mono">langtools</span></div><div class="suite-sub mono">positive &amp; negative suites</div></div></div>
+        <div class="suite-tile" id="suite-jdt"><div class="suite-ico">›</div><div><div class="suite-t">JDT Core</div><div class="suite-sub mono">ECJ regression tests</div></div></div>
       </div>
       <div class="oracle-row" id="oracle-row">
         <span class="oracle-k mono">COMPARED</span>
         <span class="oracle-chip">acceptance</span><span class="oracle-chip">diagnostics</span><span class="oracle-chip">javap shapes</span><span class="oracle-chip">runtime output</span>
       </div>
-      <div class="tested-foot mono"><span class="dot-amber"></span>preview: known gaps are listed in the README</div>
+      <div class="tested-foot mono"><span class="dot-amber"></span>known limits are listed in the release notes</div>
     </div>
 
     <div class="panel tested-right" id="tested-right">
@@ -244,12 +246,12 @@
           <circle cx="180" cy="180" r="146" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="24"/>
           <circle id="ring-arc" cx="180" cy="180" r="146" fill="none" stroke="url(#ring-grad)" stroke-width="24" stroke-linecap="round" transform="rotate(-90 180 180)"/>
         </svg>
-        <div class="ring-num" id="ring-num"><span class="approx">~</span><span id="ring-val">0</span><span class="pct">%</span></div>
+        <div class="ring-num" id="ring-num"><span id="ring-val">0</span></div>
       </div>
-      <div class="ring-label" id="ring-label">of the first <span class="mono">800</span> projects of a real-world corpus<br>build with the same test results as <span class="mono">javac</span>.</div>
+      <div class="ring-label" id="ring-label">of <span class="mono">999</span> real projects build on Linux<br>with <span class="mono">javac</span> and with Merapi.</div>
       <div class="ring-meter" id="ring-meter"><div class="ring-meter-fill" id="ring-meter-fill"></div></div>
-      <div class="ring-scale mono" id="ring-scale"><span>0</span><span>400</span><span>800 projects</span></div>
-      <div class="preview-note mono" id="preview-note">ecj-non-regression-test corpus</div>
+      <div class="ring-scale mono" id="ring-scale"><span>0</span><span>500</span><span>999 projects</span></div>
+      <div class="preview-note mono" id="preview-note">peak memory: 20.8% lower at the median</div>
     </div>
   </section>
 
@@ -260,7 +262,7 @@
     <div class="wordmark outro-word" id="outro-word">
       <span class="wm-l">m</span><span class="wm-l">e</span><span class="wm-l">r</span><span class="wm-l">a</span><span class="wm-l">p</span><span class="wm-l wm-i">ı<span class="i-accent"></span></span>
     </div>
-    <div class="outro-pill mono" id="outro-pill"><span class="dot-amber"></span> PREVIEW AVAILABLE NOW</div>
+    <div class="outro-pill mono" id="outro-pill"><span class="dot-amber"></span> MERAPI 1.0 AVAILABLE NOW</div>
     <div class="outro-url mono" id="outro-url"><span id="outro-url-text">github.com/RoiSoleil/merapi</span><span class="outro-caret" id="outro-caret">▌</span></div>
     <div class="outro-tag" id="outro-tag">Try it on your next Java build.</div>
     <!-- ring gradient def -->

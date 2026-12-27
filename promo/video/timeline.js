@@ -1,12 +1,12 @@
 window.TIMELINE = {
-  "total": 73.894,
+  "total": 76.894,
   "scenes": {
     "intro": 1.0,
     "easy": 7.684,
-    "speed": 21.778,
-    "compat": 28.2,
-    "tested": 50.648,
-    "outro": 67.43
+    "speed": 22.306,
+    "compat": 31.992,
+    "tested": 54.44,
+    "outro": 70.094
   },
   "segments": [
     {
@@ -30,11 +30,11 @@ window.TIMELINE = {
     {
       "id": "s3",
       "scene": "easy",
-      "text": "Same command line, equivalent class files, same diagnostics.",
-      "caption": "Same command line, equivalent class files, same diagnostics.",
-      "duration": 3.936,
+      "text": "Same command line, equivalent class files, diagnostics in the same format.",
+      "caption": "Same command line, equivalent class files, diagnostics in the same format.",
+      "duration": 4.464,
       "start": 11.246,
-      "end": 15.182
+      "end": 15.71
     },
     {
       "id": "s4",
@@ -42,17 +42,17 @@ window.TIMELINE = {
       "text": "Use the javac alias, point Maven or Gradle at it, or try one module first.",
       "caption": "Use the javac alias, point Maven or Gradle at it, or try one module first.",
       "duration": 4.896,
-      "start": 15.432,
-      "end": 20.328
+      "start": 15.96,
+      "end": 20.856
     },
     {
       "id": "s5",
       "scene": "speed",
-      "text": "And on a full module, Merapi is typically three to thirty times faster than a cold javac.",
-      "caption": "And on a full module, Merapi is typically 3 to 30 times faster than a cold javac.",
-      "duration": 4.872,
-      "start": 21.778,
-      "end": 26.65
+      "text": "On real projects, Merapi compiles four point three times faster than javac at the median. The full build is one point three six times faster.",
+      "caption": "On real projects, Merapi compiles 4.3 times faster than javac at the median. The full build is 1.36 times faster.",
+      "duration": 8.136,
+      "start": 22.306,
+      "end": 30.442
     },
     {
       "id": "s6",
@@ -60,8 +60,8 @@ window.TIMELINE = {
       "text": "Java eight through twenty-seven, plus twenty-eight EA: modules, generics, lambdas, records, sealed types, switch patterns.",
       "caption": "Java 8 through 27, plus 28 EA: modules, generics, lambdas, records, sealed types, switch patterns.",
       "duration": 7.44,
-      "start": 28.2,
-      "end": 35.64
+      "start": 31.992,
+      "end": 39.432
     },
     {
       "id": "s7",
@@ -69,8 +69,8 @@ window.TIMELINE = {
       "text": "Annotation processors like MapStruct and Lombok, and plug-ins like Error Prone, run in an embedded javac. Then Merapi compiles the result.",
       "caption": "Annotation processors like MapStruct and Lombok, and plug-ins like Error Prone, run in an embedded javac. Then Merapi compiles the result.",
       "duration": 7.968,
-      "start": 35.794,
-      "end": 43.762
+      "start": 39.586,
+      "end": 47.554
     },
     {
       "id": "s8",
@@ -78,35 +78,35 @@ window.TIMELINE = {
       "text": "It also plugs into Maven in-process, and exposes a standard Java compiler API.",
       "caption": "It also plugs into Maven in-process, and exposes a standard Java compiler API.",
       "duration": 5.136,
-      "start": 44.012,
-      "end": 49.148
+      "start": 47.804,
+      "end": 52.94
     },
     {
       "id": "s9",
       "scene": "tested",
-      "text": "Compatibility is tested differentially against javac twenty-one, twenty-five, twenty-seven and twenty-eight EA, with the jtreg and JDT Core suites.",
-      "caption": "Compatibility is tested differentially against javac 21, 25, 27 and 28 EA, with the jtreg and JDT Core suites.",
-      "duration": 8.424,
-      "start": 50.648,
-      "end": 59.072
+      "text": "Compatibility is tested differentially against javac twenty-one, twenty-five, twenty-six, twenty-seven and twenty-eight EA, with the jtreg and JDT Core suites.",
+      "caption": "Compatibility is tested differentially against javac 21, 25, 26, 27 and 28 EA, with the jtreg and JDT Core suites.",
+      "duration": 9.168,
+      "start": 54.44,
+      "end": 63.608
     },
     {
       "id": "s10",
       "scene": "tested",
-      "text": "About ninety-three percent of the first eight hundred projects of a real-world corpus build with the same test results as javac.",
-      "caption": "About 93% of the first 800 projects of a real-world corpus build with the same test results as javac.",
-      "duration": 6.408,
-      "start": 59.322,
-      "end": 65.73
+      "text": "On Linux, all nine hundred and ninety-nine real projects build with both compilers.",
+      "caption": "On Linux, all 999 real projects build with both compilers.",
+      "duration": 4.536,
+      "start": 63.858,
+      "end": 68.394
     },
     {
       "id": "s11",
       "scene": "outro",
-      "text": "Merapi is available now as a preview. Try it on your next Java build, and tell me what breaks.",
-      "caption": "Merapi is available now as a preview. Try it on your next Java build, and tell me what breaks.",
-      "duration": 5.064,
-      "start": 67.43,
-      "end": 72.494
+      "text": "Merapi one point zero is available now. Try it on your next Java build, and tell me what breaks.",
+      "caption": "Merapi 1.0 is available now. Try it on your next Java build, and tell me what breaks.",
+      "duration": 5.4,
+      "start": 70.094,
+      "end": 75.494
     }
   ]
 };

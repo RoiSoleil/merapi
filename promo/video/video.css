@@ -148,11 +148,18 @@ html, body {
 .javac-fill { background: linear-gradient(90deg, #3D4554, #727C8E); }
 .merapi-fill { background: linear-gradient(90deg, #FFE7B0 0%, #FFB347 25%, #FF5A1F 78%, #FF7A2F 100%); box-shadow: 0 0 34px rgba(255,90,31,0.55); }
 .lane-sparks { position: absolute; inset: 0; pointer-events: none; }
+.speed-axis { position: absolute; left: 98px; top: 232px; font-size: 28px; color: var(--muted); opacity: 0; }
+.speed-axis .mono { color: var(--amber); }
+.lane-value { position: absolute; top: 0; height: 100%; display: flex; align-items: center; font-size: 30px; font-weight: 700; opacity: 0; }
+.lane-value-in { right: 22px; color: var(--ash); }
+.lane-value-out { left: calc(23.23% + 20px); color: var(--amber); }
 .speed-stat { position: absolute; left: 0; width: 1920px; top: 590px; text-align: center; font-size: 184px; font-weight: 700; letter-spacing: -8px; line-height: 1; color: var(--amber); background: linear-gradient(95deg, #FFE7B0, #FFB347 38%, #FF5A1F 78%, #FF7A2F); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; opacity: 0; }
-.speed-stat-word { font-size: 128px; letter-spacing: -5px; }
+.speed-stat-word { font-size: 112px; letter-spacing: -4px; }
 .speed-sub { position: absolute; left: 0; width: 1920px; top: 800px; text-align: center; font-size: 34px; color: var(--ash); opacity: 0; }
 .speed-sub .mono, .speed-note .mono { color: var(--amber); }
-.speed-note { position: absolute; left: 0; width: 1920px; top: 862px; text-align: center; font-size: 22px; color: var(--muted); opacity: 0; }
+.speed-note { position: absolute; left: 0; width: 1920px; top: 866px; text-align: center; font-size: 34px; color: var(--ash); opacity: 0; }
+.speed-note b { color: var(--amber); }
+.speed-sep { margin: 0 20px; color: var(--muted); }
 
 /* ---------- COMPAT ---------- */
 .compat-title { position: absolute; left: 94px; top: 146px; font-size: 66px; font-weight: 700; letter-spacing: -2.6px; opacity: 0; }
@@ -243,8 +250,6 @@ html, body {
 .ring-svg { position: absolute; left: 0; top: 0; }
 #ring-arc { stroke-dasharray: 917.345; stroke-dashoffset: 917.345; filter: drop-shadow(0 0 14px rgba(255,90,31,0.45)); }
 .ring-num { position: absolute; left: 180px; top: 180px; transform: translate(-50%, -50%); display: flex; align-items: baseline; font-weight: 700; font-size: 112px; letter-spacing: -5px; line-height: 1; color: var(--ash); opacity: 0; }
-.ring-num .approx { font-size: 72px; color: var(--muted); letter-spacing: 0; margin-right: 6px; }
-.ring-num .pct { font-size: 58px; color: var(--amber); letter-spacing: -2px; margin-left: 4px; }
 .ring-label { position: absolute; left: 40px; right: 40px; top: 388px; text-align: center; font-size: 25px; line-height: 1.35; color: var(--ash); opacity: 0; }
 .ring-label .mono { color: var(--amber); }
 .ring-meter { position: absolute; left: 80px; right: 80px; top: 482px; height: 14px; border-radius: 999px; background: rgba(255,255,255,0.07); overflow: hidden; opacity: 0; }
