@@ -653,7 +653,7 @@ impl EcjReport {
                 || !incomplete.contains(&file(d))
         });
         drop_low_priorities(&mut all, max, tree);
-        all.sort_by_key(|d| rank(d));
+        all.sort_by_cached_key(|d| rank(d));
         let mut out: Vec<Diagnostic> = Vec::with_capacity(all.len());
         let mut per_file = 0usize;
         let mut current: Option<FileId> = None;
@@ -674,7 +674,7 @@ impl EcjReport {
         let tasks = self.tasks(trees.iter().map(|(file, tree)| (*file, tree)));
         if !tasks.is_empty() {
             out.extend(tasks);
-            out.sort_by_key(|d| {
+            out.sort_by_cached_key(|d| {
                 let (unplaced, module, file, start, ..) = rank(d);
                 let task = d.key == merapi_check::ecj_messages::TASK;
                 (unplaced, module, file, start, !task)

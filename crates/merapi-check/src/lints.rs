@@ -1610,21 +1610,6 @@ impl Attr<'_, '_> {
         let info = self.cx.info;
         let anonymous =
             self.cx.sources.classes()[self.cx.index].kind == crate::enter::NestKind::Anonymous;
-        let at = if self.cx.sources.options.ecj.active
-            && !anonymous
-            && let Some(node) = self.cx.sources.class_node(self.cx.index)
-            && let Some(decl) = ast::TypeDecl::cast(node)
-            && let Some(name) = crate::enter::decl_name(&decl)
-        {
-            Span::new(self.cx.file, name.text_range())
-        } else if self.cx.sources.options.ecj.active
-            && let Some(node) = self.cx.sources.class_node(self.cx.index)
-            && let Some(range) = crate::check::ecj_type_name_range(&node)
-        {
-            Span::new(self.cx.file, range)
-        } else {
-            at
-        };
         let ecj = self.syms().ecj;
         if info.is_interface()
             || info.flags.contains(Flags::ENUM)
@@ -1674,6 +1659,11 @@ impl Attr<'_, '_> {
             current = ci.superclass_id();
         }
         if !hash {
+            let at = match self.cx.sources.class_node(self.cx.index).filter(|_| ecj) {
+                Some(node) => crate::check::ecj_type_name_range(&node)
+                    .map_or(at, |range| Span::new(self.cx.file, range)),
+                None => at,
+            };
             let shown = if ecj {
                 crate::unused::Short(model).short_class(self.cx.class)
             } else if anonymous {

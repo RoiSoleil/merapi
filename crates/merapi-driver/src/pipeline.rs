@@ -2892,7 +2892,8 @@ fn attempt(
                             .iter()
                             .flat_map(|(_, a)| &a.diagnostics)
                             .filter(|d| {
-                                ecj_flow_error(d)
+                                d.severity == merapi_diag::Severity::Error
+                                    && ecj_flow_error(d)
                                     && d.key
                                         != merapi_check::ecj_messages::MISSING_ENCLOSING_INSTANCE
                             }),
