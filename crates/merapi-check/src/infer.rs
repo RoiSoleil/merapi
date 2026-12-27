@@ -1047,7 +1047,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Type::Captured(_) = &e.ty else {
             return None;
         };
-        let mt = self.types().mt.filter(|_| !self.syms().ecj)?;
+        let mt = self.types().mt?;
         Some(mt.cvar_upper_bound(&e.ty)).filter(|t| !capture_identity(t))
     }
 

@@ -13451,3 +13451,20 @@ fn final_assignments_in_a_single_pass_do_loop_like_ecj() {
         &[(7, assigned), (8, assigned)],
     );
 }
+
+#[test]
+fn branches_with_a_captured_type_are_captured_once_like_ecj() {
+    let one = "The method head(List<T>) in the type C is not applicable for the arguments";
+    check(
+        r#"import java.util.*;
+class C {
+  static <T> T head(List<T> l) { return l.get(0); }
+  static Number a(int n, List<? extends List<? extends Number>> l) { return head(switch (n) { default -> l.get(0); }); }
+  static Number b(int n, List<? extends List<? extends Number>> l) { return head(switch (n) { case 1 -> null; default -> { yield l.get(0); } }); }
+  static Number c(int n, List<? extends List<? extends Number>> l) { return head(n > 0 ? l.get(0) : null); }
+  static <L extends List<? extends Number>> Object d(int n, L l) { return head(l); }
+}
+"#,
+        &[(7, one)],
+    );
+}
