@@ -1525,8 +1525,8 @@ pub fn ecj_clash_uses(
     module: ModuleId,
     file: FileId,
     root: &ast::CompilationUnit,
+    clashes: &[(Symbol, Vec<ModuleId>)],
 ) -> Vec<Diagnostic> {
-    let clashes = model.visible_package_clash_sets(module);
     let mut out: Vec<Diagnostic> = Vec::new();
     if !clashes.is_empty() {
         let by_package: std::collections::HashMap<String, String> = clashes
@@ -1535,7 +1535,10 @@ pub fn ecj_clash_uses(
                 (
                     package.as_str().to_string(),
                     mods.iter()
-                        .map(|m| model.module_name(*m).to_string())
+                        .map(|m| match *m {
+                            ModuleId::UNNAMED => "<unnamed>".to_string(),
+                            m => model.module_name(m).to_string(),
+                        })
                         .collect::<Vec<_>>()
                         .join(", "),
                 )
@@ -1556,6 +1559,9 @@ pub fn ecj_clash_uses(
                         segments[k - 1].text_range().end(),
                     );
                     return Some((internal.replace('/', "."), mods.clone(), range));
+                }
+                if model.package_exists(model.lookup_package(module, &internal)) {
+                    return None;
                 }
             }
             None
@@ -1600,7 +1606,10 @@ pub fn ecj_clash_uses(
             let Some(ct) = ast::ClassType::cast(node.clone()) else {
                 continue;
             };
-            if ct.qualifier().is_none() {
+            if ct.qualifier().is_none()
+                || std::iter::successors(Some(ct.clone()), |t| t.qualifier())
+                    .any(|t| t.type_arguments().is_some())
+            {
                 continue;
             }
             if node

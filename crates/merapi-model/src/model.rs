@@ -2522,6 +2522,42 @@ impl Model {
         Vec::new()
     }
 
+    pub fn package_clashes(&self, module: ModuleId) -> Vec<(Symbol, Vec<ModuleId>)> {
+        let mut clashes = self.visible_package_clash_sets(module);
+        if module == ModuleId::UNNAMED {
+            let unnamed = self.unnamed_package_clashes();
+            clashes.retain(|(p, _)| unnamed.iter().all(|(q, _)| p != q));
+            clashes.extend(unnamed);
+        }
+        clashes
+    }
+
+    fn unnamed_package_clashes(&self) -> Vec<(Symbol, Vec<ModuleId>)> {
+        let entries = &self.class_path[..self.unnamed_entries];
+        if !self.modular || entries.is_empty() {
+            return Vec::new();
+        }
+        let mut roots: FxHashMap<&str, Vec<&Entry>> = FxHashMap::default();
+        let mut out: Vec<(Symbol, Vec<ModuleId>)> = Vec::new();
+        for module in self.readable_in_order(ModuleId::UNNAMED) {
+            for package in self.accessible_exported_packages(ModuleId::UNNAMED, module) {
+                let name = package.as_str();
+                let root = name.split('/').next().unwrap_or(name);
+                let holders = roots.entry(root).or_insert_with(|| {
+                    let holds = |e: &&Entry| e.has_package_prefix(root);
+                    entries.iter().filter(holds).collect()
+                });
+                if holders.iter().any(|e| e.has_classes(name)) {
+                    match out.iter_mut().find(|(p, _)| *p == package) {
+                        Some((_, modules)) => modules.push(module),
+                        None => out.push((package, vec![ModuleId::UNNAMED, module])),
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub fn visible_package_clash_sets(&self, module: ModuleId) -> Vec<(Symbol, Vec<ModuleId>)> {
         if !self.modular {
             return Vec::new();

@@ -1347,12 +1347,17 @@ pub fn structure_diagnostics(
                 &root(unit),
             ));
         }
+        let mut clashes: FxHashMap<merapi_model::ModuleId, _> = FxHashMap::default();
         for unit in units {
+            let clashes = clashes
+                .entry(unit.module)
+                .or_insert_with(|| model.package_clashes(unit.module));
             out.extend(merapi_check::modules::ecj_clash_uses(
                 model,
                 unit.module,
                 unit.file,
                 &root(unit),
+                clashes,
             ));
         }
     }

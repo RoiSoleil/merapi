@@ -13468,3 +13468,72 @@ class C {
         &[(7, one)],
     );
 }
+
+#[test]
+fn packages_of_the_class_path_and_of_a_module_conflict_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let run = |options: &[&str], name: &str, source: &str| {
+        fs::write(work.path().join(name), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .arg("--mode=ecj")
+            .args(options)
+            .args(["-nowarn", "-proc:none", name])
+            .env("JAVA_HOME", &jdk.home)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        (output.status.success(), text)
+    };
+    let library = "package org.w3c.dom; public class Zork { }";
+    let built = run(&["--release", "8", "-d", "lib"], "Zork.java", library);
+    assert!(built.0, "{}", built.1);
+    let library = "package java.util; public class Zork { }";
+    let built = run(&["--release", "8", "-d", "lib"], "Zork.java", library);
+    assert!(built.0, "{}", built.1);
+    let message = "is accessible from more than one module: <unnamed>, java.";
+    for (source, conflicts) in [
+        ("import org.w3c.dom.Element; class C { }", 1),
+        ("import org.w3c.dom.*; class C { }", 1),
+        ("import static org.w3c.dom.Node.*; class C { }", 1),
+        ("class C { org.w3c.dom.Element e; }", 1),
+        ("import org.w3c.dom.events.Event; class C { Event e; }", 0),
+        ("import org.w3c.dom.events.*; class C { Event e; }", 0),
+        ("class C { org.w3c.dom.events.Event e; }", 0),
+        ("class C { java.util.List<String> e; }", 0),
+        ("class C { Class<java.util.Locale> e; }", 1),
+        ("class C { java.util.Locale[] e; }", 1),
+        (
+            "class C { void m() throws org.w3c.dom.DOMException { } }",
+            1,
+        ),
+        (
+            "class C { Object m(Object o) { return (org.w3c.dom.Node) o; } }",
+            1,
+        ),
+        ("class C { java.util.Map.Entry<String, String> e; }", 0),
+        ("class C { java.util.List<String>[] e; }", 0),
+        ("class C extends java.util.ArrayList<String> { }", 0),
+        ("class C { Object e = new java.util.ArrayList<>(); }", 0),
+        ("class C<T extends java.util.List<String>> { }", 0),
+        (
+            "class C { java.util.AbstractMap.SimpleEntry<String, String> e; }",
+            0,
+        ),
+        ("/** {@link org.w3c.dom.Node} */ class C { }", 0),
+    ] {
+        let options = ["--release", "21", "-cp", "lib", "-d", "out"];
+        let (accepted, text) = run(&options, "C.java", source);
+        assert_eq!(accepted, conflicts == 0, "{source}\n{text}");
+        assert_eq!(text.matches(message).count(), conflicts, "{source}\n{text}");
+        let options = ["--release", "8", "-cp", "lib", "-d", "out"];
+        let (accepted, text) = run(&options, "C.java", source);
+        assert!(accepted, "{source}\n{text}");
+        let options = ["--release", "21", "-cp", "out", "-d", "out"];
+        let (accepted, text) = run(&options, "C.java", source);
+        assert!(accepted, "{source}\n{text}");
+    }
+}
