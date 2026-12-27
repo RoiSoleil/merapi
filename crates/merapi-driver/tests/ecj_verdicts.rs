@@ -13840,3 +13840,104 @@ fn deprecated_methods_with_anonymous_classes_are_reported_once_like_ecj() {
     ];
     assert_eq!(found, expected, "{text}");
 }
+
+#[test]
+fn bodies_of_enum_constants_stay_out_of_the_enclosing_method_like_ecj() {
+    let source = r#"class C {
+  /** @deprecated x */ void a() { enum E { A { }, B { int q() { return 1; } } } }
+  /** @deprecated x */ void b() { enum E { A(1) { int f, g = 2; record R(int z) { } }; E(int k) { } } }
+  /** @deprecated x */ C() { enum E { A { /** @deprecated */ void s() { } } } }
+  record R(int k) { /** @deprecated */ public int k() { enum E { A { } } return k; } }
+  Object o = new Object() { /** @deprecated x */ void f() { enum E { A { } } } };
+  void c(int p) { enum E { A { int v(int w) { return 1; } } } }
+}
+"#;
+    let expected = [
+        (
+            2,
+            26,
+            3,
+            "The deprecated method a() of type C should be annotated with @Deprecated",
+        ),
+        (
+            2,
+            26,
+            3,
+            "The method a() from the type C can potentially be declared as static",
+        ),
+        (
+            3,
+            26,
+            3,
+            "The deprecated method b() of type C should be annotated with @Deprecated",
+        ),
+        (
+            3,
+            26,
+            3,
+            "The method b() from the type C can potentially be declared as static",
+        ),
+        (3, 91, 1, "The value of the parameter k is not used"),
+        (
+            4,
+            21,
+            3,
+            "The deprecated method <init>() of type C should be annotated with @Deprecated",
+        ),
+        (
+            4,
+            64,
+            3,
+            "The deprecated method s() of type new E(){} should be annotated with @Deprecated",
+        ),
+        (
+            5,
+            48,
+            3,
+            "The deprecated method k() of type C.R should be annotated with @Deprecated",
+        ),
+        (
+            6,
+            52,
+            3,
+            "The deprecated method f() of type new Object(){} should be annotated with @Deprecated",
+        ),
+        (
+            7,
+            5,
+            8,
+            "The method c(int) from the type C can potentially be declared as static",
+        ),
+        (7, 11, 1, "The value of the parameter p is not used"),
+        (7, 39, 1, "The value of the parameter w is not used"),
+    ];
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        fs::write(work.path().join("C.java"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .args(["--mode=ecj", "-21", "-proc:none", "-cp", ".", "-d", "none"])
+            .arg("-warn:dep-ann,static-method,all-static-method,unusedParam")
+            .arg("C.java")
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let found: Vec<(usize, usize, usize, &str)> = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                let (_, line) = l.split_once(" (at line ")?;
+                let marks = lines.get(i + 2)?.trim_start_matches('\t');
+                Some((
+                    line.trim_end_matches(')').parse().ok()?,
+                    marks.find('^')?,
+                    marks.matches('^').count(),
+                    *lines.get(i + 3)?,
+                ))
+            })
+            .collect();
+        assert_eq!(found, expected, "{} {text}", jdk.feature);
+    }
+}

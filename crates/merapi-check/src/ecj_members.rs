@@ -96,9 +96,7 @@ impl Analysis<'_> {
     }
 
     pub(crate) fn member(&self, class: &SyntaxNode, pos: TextSize) -> Option<SyntaxNode> {
-        let token = self.root.token_at_offset(pos).right_biased()?;
-        let mut within = token.parent_ancestors().take_while(|n| n != class);
-        within.find(|n| {
+        crate::unused::inside(&self.root, class, pos).find(|n| {
             matches!(
                 n.kind(),
                 METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL

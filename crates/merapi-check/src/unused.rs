@@ -2245,11 +2245,18 @@ pub(crate) fn declaration(
     let index = sources.class_index(unit.class)?;
     let class = sources.class_node(index)?;
     let root = class.ancestors().last()?;
-    let token = root.token_at_offset(m.pos).right_biased()?;
-    token
-        .parent_ancestors()
-        .take_while(|n| *n != class)
-        .find(|n| matches!(n.kind(), METHOD_DECL | CONSTRUCTOR_DECL))
+    inside(&root, &class, m.pos).find(|n| matches!(n.kind(), METHOD_DECL | CONSTRUCTOR_DECL))
+}
+
+pub(crate) fn inside(
+    root: &SyntaxNode,
+    class: &SyntaxNode,
+    pos: TextSize,
+) -> impl Iterator<Item = SyntaxNode> {
+    let whole = class.text_range();
+    let token = root.token_at_offset(pos).right_biased();
+    let around = token.into_iter().flat_map(|t| t.parent_ancestors());
+    around.take_while(move |n| whole.contains_range(n.text_range()))
 }
 
 pub(crate) fn method_id(
