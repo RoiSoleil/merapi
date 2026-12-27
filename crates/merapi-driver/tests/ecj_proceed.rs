@@ -1210,3 +1210,68 @@ class Test {
     };
     assert!(run.success, "{}", run.text);
 }
+
+#[test]
+fn errors_in_dead_code_keep_the_classes_like_ecj() {
+    let source = r#"class A {
+  static final boolean D = false;
+  class In { }
+  static Object a() { if (D) { new In(); } return "a"; }
+  static Object b() { if (true) return "b"; return new In(); }
+  static Object c() { if (D) { Runnable r = () -> new In(); r.run(); } return "c"; }
+  static Object d() { if (D) { class Lo extends In { } new Lo(); } return "d"; }
+  static Object e() { if (D) { new In() { }; } return "e"; }
+  static Object f() { if (D) { java.util.function.Supplier<Object> s = In::new; } return "f"; }
+  static Object g() { return D ? new In() : "g"; }
+  static Object h() { Runnable r = () -> { if (D) { new Object() { Object z = new In(); }; } }; r.run(); return "h"; }
+  static Object i() { return D && new In() != null ? "x" : "i"; }
+  public static void main(String[] s) {
+    System.out.print("" + a() + b() + c() + d() + e() + f() + g() + h() + i());
+  }
+}
+"#;
+    for extra in [&[][..], &["-nowarn"], &["-proceedOnError"]] {
+        let Some(run) = compile_case_args(&[("A.java", source)], extra) else {
+            return;
+        };
+        assert!(run.success, "{extra:?} {}", run.text);
+        let names: Vec<&String> = run.classes.keys().collect();
+        assert_eq!(names, ["A$In.class", "A.class"], "{extra:?} {}", run.text);
+        let work = tempfile::tempdir().unwrap();
+        for (name, bytes) in &run.classes {
+            std::fs::write(work.path().join(name), bytes).unwrap();
+        }
+        let Some(jdk) = jdk::latest() else {
+            return;
+        };
+        let output = Command::new(jdk.home.join("bin").join("java"))
+            .arg("-cp")
+            .arg(work.path())
+            .arg("A")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "abcdefghi");
+    }
+}
+
+#[test]
+fn final_variables_stay_checked_in_dead_code_like_ecj() {
+    let source = r#"class A {
+  static final boolean D = false;
+  static final int F = 1;
+  static void a() { final int x = 1; if (D) { x = 2; } }
+  static void b() { if (true) return; F = 2; }
+}
+"#;
+    let Some(run) = compile_case_args(&[("A.java", source)], &[]) else {
+        return;
+    };
+    assert!(!run.success, "{}", run.text);
+    assert!(run.classes.is_empty());
+    for message in [
+        "The final local variable x cannot be assigned",
+        "The final field A.F cannot be assigned",
+    ] {
+        assert!(run.text.contains(message), "{}", run.text);
+    }
+}

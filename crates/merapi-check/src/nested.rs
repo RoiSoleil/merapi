@@ -1219,13 +1219,26 @@ impl<'a> Attr<'a, '_> {
         self.implicit_this(target, at, pos)
     }
 
-    fn anon_super_outer_missing(&mut self, sup: ClassId, at: Span, pos: TextSize) -> bool {
+    fn anon_super_outer_missing(
+        &mut self,
+        n: &ast::NewExpr,
+        sup: ClassId,
+        at: Span,
+        pos: TextSize,
+    ) -> bool {
         let mark = self.diags.len();
         let missing = self.anon_super_outer_missing_in(sup, at, pos);
         if missing {
             self.encl_class_required_names(mark, sup);
+            let head = crate::unused::trimmed_range(n.syntax());
+            let end = n.args().map_or(head.end(), |a| {
+                crate::unused::trimmed_range(a.syntax()).end()
+            });
+            let key = crate::ecj_messages::MISSING_ENCLOSING_INSTANCE;
+            let range = merapi_span::TextRange::new(head.start(), end);
+            return !self.defer_missing_instance(mark, sup, range, key);
         }
-        missing
+        false
     }
 
     fn anon_super_outer_missing_in(&mut self, sup: ClassId, at: Span, pos: TextSize) -> bool {
@@ -2082,7 +2095,7 @@ impl<'a> Attr<'a, '_> {
                 if info.super_has_outer
                     && qualifier.is_none()
                     && !inaccessible
-                    && self.anon_super_outer_missing(sup, at, pos)
+                    && self.anon_super_outer_missing(n, sup, at, pos)
                 {
                     return Expr::error(pos);
                 }
@@ -2162,7 +2175,7 @@ impl<'a> Attr<'a, '_> {
             if info.super_has_outer
                 && qualifier.is_none()
                 && !inaccessible
-                && self.anon_super_outer_missing(sup, at, pos)
+                && self.anon_super_outer_missing(n, sup, at, pos)
             {
                 return Expr::error(pos);
             }

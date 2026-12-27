@@ -2830,7 +2830,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             let legacy = !self.cx.sources.options.ecj.active && self.cx.sources.options.javac < 24;
             let report = (!legacy).then_some(at);
+            let mark = self.diags.len();
             if self.outer_instance_of(class, false, report, pos).is_none() {
+                let key = crate::ecj_messages::MISSING_ENCLOSING_INSTANCE;
+                self.defer_missing_instance(mark, class, crate::unused::trimmed_range(node), key);
                 if legacy {
                     let outer = match &lookup.site {
                         Type::Class(c) => c.outer.clone(),

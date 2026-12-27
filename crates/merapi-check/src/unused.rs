@@ -108,6 +108,7 @@ pub struct Tainted {
     flow: FxHashSet<(FileId, TextRange)>,
     dead_compounds: FxHashSet<(FileId, TextSize)>,
     dead_ranges: FxHashMap<FileId, Vec<TextRange>>,
+    abandoned: Vec<(FileId, TextRange)>,
     collision: FxHashMap<FileId, Vec<TextRange>>,
     exempt: FxHashSet<(FileId, TextRange)>,
     nonexempt: FxHashSet<(FileId, TextRange)>,
@@ -427,6 +428,7 @@ impl Tainted {
             flow: FxHashSet::default(),
             dead_compounds: FxHashSet::default(),
             dead_ranges: FxHashMap::default(),
+            abandoned: Vec::new(),
             collision,
             exempt,
             nonexempt,
@@ -448,9 +450,24 @@ impl Tainted {
         }
     }
 
-    pub fn dead(&self, file: FileId, pos: TextSize) -> bool {
+    pub fn add_abandoned_lambdas(
+        &mut self,
+        lambdas: impl IntoIterator<Item = (FileId, TextRange)>,
+    ) {
+        self.abandoned.extend(lambdas);
+    }
+
+    pub fn unreachable(&self, file: FileId, pos: TextSize) -> bool {
         let ranges = self.dead_ranges.get(&file);
         ranges.is_some_and(|r| r.iter().any(|r| r.contains(pos)))
+    }
+
+    pub fn dead(&self, file: FileId, pos: TextSize) -> bool {
+        self.unreachable(file, pos)
+            || self
+                .abandoned
+                .iter()
+                .any(|(f, r)| *f == file && r.contains(pos))
     }
 
     pub fn add_flow_errors(
@@ -1181,12 +1198,13 @@ fn doc_comment_references(text: &str, out: &mut FxHashSet<String>) {
     }
 }
 
+pub fn missing_instance(d: &Diagnostic) -> bool {
+    d.key == em::MISSING_ENCLOSING_INSTANCE || d.key == em::MISSING_ENCLOSING_INSTANCE_FOR_SUPER
+}
+
 pub fn abandoned_lambdas(sources: &Sources, d: &Diagnostic) -> Vec<(FileId, TextRange)> {
     use merapi_syntax::SyntaxKind::LAMBDA_EXPR;
-    let label = d
-        .primary
-        .as_ref()
-        .filter(|_| d.key == em::MISSING_ENCLOSING_INSTANCE);
+    let label = d.primary.as_ref().filter(|_| missing_instance(d));
     let Some(at) = label.map(|l| l.span) else {
         return Vec::new();
     };

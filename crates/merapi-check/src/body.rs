@@ -112,6 +112,12 @@ impl Attr<'_, '_> {
         let Some(at) = at.filter(|_| self.syms().ecj) else {
             return;
         };
+        if self.cx.sources.classes()[self.cx.index].kind == crate::enter::NestKind::Local
+            && let Some(superclass) = self.cx.info.superclass_id()
+        {
+            let key = crate::ecj_messages::MISSING_ENCLOSING_INSTANCE_FOR_SUPER;
+            self.defer_missing_instance(mark, superclass, at.range, key);
+        }
         for d in self.diags.iter_mut().skip(mark) {
             if d.key == crate::messages::CANT_APPLY_CTOR {
                 d.key = match generated {

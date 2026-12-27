@@ -7847,6 +7847,27 @@ impl<'a, 'c> Attr<'a, 'c> {
         resolved.map(|t| (Some(t), annos)).ok_or(())
     }
 
+    pub(crate) fn defer_missing_instance(
+        &mut self,
+        mark: usize,
+        class: ClassId,
+        range: TextRange,
+        key: merapi_diag::MessageKey,
+    ) -> bool {
+        let outer = self.cx.sources.instance_outer_class(self.model(), class);
+        let found = self.diags.get(mark).filter(|_| self.syms().ecj);
+        let missing = found.is_some_and(|d| {
+            d.key == messages::NON_STATIC_THIS || d.key == messages::ENCL_CLASS_REQUIRED
+        });
+        let (true, true, Some(outer)) = (missing, self.diags.len() == mark + 1, outer) else {
+            return false;
+        };
+        self.diags.truncate(mark);
+        let shown = crate::unused::Short(self.model()).short_class(outer);
+        self.error(key, Span::new(self.cx.file, range), &[shown]);
+        true
+    }
+
     pub fn add_ctor_outer(
         &mut self,
         call: &mut Expr,
@@ -8768,22 +8789,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 {
                     let mark = self.diags.len();
                     let outer = self.outer_instance_of(class, false, Some(at), pos);
-                    if outer.is_none()
-                        && self.diags.len() == mark + 1
-                        && (self.diags[mark].key == messages::NON_STATIC_THIS
-                            || self.diags[mark].key == messages::ENCL_CLASS_REQUIRED)
-                        && let Some(o) = sources.instance_outer_class(self.model(), class)
-                    {
-                        self.diags.truncate(mark);
-                        let shown = crate::unused::Short(self.model()).short_class(o);
-                        let range = crate::unused::trimmed_range(node);
-                        self.error(
+                    deferred = outer.is_none()
+                        && self.defer_missing_instance(
+                            mark,
+                            class,
+                            crate::unused::trimmed_range(node),
                             crate::ecj_messages::MISSING_ENCLOSING_INSTANCE,
-                            Span::new(self.cx.file, range),
-                            &[shown],
                         );
-                        deferred = true;
-                    }
                     outer
                 }
                 None => self.outer_instance_of(class, false, Some(at), pos),

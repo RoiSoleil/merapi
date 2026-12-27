@@ -2853,9 +2853,15 @@ fn attempt(
                 })
             })
             .collect();
+        let deferred_errors = options.ecj.is_some()
+            && attributed
+                .iter()
+                .flat_map(|(_, a)| &a.diagnostics)
+                .any(|d| d.severity == merapi_diag::Severity::Error && ecj_flow_error(d));
         let dead_code: Vec<merapi_check::ecjflow::Analysis> = match (&use_index, ecj_flow) {
             (Some((_, tainted)), Some(o))
                 if null_env.is_some()
+                    || deferred_errors
                     || o.dead_code
                     || o.unnecessary_else
                     || o.null
@@ -2926,9 +2932,15 @@ fn attempt(
         if let Some((_, tainted)) = &mut use_index {
             tainted.add_dead_code(dead_code.iter().flat_map(|(_, d)| d.iter().copied()));
             let all = attributed.iter().flat_map(|(_, a)| &a.diagnostics);
-            tainted.add_dead_code(
-                all.flat_map(|d| merapi_check::unused::abandoned_lambdas(&sources_db, d)),
-            );
+            let missing = all.filter(|d| merapi_check::unused::missing_instance(d));
+            let live = missing.filter(|d| {
+                let label = d.primary.as_ref().map(|l| l.span);
+                label.is_none_or(|at| !tainted.unreachable(at.file, at.range.start()))
+            });
+            let abandoned: Vec<_> = live
+                .flat_map(|d| merapi_check::unused::abandoned_lambdas(&sources_db, d))
+                .collect();
+            tainted.add_abandoned_lambdas(abandoned);
             tainted.add_flow_errors(
                 &sources_db,
                 flows
@@ -2942,8 +2954,7 @@ fn attempt(
                             .filter(|d| {
                                 d.severity == merapi_diag::Severity::Error
                                     && ecj_flow_error(d)
-                                    && d.key
-                                        != merapi_check::ecj_messages::MISSING_ENCLOSING_INSTANCE
+                                    && !merapi_check::unused::missing_instance(d)
                             }),
                     )
                     .filter(|d| d.severity == merapi_diag::Severity::Error)
@@ -3084,18 +3095,25 @@ fn attempt(
             for (((class_index, a), flow), ecj_diags) in
                 attributed.iter().zip(&flows).zip(&ecj_warnings)
             {
-                let has_error = a
+                let error =
+                    |d: &&Diagnostic| reporter.ecj_severity(d) == merapi_diag::Severity::Error;
+                let tainted = use_index.as_ref().map(|(_, tainted)| tainted);
+                let mut attributed_errors = a.diagnostics.iter().filter(error);
+                let mut flow_errors = flow
+                    .iter()
+                    .flat_map(|(f, w)| f.iter().chain(w))
+                    .filter(error);
+                let mut other_errors = a
                     .annotate_diagnostics
                     .iter()
                     .chain(&a.validate_diagnostics)
-                    .chain(&a.diagnostics)
-                    .chain(ecj_diags.iter())
-                    .any(|d| reporter.ecj_severity(d) == merapi_diag::Severity::Error)
-                    || flow.as_ref().is_some_and(|(f, w)| {
-                        f.iter()
-                            .chain(w.iter())
-                            .any(|d| reporter.ecj_severity(d) == merapi_diag::Severity::Error)
-                    });
+                    .chain(ecj_diags)
+                    .filter(error);
+                let has_error = other_errors.next().is_some()
+                    || attributed_errors
+                        .any(|d| tainted.is_none_or(|t| ecj_attribution_shown(t, &sources_db, d)))
+                    || flow_errors
+                        .any(|d| tainted.is_none_or(|t| ecj_flow_shown(t, &sources_db, d)));
                 if has_error {
                     ecj_error_files
                         .insert(sources_db.files[sources_db.classes()[*class_index].file].file);
@@ -3186,27 +3204,7 @@ fn attempt(
                     if let Some((_, tainted)) = &use_index {
                         let kept: Vec<Diagnostic> = flow
                             .into_iter()
-                            .filter(|d| {
-                                let eff = d.key
-                                    == merapi_check::messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR
-                                    || d.key
-                                        == merapi_check::messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL
-                                    || d.key
-                                        == merapi_check::messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL;
-                                !tainted.flow_suppressed(d)
-                                    && d.primary.as_ref().is_none_or(|l| {
-                                        !tainted.covers_at(
-                                            &sources_db,
-                                            l.span.file,
-                                            l.span.range.start(),
-                                        ) || (eff
-                                            && tainted.exempt_at(
-                                                &sources_db,
-                                                l.span.file,
-                                                l.span.range.start(),
-                                            ))
-                                    })
-                            })
+                            .filter(|d| ecj_flow_shown(tainted, &sources_db, d))
                             .collect();
                         reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &kept));
                     } else {
@@ -3374,27 +3372,7 @@ fn attempt(
             if let Some((_, tainted)) = &use_index {
                 let kept: Vec<Diagnostic> = diagnostics
                     .iter()
-                    .filter(|d| {
-                        (!(ecj_flow_error(d) || unlikely_argument(d))
-                            || d.primary.as_ref().is_none_or(|l| {
-                                !tainted.covers_at(&sources_db, l.span.file, l.span.range.start())
-                                    && (unlikely_argument(d)
-                                        || !tainted.dead(l.span.file, l.span.range.start()))
-                                    && (d.key
-                                        != merapi_check::ecj_messages::MISSING_ENCLOSING_INSTANCE
-                                        || !tainted.covers_flow_at(
-                                            &sources_db,
-                                            l.span.file,
-                                            l.span.range.start(),
-                                        ))
-                            }))
-                            && !tainted.flow_suppressed(d)
-                            && !tainted.body_of_broken_interface(d)
-                            && !tainted.suppress_lambda_missing(&sources_db, d)
-                            && d.primary.as_ref().is_none_or(|l| {
-                                !tainted.syntax_suppressed(l.span.file, l.span.range.start())
-                            })
-                    })
+                    .filter(|d| ecj_attribution_shown(tainted, &sources_db, d))
                     .cloned()
                     .collect();
                 reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &kept));
@@ -3416,6 +3394,28 @@ fn attempt(
         }
         generated_units.sort_by_key(|(position, _)| *position);
         todo.extend(generated_units.into_iter().flat_map(|(_, units)| units));
+        if let Some((_, tainted)) = use_index.as_ref().filter(|_| deferred_errors) {
+            merapi_check::dead_code::remove_dead_code(&mut todo, &|file, pos| {
+                tainted.unreachable(file, pos)
+            });
+        }
+        if options.ecj.is_some() {
+            let reported = reporter.ecj_error_files();
+            let mut silent_files = ecj_error_files.difference(&reported);
+            if reporter.error_count() == 0
+                && let Some(file) = silent_files.next()
+            {
+                let index = sources_db.files.iter().position(|f| f.file == *file);
+                let mut classes = sources_db.classes().iter();
+                let class = classes.find(|c| Some(c.file) == index);
+                let name = class.map_or_else(String::new, |c| {
+                    model.class_name(c.id).as_str().replace('/', ".")
+                });
+                reporter.emit(&[Diagnostic::error(messages::CODEGEN_FAILED)
+                    .arg(name)
+                    .arg("an error was found but not reported".to_string())]);
+            }
+        }
         if ecj_unused_private && let Some((index, tainted)) = &use_index {
             for file_index in 0..sources_db.files.len() {
                 if attributed_files.contains(&sources_db.files[file_index].file) {
@@ -3896,6 +3896,43 @@ fn needs_package_info(
     }
 }
 
+fn ecj_attribution_shown(
+    tainted: &merapi_check::unused::Tainted,
+    sources: &merapi_check::Sources,
+    d: &Diagnostic,
+) -> bool {
+    (!(ecj_flow_error(d) || unlikely_argument(d))
+        || d.primary.as_ref().is_none_or(|l| {
+            !tainted.covers_at(sources, l.span.file, l.span.range.start())
+                && (unlikely_argument(d)
+                    || !merapi_check::unused::missing_instance(d)
+                    || !tainted.dead(l.span.file, l.span.range.start()))
+                && (!merapi_check::unused::missing_instance(d)
+                    || !tainted.covers_flow_at(sources, l.span.file, l.span.range.start()))
+        }))
+        && !tainted.flow_suppressed(d)
+        && !tainted.body_of_broken_interface(d)
+        && !tainted.suppress_lambda_missing(sources, d)
+        && d.primary
+            .as_ref()
+            .is_none_or(|l| !tainted.syntax_suppressed(l.span.file, l.span.range.start()))
+}
+
+fn ecj_flow_shown(
+    tainted: &merapi_check::unused::Tainted,
+    sources: &merapi_check::Sources,
+    d: &Diagnostic,
+) -> bool {
+    let eff = d.key == merapi_check::messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR
+        || d.key == merapi_check::messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL
+        || d.key == merapi_check::messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL;
+    !tainted.flow_suppressed(d)
+        && d.primary.as_ref().is_none_or(|l| {
+            !tainted.covers_at(sources, l.span.file, l.span.range.start())
+                || (eff && tainted.exempt_at(sources, l.span.file, l.span.range.start()))
+        })
+}
+
 fn unlikely_argument(d: &Diagnostic) -> bool {
     d.key == merapi_check::ecj_messages::UNLIKELY_EQUALS_ARGUMENT
         || d.key == merapi_check::ecj_messages::UNLIKELY_COLLECTION_ARGUMENT
@@ -3919,7 +3956,7 @@ fn ecj_flow_error(d: &Diagnostic) -> bool {
         || d.key == merapi_check::messages::RETURN_OUTSIDE_METHOD
         || d.key == merapi_check::messages::ECJ_COMPACT_FINAL_FIELD_ASSIGNMENT
         || d.key == merapi_check::messages::CANT_ASSIGN_FINAL
-        || d.key == merapi_check::ecj_messages::MISSING_ENCLOSING_INSTANCE
+        || merapi_check::unused::missing_instance(d)
 }
 
 fn ecj_mandatory(d: &Diagnostic) -> bool {

@@ -14,6 +14,7 @@ mod check;
 pub mod constfold;
 mod cycles;
 mod dangling;
+pub mod dead_code;
 mod deferred;
 mod ecj_exhaust;
 mod enter;

@@ -13417,3 +13417,19 @@ class C {
         ],
     );
 }
+
+#[test]
+fn bodies_in_dead_code_stay_checked_like_ecj() {
+    let undefined = "The method undefined() is undefined for the type";
+    check(
+        r#"class C {
+  static final boolean D = false;
+  class In { }
+  static void a() { if (D) { new In() { void k() { undefined(); } }; } }
+  static void b() { if (D) { new In() { void k() { toString(); } }; } }
+  static void c() { if (D) { Runnable r = () -> undefined(); } }
+}
+"#,
+        &[(4, undefined), (6, undefined)],
+    );
+}
