@@ -1,0 +1,64 @@
+true
+----------
+1. WARNING in Imports.java (at line 6)
+	import static java.lang.Math.max;
+	              ^^^^^^^^^^^^^^^^^^
+The import java.lang.Math.max is never used
+----------
+2. WARNING in Imports.java (at line 7)
+	import static java.util.Collections.sort;
+	              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+The import java.util.Collections.sort is never used
+----------
+3. WARNING in Imports.java (at line 8)
+	class Imports { /** {@link List} {@link Map#get(Object)} {@link Entry} {@link #a(Set)} {@link Function} {@link #max} @param doc x */ public void a(int doc, int other) { } /** @see #sort */ void b(int z) { } }
+	                                                                               ^
+Javadoc: The method a(int, int) in the type Imports is not applicable for the arguments (Set)
+----------
+4. WARNING in Imports.java (at line 8)
+	class Imports { /** {@link List} {@link Map#get(Object)} {@link Entry} {@link #a(Set)} {@link Function} {@link #max} @param doc x */ public void a(int doc, int other) { } /** @see #sort */ void b(int z) { } }
+	                                                                                                                                                       ^^^
+Javadoc: Missing tag for parameter doc
+----------
+5. WARNING in Imports.java (at line 8)
+	class Imports { /** {@link List} {@link Map#get(Object)} {@link Entry} {@link #a(Set)} {@link Function} {@link #max} @param doc x */ public void a(int doc, int other) { } /** @see #sort */ void b(int z) { } }
+	                                                                                                                                                                ^^^^^
+Javadoc: Missing tag for parameter other
+----------
+6. WARNING in Imports.java (at line 8)
+	class Imports { /** {@link List} {@link Map#get(Object)} {@link Entry} {@link #a(Set)} {@link Function} {@link #max} @param doc x */ public void a(int doc, int other) { } /** @see #sort */ void b(int z) { } }
+	                                                                                                                                                                                                        ^
+Javadoc: Missing tag for parameter z
+----------
+----------
+7. WARNING in Statics.java (at line 1)
+	import static java.lang.Math.max;
+	              ^^^^^^^^^^^^^^^^^^
+The import java.lang.Math.max is never used
+----------
+8. WARNING in Statics.java (at line 4)
+	class Statics { /** {@link #max} {@link #PI} {@value #PI} {@link #sort} {@link #EMPTY_LIST} {@link #min} {@link #max(int, int)} {@link #sort(java.util.List)} {@link #nope} {@value #max} */ public int a; /** {@link #max} {@link #PI} {@value #PI} {@link #reverse} {@link #EMPTY_LIST} {@link #E} */ public void b() { } static class In { /** {@link #max} {@link In#max} {@link #sort} */ void c() { } } }
+	                                                                                                                 ^^^
+Javadoc: The method max(int, int) is undefined for the type Statics
+----------
+9. WARNING in Statics.java (at line 4)
+	class Statics { /** {@link #max} {@link #PI} {@value #PI} {@link #sort} {@link #EMPTY_LIST} {@link #min} {@link #max(int, int)} {@link #sort(java.util.List)} {@link #nope} {@value #max} */ public int a; /** {@link #max} {@link #PI} {@value #PI} {@link #reverse} {@link #EMPTY_LIST} {@link #E} */ public void b() { } static class In { /** {@link #max} {@link In#max} {@link #sort} */ void c() { } } }
+	                                                                                                                                        ^^^^
+Javadoc: The method sort(List) is undefined for the type Statics
+----------
+10. WARNING in Statics.java (at line 4)
+	class Statics { /** {@link #max} {@link #PI} {@value #PI} {@link #sort} {@link #EMPTY_LIST} {@link #min} {@link #max(int, int)} {@link #sort(java.util.List)} {@link #nope} {@value #max} */ public int a; /** {@link #max} {@link #PI} {@value #PI} {@link #reverse} {@link #EMPTY_LIST} {@link #E} */ public void b() { } static class In { /** {@link #max} {@link In#max} {@link #sort} */ void c() { } } }
+	                                                                                                                                                                      ^^^^
+Javadoc: nope cannot be resolved or is not a field
+----------
+11. WARNING in Statics.java (at line 4)
+	class Statics { /** {@link #max} {@link #PI} {@value #PI} {@link #sort} {@link #EMPTY_LIST} {@link #min} {@link #max(int, int)} {@link #sort(java.util.List)} {@link #nope} {@value #max} */ public int a; /** {@link #max} {@link #PI} {@value #PI} {@link #reverse} {@link #EMPTY_LIST} {@link #E} */ public void b() { } static class In { /** {@link #max} {@link In#max} {@link #sort} */ void c() { } } }
+	                                                                                                                                                                                     ^^^
+Javadoc: Only static field reference is allowed for @value tag
+----------
+12. WARNING in Statics.java (at line 4)
+	class Statics { /** {@link #max} {@link #PI} {@value #PI} {@link #sort} {@link #EMPTY_LIST} {@link #min} {@link #max(int, int)} {@link #sort(java.util.List)} {@link #nope} {@value #max} */ public int a; /** {@link #max} {@link #PI} {@value #PI} {@link #reverse} {@link #EMPTY_LIST} {@link #E} */ public void b() { } static class In { /** {@link #max} {@link In#max} {@link #sort} */ void c() { } } }
+	                                                                                                                                                                                                                                                                                                  ^
+Javadoc: E cannot be resolved or is not a field
+----------
+12 problems (12 warnings)

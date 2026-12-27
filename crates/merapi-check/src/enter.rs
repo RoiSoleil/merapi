@@ -308,6 +308,7 @@ pub struct EcjChecks {
     pub unqualified_field: bool,
     pub redundant_type_arguments: bool,
     pub overriding_deprecated: bool,
+    pub invalid_docs: crate::ecj_doc_references::InvalidDocs,
 }
 
 impl CheckOptions {

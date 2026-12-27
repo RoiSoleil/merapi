@@ -2078,6 +2078,28 @@ fn attempt(
                             redundant_type_arguments: c
                                 .enabled(&problem("redundantSpecificationOfTypeArguments")),
                             unqualified_field: c.enabled(&problem("unqualifiedFieldAccess")),
+                            invalid_docs: merapi_check::ecj_doc_references::InvalidDocs {
+                                enabled: ecj_analyses.documentation
+                                    && c.enabled(&problem("invalidJavadoc")),
+                                tags: c.get(&problem("invalidJavadocTags")) == "enabled",
+                                deprecated: c.get(&problem("invalidJavadocTagsDeprecatedRef"))
+                                    == "enabled",
+                                hidden: c.get(&problem("invalidJavadocTagsNotVisibleRef"))
+                                    == "enabled",
+                                visibility: merapi_check::ecj_javadoc::Visibility::named(
+                                    c.get(&problem("invalidJavadocTagsVisibility")),
+                                ),
+                                descriptions: match c.get(&problem("missingJavadocTagDescription"))
+                                {
+                                    "no_tag" => {
+                                        merapi_check::ecj_doc_references::Descriptions::None
+                                    }
+                                    "all_standard_tags" => {
+                                        merapi_check::ecj_doc_references::Descriptions::All
+                                    }
+                                    _ => merapi_check::ecj_doc_references::Descriptions::Return,
+                                },
+                            },
                             overriding_deprecated: c
                                 .get(&problem("deprecationWhenOverridingDeprecatedMethod"))
                                 == "enabled",

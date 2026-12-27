@@ -77,6 +77,7 @@ Done:
   - Private constructors follow `complainOnUnusedPrivateConstructor`.
 - **Unused locals**: `ProblemReporter.unusedLocalVariable`, as `BlockScope.computeLocalVariablePositions` raises it. Catch parameters have their own option and `_` is never reported; before Java 22, resources and case-label or record-pattern bindings count as used.
   - Unless unused variables are preserved, the initializer of an unused one is discarded, so `int q = p++` also leaves `p` unused (`LocalDeclaration.generateCode`).
+- **Documentation comments** (`ecj_doc_parser.rs`, `ecj_doc_references.rs`, `ecj_javadoc.rs`): `AbstractCommentParser` and `JavadocParser` for the syntax, `Javadoc.resolve` and the `Javadoc*Reference` nodes for the references, and the missing comments and tags, with the options for their visibility, overriding methods and descriptions.
 - **Unused signatures** (`unused.rs`, `ecj_thrown.rs`): parameters (`MethodScope.checkUnusedParameters`), catch parameters, type parameters and declared exceptions (`ExceptionHandlingFlowContext.complainIfUnusedExceptionHandlers`), with their options for overriding methods and documentation comments.
 - **Optional analyses** (`ecj_analyses.rs`, `ecj_members.rs`), all off by default:
   - boxing, assigned parameters, unqualified fields, redundant superinterfaces, switches without a `default`;
@@ -104,7 +105,7 @@ Restricted identifiers: a type reference or declaration named `yield`, `record`,
 
 `ecjflow/walk.rs` checks unnecessary `else` branches and unused labels. The ECJ reporter handles `unusedWarningToken`.
 
-Known differences: the validation of documentation comments (`invalidJavadoc`, `missingJavadocTags`, `missingJavadocComments`) is not done; ECJ infers a few creations with a generic varargs argument that javac cannot, so their type arguments are not reported as redundant; a type variable inferred from arguments and a target with opposite null annotations keeps none, where ECJ keeps those of the arguments; before Java 22, `_` as a lambda parameter silences the other reports of its unit.
+Known differences: the body of `{@snippet}` and the Markdown comments (`///`) are not validated; a generic class whose own deprecation ECJ reports in `{@link #member}`, depending on whether its parameterized type was created before the annotation was read (`ParameterizedTypeBinding` copies the modifiers), is never reported; ECJ infers a few creations with a generic varargs argument that javac cannot, so their type arguments are not reported as redundant; a type variable inferred from arguments and a target with opposite null annotations keeps none, where ECJ keeps those of the arguments; before Java 22, `_` as a lambda parameter silences the other reports of its unit.
 
 ## 4. Null analysis (`NullReferenceTest`, `NullAnnotationTest`)
 

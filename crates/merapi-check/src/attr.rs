@@ -4181,6 +4181,11 @@ pub fn attribute_with<'a>(
             signature = supertypes;
         }
     }
+    if sources.options.ecj.invalid_docs.enabled {
+        let mut attr = Attr::new(&cx, false);
+        attr.ecj_invalid_docs();
+        diagnostics.extend(attr.diags);
+    }
     let restricts = ecj && model.restricts_access();
     if sources.options.ecj.deprecation || restricts {
         let mut attr = Attr::new(&cx, false);

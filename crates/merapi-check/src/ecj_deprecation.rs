@@ -292,7 +292,7 @@ impl Attr<'_, '_> {
         self.ecj_deprecated(what, flags, method.class, owner, signature, range);
     }
 
-    fn ecj_inside_deprecated(&self, pos: TextSize) -> bool {
+    pub(crate) fn ecj_inside_deprecated(&self, pos: TextSize) -> bool {
         let sources = self.cx.sources;
         let Some(class) = sources.class_node(self.cx.index) else {
             return false;

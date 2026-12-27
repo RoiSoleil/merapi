@@ -962,6 +962,92 @@ pub const JAVADOC_MISSING_THROWS: MessageKey =
     ecj("W4996", "Javadoc: Missing tag for declared exception {0}");
 pub const JAVADOC_MISSING_USES: MessageKey = ecj("W4997", "Javadoc: Missing uses tag");
 pub const JAVADOC_MISSING_PROVIDES: MessageKey = ecj("W4998", "Javadoc: Missing provides tag");
+pub const JAVADOC_INVALID_TAG: MessageKey = ecj("W5001", "Javadoc: Invalid tag");
+pub const JAVADOC_UNEXPECTED_TAG: MessageKey = ecj("W5002", "Javadoc: Unexpected tag");
+pub const JAVADOC_UNTERMINATED_TAG: MessageKey =
+    ecj("W5003", "Javadoc: Missing closing brace for inline tag");
+pub const JAVADOC_MISSING_DESCRIPTION: MessageKey = ecj(
+    "W5004",
+    "Javadoc: Description expected after this reference",
+);
+pub const JAVADOC_EMPTY_TAG: MessageKey = ecj("W5005", "Javadoc: Description expected after @{0}");
+pub const JAVADOC_DUPLICATE_RETURN: MessageKey =
+    ecj("W5006", "Javadoc: Duplicate tag for return type");
+pub const JAVADOC_MISSING_PARAM_NAME: MessageKey = ecj("W5007", "Javadoc: Missing parameter name");
+pub const JAVADOC_INVALID_PARAM_NAME: MessageKey = ecj("W5008", "Javadoc: Invalid param tag name");
+pub const JAVADOC_INVALID_TYPE_PARAM: MessageKey =
+    ecj("W5009", "Javadoc: Invalid param tag type parameter name");
+pub const JAVADOC_MISSING_THROWS_NAME: MessageKey = ecj("W5010", "Javadoc: Missing class name");
+pub const JAVADOC_INVALID_THROWS_CLASS: MessageKey = ecj("W5011", "Javadoc: Invalid class name");
+pub const JAVADOC_MISSING_USES_NAME: MessageKey = ecj("W5012", "Javadoc: Missing uses class name");
+pub const JAVADOC_INVALID_USES: MessageKey = ecj("W5013", "Javadoc: Invalid uses class");
+pub const JAVADOC_MISSING_PROVIDES_NAME: MessageKey =
+    ecj("W5014", "Javadoc: Missing provides class name");
+pub const JAVADOC_INVALID_PROVIDES: MessageKey = ecj("W5015", "Javadoc: Invalid provides class");
+pub const JAVADOC_MISSING_REFERENCE: MessageKey = ecj("W5016", "Javadoc: Missing reference");
+pub const JAVADOC_INVALID_REFERENCE: MessageKey = ecj("W5017", "Javadoc: Invalid reference");
+pub const JAVADOC_INVALID_URL: MessageKey = ecj(
+    "W5018",
+    "Javadoc: Invalid URL reference. Double quote the reference or use the href syntax",
+);
+pub const JAVADOC_INVALID_HREF: MessageKey = ecj("W5019", "Javadoc: Malformed link reference");
+pub const JAVADOC_INVALID_ARGUMENTS: MessageKey =
+    ecj("W5020", "Javadoc: Invalid parameters declaration");
+pub const JAVADOC_MALFORMED_REFERENCE: MessageKey = ecj(
+    "W5021",
+    "Javadoc: Malformed reference (missing end space separator)",
+);
+pub const JAVADOC_MISSING_HASH: MessageKey = ecj("W5022", "Javadoc: Missing #: \"{0}\"");
+pub const JAVADOC_UNEXPECTED_TEXT: MessageKey = ecj("W5023", "Javadoc: Unexpected text");
+pub const JAVADOC_INVALID_VALUE: MessageKey = ecj(
+    "W5024",
+    "Javadoc: Only static field reference is allowed for @value tag",
+);
+pub const JAVADOC_MEMBER_QUALIFICATION: MessageKey =
+    ecj("W5025", "Javadoc: Invalid member type qualification");
+pub const JAVADOC_INVALID_SNIPPET: MessageKey =
+    ecj("W5026", "Javadoc: Space required after snippet tag");
+pub const JAVADOC_UNDECLARED_PARAM: MessageKey =
+    ecj("W5027", "Javadoc: Parameter {0} is not declared");
+pub const JAVADOC_DUPLICATE_PARAM: MessageKey =
+    ecj("W5028", "Javadoc: Duplicate tag for parameter");
+pub const JAVADOC_UNDECLARED_EXCEPTION: MessageKey =
+    ecj("W5029", "Javadoc: Exception {0} is not declared");
+pub const JAVADOC_UNDEFINED_TYPE: MessageKey =
+    ecj("W5030", "Javadoc: {0} cannot be resolved to a type");
+pub const JAVADOC_HIDDEN_TYPE: MessageKey = ecj("W5031", "Javadoc: The type {0} is not visible");
+pub const JAVADOC_DEPRECATED_TYPE: MessageKey = ecj("W5032", "Javadoc: The type {0} is deprecated");
+pub const JAVADOC_HIDDEN_REFERENCE: MessageKey = ecj(
+    "W5033",
+    "Javadoc: '{0}' visibility for malformed doc comments hides this '{1}' reference",
+);
+pub const JAVADOC_UNDEFINED_FIELD: MessageKey =
+    ecj("W5034", "Javadoc: {0} cannot be resolved or is not a field");
+pub const JAVADOC_HIDDEN_FIELD: MessageKey = ecj("W5035", "Javadoc: The field {0} is not visible");
+pub const JAVADOC_DEPRECATED_FIELD: MessageKey =
+    ecj("W5036", "Javadoc: The field {0}.{1} is deprecated");
+pub const JAVADOC_UNDEFINED_METHOD: MessageKey = ecj(
+    "W5037",
+    "Javadoc: The method {1}({2}) is undefined for the type {0}",
+);
+pub const JAVADOC_HIDDEN_METHOD: MessageKey = ecj(
+    "W5038",
+    "Javadoc: The method {1}({2}) from the type {0} is not visible",
+);
+pub const JAVADOC_MISMATCHED_METHOD: MessageKey = ecj(
+    "W5039",
+    "Javadoc: The method {1}({2}) in the type {0} is not applicable for the arguments ({3})",
+);
+pub const JAVADOC_DEPRECATED_METHOD: MessageKey = ecj(
+    "W5040",
+    "Javadoc: The method {1}({2}) from the type {0} is deprecated",
+);
+pub const JAVADOC_UNDEFINED_CONSTRUCTOR: MessageKey =
+    ecj("W5041", "Javadoc: The constructor {0}({1}) is undefined");
+pub const JAVADOC_HIDDEN_CONSTRUCTOR: MessageKey =
+    ecj("W5042", "Javadoc: The constructor {0}({1}) is not visible");
+pub const JAVADOC_DEPRECATED_CONSTRUCTOR: MessageKey =
+    ecj("W5043", "Javadoc: The constructor {0}({1}) is deprecated");
 pub const EMULATED_REFERENCE: MessageKey = ecj(
     "W4990",
     "Access to {1}({2}) from the type {0} is emulated by a synthetic accessor method",

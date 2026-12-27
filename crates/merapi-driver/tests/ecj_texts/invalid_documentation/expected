@@ -1,0 +1,885 @@
+true
+----------
+1. WARNING in Bq.java (at line 1)
+	package p; /** @deprecated */ @Deprecated public interface Bq<E> { /** x */ class M { } }
+	                ^^^^^^^^^^
+Javadoc: Description expected after @deprecated
+----------
+2. INFO in Bq.java (at line 1)
+	package p; /** @deprecated */ @Deprecated public interface Bq<E> { /** x */ class M { } }
+	                                                                                  ^
+The enclosing type Bq<E> is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+----------
+3. WARNING in Comments.java (at line 2)
+	/** Doc {@link Nope} {@link Comments#zip()} @see
+	               ^^^^
+Javadoc: Nope cannot be resolved to a type
+----------
+4. WARNING in Comments.java (at line 2)
+	/** Doc {@link Nope} {@link Comments#zip()} @see
+	                                     ^^^
+Javadoc: The method zip() is undefined for the type Comments
+----------
+5. WARNING in Comments.java (at line 3)
+	* @param z wrong
+	   ^^^^^
+Javadoc: Unexpected tag
+----------
+6. WARNING in Comments.java (at line 5)
+	* @return x */
+	   ^^^^^^
+Javadoc: Unexpected tag
+----------
+7. WARNING in Comments.java (at line 6)
+	public class Comments<T> { /** @param q bad
+	                                      ^
+Javadoc: Parameter q is not declared
+----------
+8. WARNING in Comments.java (at line 7)
+	@param p
+	       ^
+Javadoc: Description expected after this reference
+----------
+9. WARNING in Comments.java (at line 8)
+	@param p twice
+	       ^
+Javadoc: Duplicate tag for parameter
+----------
+10. WARNING in Comments.java (at line 9)
+	@return
+	 ^^^^^^
+Javadoc: Description expected after @return
+----------
+11. WARNING in Comments.java (at line 11)
+	@throws Nope no
+	        ^^^^
+Javadoc: Nope cannot be resolved to a type
+----------
+12. WARNING in Comments.java (at line 12)
+	@see #none
+	      ^^^^
+Javadoc: none cannot be resolved or is not a field
+----------
+13. WARNING in Comments.java (at line 13)
+	@see
+	 ^^^
+Javadoc: Missing reference
+----------
+14. WARNING in Comments.java (at line 14)
+	@see "ok" */ public int m(int p, int r) throws Exception { return 1; } /** {@code */ public int f;
+	                                                                           ^^^^^^^^^
+Javadoc: Missing closing brace for inline tag
+----------
+15. WARNING in Comments.java (at line 14)
+	@see "ok" */ public int m(int p, int r) throws Exception { return 1; } /** {@code */ public int f;
+	                                                                             ^^^^
+Javadoc: Description expected after @code
+----------
+16. WARNING in Comments.java (at line 15)
+	/** {@inheritDoc} {@value #f} {@value #SF} {@value #m(int, int)} {@value}
+	      ^^^^^^^^^^
+Javadoc: Unexpected tag
+----------
+17. WARNING in Comments.java (at line 15)
+	/** {@inheritDoc} {@value #f} {@value #SF} {@value #m(int, int)} {@value}
+	                           ^
+Javadoc: Only static field reference is allowed for @value tag
+----------
+18. WARNING in Comments.java (at line 15)
+	/** {@inheritDoc} {@value #f} {@value #SF} {@value #m(int, int)} {@value}
+	                                                    ^^^^^^^^^^^
+Javadoc: Only static field reference is allowed for @value tag
+----------
+19. WARNING in Comments.java (at line 16)
+	* @deprecated */ public String s() { return ""; } public static final int SF = 1;
+	   ^^^^^^^^^^
+Javadoc: Description expected after @deprecated
+----------
+20. WARNING in Comments.java (at line 21)
+	* @see java.util.List#add(int)
+	                      ^^^
+Javadoc: The method add(Object) in the type List is not applicable for the arguments (int)
+----------
+21. WARNING in Comments.java (at line 22)
+	* @see java.util.Lisst#add(int)
+	       ^^^^^^^^^^^^^^^
+Javadoc: java.util.Lisst cannot be resolved to a type
+----------
+22. WARNING in Comments.java (at line 23)
+	* @see java.utill.List
+	       ^^^^^^^^^^^^^^^
+Javadoc: java.utill cannot be resolved to a type
+----------
+23. WARNING in Comments.java (at line 24)
+	* @see List#nope
+	            ^^^^
+Javadoc: nope cannot be resolved or is not a field
+----------
+24. WARNING in Comments.java (at line 25)
+	* @see List#nope()
+	            ^^^^
+Javadoc: The method nope() is undefined for the type List
+----------
+25. WARNING in Comments.java (at line 26)
+	* @see Map.Entry
+	       ^^^^^^^^^
+Javadoc: Invalid member type qualification
+----------
+26. WARNING in Comments.java (at line 30)
+	* @see T
+	       ^
+Javadoc: Invalid reference
+----------
+27. WARNING in Comments.java (at line 32)
+	* @see #m()
+	        ^
+Javadoc: The method m(int, int) in the type Comments is not applicable for the arguments ()
+----------
+28. WARNING in Comments.java (at line 35)
+	* @see #m(int p, int)
+	         ^^^^^^^^^^^^
+Javadoc: Invalid parameters declaration
+----------
+29. WARNING in Comments.java (at line 36)
+	* @see #m(long, int)
+	        ^
+Javadoc: The method m(int, int) in the type Comments is not applicable for the arguments (long, int)
+----------
+30. WARNING in Comments.java (at line 38)
+	* @see #Comments(int)
+	        ^^^^^^^^^^^^^
+Javadoc: The constructor Comments(int) is undefined
+----------
+31. WARNING in Comments.java (at line 39)
+	* @see Comments#Comments(String)
+	                ^^^^^^^^^^^^^^^^
+Javadoc: The constructor Comments(String) is undefined
+----------
+32. WARNING in Comments.java (at line 41)
+	* @see #g(T)
+	        ^
+Javadoc: The method g(Object) in the type Comments is not applicable for the arguments (T)
+----------
+33. WARNING in Comments.java (at line 42)
+	* @see #g(String)
+	        ^
+Javadoc: The method g(Object) in the type Comments is not applicable for the arguments (String)
+----------
+34. WARNING in Comments.java (at line 45)
+	* @see #v(int)
+	        ^
+Javadoc: The method v(int...) in the type Comments is not applicable for the arguments (int)
+----------
+35. WARNING in Comments.java (at line 46)
+	* @see #v()
+	        ^
+Javadoc: The method v(int...) in the type Comments is not applicable for the arguments ()
+----------
+36. WARNING in Comments.java (at line 47)
+	* @see #m(int, int)x
+	         ^^^^^^^^^^^
+Javadoc: Malformed reference (missing end space separator)
+----------
+37. WARNING in Comments.java (at line 49)
+	* @see http://foo.bar
+	       ^^^^^^^^^^^^^^
+Javadoc: Invalid URL reference. Double quote the reference or use the href syntax
+----------
+38. WARNING in Comments.java (at line 51)
+	* @see <a href="x">y
+	       ^^^^^^^^^^^^^
+Javadoc: Malformed link reference
+----------
+39. WARNING in Comments.java (at line 52)
+	* @see "text
+	       ^^^^^
+Javadoc: Invalid reference
+----------
+40. WARNING in Comments.java (at line 56)
+	* @see List(int)
+	       ^^^^^^^^^
+Javadoc: Missing #: "List(int)"
+----------
+41. WARNING in Comments.java (at line 62)
+	* @see Date#getYear()
+	            ^^^^^^^^^
+Javadoc: The method getYear() from the type Date is deprecated
+----------
+42. WARNING in Comments.java (at line 63)
+	* @see Date#Date(int, int, int)
+	            ^^^^^^^^^^^^^^^^^^^
+Javadoc: The constructor Date(int, int, int) is deprecated
+----------
+43. WARNING in Comments.java (at line 65)
+	* @see Other#hidden()
+	             ^^^^^^
+Javadoc: The method hidden() from the type Other is not visible
+----------
+44. WARNING in Comments.java (at line 66)
+	* @see Other#Other(int)
+	             ^^^^^^^^^^
+Javadoc: The constructor Other(int) is not visible
+----------
+45. WARNING in Comments.java (at line 67)
+	*/ public void refs() { } <X> void g(X x) { } void v(int... x) { } private void privy() { } static class In { void in() { } class In2 { int z; } }
+	                                                                                ^^^^^^^
+The method privy() from the type Comments<T> is never used locally
+----------
+46. WARNING in Comments.java (at line 70)
+	* List} {@link} {@link #} {@linkplain List lab} {@literal } {@code} {@docRoot} {@since 1} {@link List
+	          ^^^^
+Javadoc: Missing reference
+----------
+47. WARNING in Comments.java (at line 70)
+	* List} {@link} {@link #} {@linkplain List lab} {@literal } {@code} {@docRoot} {@since 1} {@link List
+	                       ^
+Javadoc: Invalid reference
+----------
+48. WARNING in Comments.java (at line 70)
+	* List} {@link} {@link #} {@linkplain List lab} {@literal } {@code} {@docRoot} {@since 1} {@link List
+	                                                              ^^^^
+Javadoc: Description expected after @code
+----------
+49. WARNING in Comments.java (at line 70)
+	* List} {@link} {@link #} {@linkplain List lab} {@literal } {@code} {@docRoot} {@since 1} {@link List
+	                                                                                 ^^^^^
+Javadoc: Unexpected tag
+----------
+50. WARNING in Comments.java (at line 70)
+	* List} {@link} {@link #} {@linkplain List lab} {@literal } {@code} {@docRoot} {@since 1} {@link List
+	                                                                                          ^^^^^^^^^^^
+Javadoc: Missing closing brace for inline tag
+----------
+51. WARNING in Comments.java (at line 71)
+	* @since
+	   ^^^^^
+Javadoc: Description expected after @since
+----------
+52. WARNING in Comments.java (at line 72)
+	* @author
+	   ^^^^^^
+Javadoc: Description expected after @author
+----------
+53. WARNING in Comments.java (at line 74)
+	* @ foo
+	  ^^
+Javadoc: Invalid tag
+----------
+54. WARNING in Comments.java (at line 75)
+	* @#
+	  ^^
+Javadoc: Invalid tag
+----------
+55. WARNING in Comments.java (at line 76)
+	* @a#b
+	   ^^^
+Javadoc: Invalid tag
+----------
+56. WARNING in Comments.java (at line 77)
+	* @see
+	   ^^^
+Javadoc: Missing reference
+----------
+57. WARNING in Comments.java (at line 78)
+	* @param
+	   ^^^^^
+Javadoc: Missing parameter name
+----------
+58. WARNING in Comments.java (at line 79)
+	* @throws
+	   ^^^^^^
+Javadoc: Missing class name
+----------
+59. WARNING in Comments.java (at line 80)
+	* @return */ int g2;
+	   ^^^^^^
+Javadoc: Unexpected tag
+----------
+60. WARNING in Comments.java (at line 81)
+	/** @return */ void r1() { } /** @return */ int r2() { return 1; } /** @return a
+	     ^^^^^^
+Javadoc: Unexpected tag
+----------
+61. WARNING in Comments.java (at line 81)
+	/** @return */ void r1() { } /** @return */ int r2() { return 1; } /** @return a
+	                                  ^^^^^^
+Javadoc: Description expected after @return
+----------
+62. WARNING in Comments.java (at line 82)
+	* @return b */ int r3() { return 1; } /** @throws RuntimeException a
+	   ^^^^^^
+Javadoc: Duplicate tag for return type
+----------
+63. WARNING in Comments.java (at line 84)
+	* @throws Exception c
+	          ^^^^^^^^^
+Javadoc: Exception Exception is not declared
+----------
+64. WARNING in Comments.java (at line 89)
+	* @param x late */ void t(int x) throws java.io.IOException { } /** @param <Q> a
+	   ^^^^^
+Javadoc: Unexpected tag
+----------
+65. WARNING in Comments.java (at line 90)
+	* @param <Z> b
+	          ^
+Javadoc: Z cannot be resolved to a type
+----------
+66. WARNING in Comments.java (at line 91)
+	* @param <T> c
+	          ^
+Javadoc: Parameter T is not declared
+----------
+67. WARNING in Comments.java (at line 92)
+	* @param <Q> d
+	          ^
+Javadoc: Duplicate tag for parameter
+----------
+68. WARNING in Comments.java (at line 93)
+	* @param < Q> e
+	           ^
+Javadoc: Duplicate tag for parameter
+----------
+69. WARNING in Comments.java (at line 94)
+	* @param <Q f
+	         ^^
+Javadoc: Invalid param tag type parameter name
+----------
+70. WARNING in Comments.java (at line 95)
+	* @param 1 g
+	         ^
+Javadoc: Invalid param tag name
+----------
+71. WARNING in Comments.java (at line 96)
+	* @param x.y h */ <Q> void tp() { } /** @param <T> a */ void nt() { }
+	         ^^^
+Javadoc: Invalid param tag name
+----------
+72. WARNING in Comments.java (at line 96)
+	* @param x.y h */ <Q> void tp() { } /** @param <T> a */ void nt() { }
+	                                         ^^^^^
+Javadoc: Unexpected tag
+----------
+73. WARNING in Comments.java (at line 97)
+	/** text {@link List#add(Object) {@code x} } { } {@code { } } {@link List#add(Object } {@literal @see} */ void br() { }
+	         ^^^^^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Missing closing brace for inline tag
+----------
+74. WARNING in Comments.java (at line 97)
+	/** text {@link List#add(Object) {@code x} } { } {@code { } } {@link List#add(Object } {@literal @see} */ void br() { }
+	                                                                             ^^^^^^^^^
+Javadoc: Invalid parameters declaration
+----------
+75. WARNING in Comments.java (at line 99)
+	/** @param <A> x */ class Other { private int hidden; private void hidden() { } private Other(int x) { } /** @see Comments.In.In2 
+	     ^^^^^
+Javadoc: Unexpected tag
+----------
+76. WARNING in Comments.java (at line 99)
+	/** @param <A> x */ class Other { private int hidden; private void hidden() { } private Other(int x) { } /** @see Comments.In.In2 
+	                                              ^^^^^^
+The value of the field Other.hidden is not used
+----------
+77. WARNING in Comments.java (at line 99)
+	/** @param <A> x */ class Other { private int hidden; private void hidden() { } private Other(int x) { } /** @see Comments.In.In2 
+	                                                                   ^^^^^^^^
+The method hidden() from the type Other is never used locally
+----------
+78. INFO in Comments.java (at line 100)
+	* @see Comments.In#in() */ @Deprecated static class Old { @Deprecated int x; /** {@link Old} */ void m() { } } /** {@link Old} {@link Old#x} {@link Object#finalize()} {@link Thread#countFramesOfAll()} */ void d() { } }
+	                                                                                                     ^^^
+The enclosing type Other.Old is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+79. WARNING in Comments.java (at line 100)
+	* @see Comments.In#in() */ @Deprecated static class Old { @Deprecated int x; /** {@link Old} */ void m() { } } /** {@link Old} {@link Old#x} {@link Object#finalize()} {@link Thread#countFramesOfAll()} */ void d() { } }
+	                                                                                                                                                           ^^^^^^^^^^
+Javadoc: The method finalize() from the type Object is deprecated
+----------
+80. WARNING in Comments.java (at line 100)
+	* @see Comments.In#in() */ @Deprecated static class Old { @Deprecated int x; /** {@link Old} */ void m() { } } /** {@link Old} {@link Old#x} {@link Object#finalize()} {@link Thread#countFramesOfAll()} */ void d() { } }
+	                                                                                                                                                                                     ^^^^^^^^^^^^^^^^
+Javadoc: The method countFramesOfAll() is undefined for the type Thread
+----------
+81. WARNING in Comments.java (at line 102)
+	* @param c y */ record Rec(int a, int b) { /** @param a z
+	         ^
+Javadoc: Parameter c is not declared
+----------
+82. WARNING in Comments.java (at line 103)
+	* @param q z */ Rec { } } /** {@inheritDoc} */ enum En { /** @param x a
+	         ^
+Javadoc: Parameter q is not declared
+----------
+83. WARNING in Comments.java (at line 103)
+	* @param q z */ Rec { } } /** {@inheritDoc} */ enum En { /** @param x a
+	                                ^^^^^^^^^^
+Javadoc: Unexpected tag
+----------
+84. WARNING in Comments.java (at line 103)
+	* @param q z */ Rec { } } /** {@inheritDoc} */ enum En { /** @param x a
+	                                                              ^^^^^
+Javadoc: Unexpected tag
+----------
+85. WARNING in Comments.java (at line 104)
+	* @return b */ A } /** @see En#A
+	   ^^^^^^
+Javadoc: Unexpected tag
+----------
+86. WARNING in Comments.java (at line 105)
+	* @see En#valueOf(String) */ interface If { /** {@inheritDoc} */ void x(); /** @param y */ void z(int y); }
+	                                                  ^^^^^^^^^^
+Javadoc: Unexpected tag
+----------
+87. WARNING in Comments.java (at line 105)
+	* @see En#valueOf(String) */ interface If { /** {@inheritDoc} */ void x(); /** @param y */ void z(int y); }
+	                                                                                      ^
+Javadoc: Description expected after this reference
+----------
+----------
+88. WARNING in Deprecated.java (at line 1)
+	/** {@link #gone()} {@link A} {@link #A()} @deprecated x */
+	            ^^^^^^
+Javadoc: The method gone() from the type A is deprecated
+----------
+89. WARNING in Deprecated.java (at line 2)
+	@Deprecated class A<T> { /** {@link A} {@link #gone()} {@link A#gone()} {@link Object#finalize()} */ void m() { } /** @deprecated y */ @Deprecated void gone() { } class In { /** {@link #q()} {@link A} */ void q() { } } static class St { /** {@link #q()} */ @Deprecated void q() { } } }
+	                                               ^^^^^^
+Javadoc: The method gone() from the type A is deprecated
+----------
+90. WARNING in Deprecated.java (at line 2)
+	@Deprecated class A<T> { /** {@link A} {@link #gone()} {@link A#gone()} {@link Object#finalize()} */ void m() { } /** @deprecated y */ @Deprecated void gone() { } class In { /** {@link #q()} {@link A} */ void q() { } } static class St { /** {@link #q()} */ @Deprecated void q() { } } }
+	                                                                ^^^^^^
+Javadoc: The method gone() from the type A is deprecated
+----------
+91. WARNING in Deprecated.java (at line 2)
+	@Deprecated class A<T> { /** {@link A} {@link #gone()} {@link A#gone()} {@link Object#finalize()} */ void m() { } /** @deprecated y */ @Deprecated void gone() { } class In { /** {@link #q()} {@link A} */ void q() { } } static class St { /** {@link #q()} */ @Deprecated void q() { } } }
+	                                                                                      ^^^^^^^^^^
+Javadoc: The method finalize() from the type Object is deprecated
+----------
+92. INFO in Deprecated.java (at line 2)
+	@Deprecated class A<T> { /** {@link A} {@link #gone()} {@link A#gone()} {@link Object#finalize()} */ void m() { } /** @deprecated y */ @Deprecated void gone() { } class In { /** {@link #q()} {@link A} */ void q() { } } static class St { /** {@link #q()} */ @Deprecated void q() { } } }
+	                                                                                                          ^^^
+The enclosing type A<T> is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+93. INFO in Deprecated.java (at line 2)
+	@Deprecated class A<T> { /** {@link A} {@link #gone()} {@link A#gone()} {@link Object#finalize()} */ void m() { } /** @deprecated y */ @Deprecated void gone() { } class In { /** {@link #q()} {@link A} */ void q() { } } static class St { /** {@link #q()} */ @Deprecated void q() { } } }
+	                                                                                                                                                                         ^^
+The enclosing type A<T> is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+94. INFO in Deprecated.java (at line 2)
+	@Deprecated class A<T> { /** {@link A} {@link #gone()} {@link A#gone()} {@link Object#finalize()} */ void m() { } /** @deprecated y */ @Deprecated void gone() { } class In { /** {@link #q()} {@link A} */ void q() { } } static class St { /** {@link #q()} */ @Deprecated void q() { } } }
+	                                                                                                                                                                                                                                        ^^
+The enclosing type A<T> is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+95. WARNING in Deprecated.java (at line 3)
+	class B { /** {@link A#gone()} {@link B#old()} {@link #old()} {@link Object#finalize()} */ void m() { } @Deprecated void old() { } /** {@link A.In} {@link SecurityManager} */ @Deprecated void n() { } }
+	                     ^
+Javadoc: The type A<T> is deprecated
+----------
+96. WARNING in Deprecated.java (at line 3)
+	class B { /** {@link A#gone()} {@link B#old()} {@link #old()} {@link Object#finalize()} */ void m() { } @Deprecated void old() { } /** {@link A.In} {@link SecurityManager} */ @Deprecated void n() { } }
+	                       ^^^^^^
+Javadoc: The method gone() from the type A is deprecated
+----------
+97. WARNING in Deprecated.java (at line 3)
+	class B { /** {@link A#gone()} {@link B#old()} {@link #old()} {@link Object#finalize()} */ void m() { } @Deprecated void old() { } /** {@link A.In} {@link SecurityManager} */ @Deprecated void n() { } }
+	                                                                            ^^^^^^^^^^
+Javadoc: The method finalize() from the type Object is deprecated
+----------
+98. WARNING in Deprecated.java (at line 3)
+	class B { /** {@link A#gone()} {@link B#old()} {@link #old()} {@link Object#finalize()} */ void m() { } @Deprecated void old() { } /** {@link A.In} {@link SecurityManager} */ @Deprecated void n() { } }
+	                                                                                                                                              ^
+Javadoc: The type A<T> is deprecated
+----------
+99. WARNING in Deprecated.java (at line 3)
+	class B { /** {@link A#gone()} {@link B#old()} {@link #old()} {@link Object#finalize()} */ void m() { } @Deprecated void old() { } /** {@link A.In} {@link SecurityManager} */ @Deprecated void n() { } }
+	                                                                                                                                                           ^^^^^^^^^^^^^^^
+Javadoc: The type SecurityManager is deprecated
+----------
+100. WARNING in Deprecated.java (at line 4)
+	class C<T> { /** {@link #old()} {@link C#old()} {@link C} {@link #f} */ void m() { } @Deprecated void old() { } @Deprecated int f; static class D { /** {@link #z} {@link #old()} */ void k() { } @Deprecated int z; } }
+	                         ^^^^^
+Javadoc: The method old() from the type C is deprecated
+----------
+101. WARNING in Deprecated.java (at line 4)
+	class C<T> { /** {@link #old()} {@link C#old()} {@link C} {@link #f} */ void m() { } @Deprecated void old() { } @Deprecated int f; static class D { /** {@link #z} {@link #old()} */ void k() { } @Deprecated int z; } }
+	                                         ^^^^^
+Javadoc: The method old() from the type C is deprecated
+----------
+102. WARNING in Deprecated.java (at line 4)
+	class C<T> { /** {@link #old()} {@link C#old()} {@link C} {@link #f} */ void m() { } @Deprecated void old() { } @Deprecated int f; static class D { /** {@link #z} {@link #old()} */ void k() { } @Deprecated int z; } }
+	                                                                  ^
+Javadoc: The field C<T>.f is deprecated
+----------
+----------
+103. WARNING in Fields.java (at line 8)
+	/** {@link #L} {@link En#Y} */ public void m() { }
+	                         ^
+Javadoc: Y cannot be resolved or is not a field
+----------
+104. WARNING in Fields.java (at line 9)
+	/** x */ public enum En { /** {@link #W} {@link #Y} */ X, /** {@link En#Y} */ W; }
+	                                                 ^
+Javadoc: Y cannot be resolved or is not a field
+----------
+105. WARNING in Fields.java (at line 9)
+	/** x */ public enum En { /** {@link #W} {@link #Y} */ X, /** {@link En#Y} */ W; }
+	                                                                        ^
+Javadoc: Y cannot be resolved or is not a field
+----------
+106. WARNING in Fields.java (at line 11)
+	class Jj { /** {@link #L} {@link En#Y} {@link #Z} */ public static final int A = 1; /** {@link En#Y} {@link Nope} */ static List<String> L; enum En { X } }
+	                                    ^
+Javadoc: Y cannot be resolved or is not a field
+----------
+107. WARNING in Fields.java (at line 11)
+	class Jj { /** {@link #L} {@link En#Y} {@link #Z} */ public static final int A = 1; /** {@link En#Y} {@link Nope} */ static List<String> L; enum En { X } }
+	                                               ^
+Javadoc: Z cannot be resolved or is not a field
+----------
+108. WARNING in Fields.java (at line 11)
+	class Jj { /** {@link #L} {@link En#Y} {@link #Z} */ public static final int A = 1; /** {@link En#Y} {@link Nope} */ static List<String> L; enum En { X } }
+	                                                                                                  ^
+Javadoc: Y cannot be resolved or is not a field
+----------
+109. WARNING in Fields.java (at line 11)
+	class Jj { /** {@link #L} {@link En#Y} {@link #Z} */ public static final int A = 1; /** {@link En#Y} {@link Nope} */ static List<String> L; enum En { X } }
+	                                                                                                            ^^^^
+Javadoc: Nope cannot be resolved to a type
+----------
+110. WARNING in Fields.java (at line 12)
+	/** x */ class Jk { /** {@link Jl#Y} {@link Jl#Z} */ public int a; /** {@link Jl#Y} */ static int b; }
+	                                  ^
+Javadoc: Y cannot be resolved or is not a field
+----------
+111. WARNING in Fields.java (at line 12)
+	/** x */ class Jk { /** {@link Jl#Y} {@link Jl#Z} */ public int a; /** {@link Jl#Y} */ static int b; }
+	                                               ^
+Javadoc: Z cannot be resolved or is not a field
+----------
+112. WARNING in Fields.java (at line 12)
+	/** x */ class Jk { /** {@link Jl#Y} {@link Jl#Z} */ public int a; /** {@link Jl#Y} */ static int b; }
+	                                                                                 ^
+Javadoc: Y cannot be resolved or is not a field
+----------
+113. WARNING in Fields.java (at line 15)
+	class Jo { static <T> T g(java.util.List<T> l, Class<T> c) { return null; } /** {@link Jq#g(Object, Class)} {@link Jq#h(Object)} {@link Jq#i(Number)} */ public void m() { } }
+	                                                                                          ^^^^^^^^^^^^^^^^
+Javadoc: The method g(Object, Class<Object>) from the type Jq is deprecated
+----------
+114. WARNING in Fields.java (at line 15)
+	class Jo { static <T> T g(java.util.List<T> l, Class<T> c) { return null; } /** {@link Jq#g(Object, Class)} {@link Jq#h(Object)} {@link Jq#i(Number)} */ public void m() { } }
+	                                                                                                                      ^^^^^^^^^
+Javadoc: The method h(Object) from the type Jq is deprecated
+----------
+115. WARNING in Fields.java (at line 15)
+	class Jo { static <T> T g(java.util.List<T> l, Class<T> c) { return null; } /** {@link Jq#g(Object, Class)} {@link Jq#h(Object)} {@link Jq#i(Number)} */ public void m() { } }
+	                                                                                                                                           ^^^^^^^^^
+Javadoc: The method i(Number) from the type Jq is deprecated
+----------
+----------
+116. WARNING in Links.java (at line 9)
+	* @param endIndex  The size.
+	         ^^^^^^^^
+Javadoc: Duplicate tag for parameter
+----------
+117. WARNING in Links.java (at line 11)
+	private static void a(final int index, final int endIndex) { }
+	                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The method a(int, int) from the type Links<E> is never used locally
+----------
+118. WARNING in Links.java (at line 17)
+	* @param endIndex  The size.
+	         ^^^^^^^^
+Javadoc: Duplicate tag for parameter
+----------
+119. WARNING in Links.java (at line 26)
+	/** {@inheritDoc} */
+	      ^^^^^^^^^^
+Javadoc: Unexpected tag
+----------
+----------
+120. WARNING in Qualified.java (at line 1)
+	class Vt { static <E> p.Bq<E> sync(final p.Bq<E> b) { return b; } }
+	                        ^^
+The type Bq<E> is deprecated
+----------
+121. WARNING in Qualified.java (at line 1)
+	class Vt { static <E> p.Bq<E> sync(final p.Bq<E> b) { return b; } }
+	                                           ^^
+The type Bq<E> is deprecated
+----------
+122. WARNING in Qualified.java (at line 2)
+	public class Qualified { /** {@link Vt#sync(p.Bq)} {@link p.Bq} {@link p.Bq.M} */ public void m() { }
+	                                            ^^^^
+Javadoc: The type Bq<E> is deprecated
+----------
+123. WARNING in Qualified.java (at line 2)
+	public class Qualified { /** {@link Vt#sync(p.Bq)} {@link p.Bq} {@link p.Bq.M} */ public void m() { }
+	                                            ^^^^
+Javadoc: The type Bq is deprecated
+----------
+124. WARNING in Qualified.java (at line 2)
+	public class Qualified { /** {@link Vt#sync(p.Bq)} {@link p.Bq} {@link p.Bq.M} */ public void m() { }
+	                                                          ^^^^
+Javadoc: The type Bq<E> is deprecated
+----------
+125. WARNING in Qualified.java (at line 2)
+	public class Qualified { /** {@link Vt#sync(p.Bq)} {@link p.Bq} {@link p.Bq.M} */ public void m() { }
+	                                                                       ^^^^
+Javadoc: The type Bq<E> is deprecated
+----------
+126. WARNING in Qualified.java (at line 4)
+	* {@link Vt#sync(p.Bq)
+	                 ^^^^
+Javadoc: The type Bq<E> is deprecated
+----------
+127. WARNING in Qualified.java (at line 4)
+	* {@link Vt#sync(p.Bq)
+	                 ^^^^
+Javadoc: The type Bq is deprecated
+----------
+128. WARNING in Qualified.java (at line 7)
+	/** {@link Vt#sync(p.Bq)} @deprecated y */ @Deprecated public class Vu<E> implements p.Bq<E> { /** {@link Vt#sync(p.Bq)} */ public void m() { } }
+	                   ^^^^
+Javadoc: The type Bq<E> is deprecated
+----------
+129. WARNING in Qualified.java (at line 7)
+	/** {@link Vt#sync(p.Bq)} @deprecated y */ @Deprecated public class Vu<E> implements p.Bq<E> { /** {@link Vt#sync(p.Bq)} */ public void m() { } }
+	                   ^^^^
+Javadoc: The type Bq is deprecated
+----------
+130. WARNING in Qualified.java (at line 7)
+	/** {@link Vt#sync(p.Bq)} @deprecated y */ @Deprecated public class Vu<E> implements p.Bq<E> { /** {@link Vt#sync(p.Bq)} */ public void m() { } }
+	                                                                                       ^^
+The type Bq<E> is deprecated
+----------
+131. WARNING in Qualified.java (at line 7)
+	/** {@link Vt#sync(p.Bq)} @deprecated y */ @Deprecated public class Vu<E> implements p.Bq<E> { /** {@link Vt#sync(p.Bq)} */ public void m() { } }
+	                                                                                                                  ^^^^
+Javadoc: The type Bq<E> is deprecated
+----------
+132. WARNING in Qualified.java (at line 7)
+	/** {@link Vt#sync(p.Bq)} @deprecated y */ @Deprecated public class Vu<E> implements p.Bq<E> { /** {@link Vt#sync(p.Bq)} */ public void m() { } }
+	                                                                                                                  ^^^^
+Javadoc: The type Bq is deprecated
+----------
+133. INFO in Qualified.java (at line 7)
+	/** {@link Vt#sync(p.Bq)} @deprecated y */ @Deprecated public class Vu<E> implements p.Bq<E> { /** {@link Vt#sync(p.Bq)} */ public void m() { } }
+	                                                                                                                                        ^^^
+The enclosing type Qualified.Vu<E> is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+134. WARNING in Qualified.java (at line 8)
+	/** x */ public class Vv<E> implements p.Bq<E> { /** {@link Vt#sync(p.Bq)} */ public void m() { } } }
+	                                         ^^
+The type Bq<E> is deprecated
+----------
+135. WARNING in Qualified.java (at line 8)
+	/** x */ public class Vv<E> implements p.Bq<E> { /** {@link Vt#sync(p.Bq)} */ public void m() { } } }
+	                                                                    ^^^^
+Javadoc: The type Bq<E> is deprecated
+----------
+136. WARNING in Qualified.java (at line 8)
+	/** x */ public class Vv<E> implements p.Bq<E> { /** {@link Vt#sync(p.Bq)} */ public void m() { } } }
+	                                                                    ^^^^
+Javadoc: The type Bq is deprecated
+----------
+----------
+137. WARNING in Records.java (at line 3)
+	/** {@inheritDoc} @param a x @param zz y @param <T> t @param <U> u {@link #a()} {@link #a} {@link Re#Re(int)} */
+	      ^^^^^^^^^^
+Javadoc: Unexpected tag
+----------
+138. WARNING in Records.java (at line 10)
+	/** @since */ /** {@link Nope} */ static { /** {@link Nada} */ int k = 0; class Loc { /** {@link Zip} @param q */ void m(int p) { } } }
+	                                                                   ^
+The value of the local variable k is not used
+----------
+139. WARNING in Records.java (at line 10)
+	/** @since */ /** {@link Nope} */ static { /** {@link Nada} */ int k = 0; class Loc { /** {@link Zip} @param q */ void m(int p) { } } }
+	                                                                                ^^^
+The type Loc is never used locally
+----------
+140. WARNING in Records.java (at line 10)
+	/** @since */ /** {@link Nope} */ static { /** {@link Nada} */ int k = 0; class Loc { /** {@link Zip} @param q */ void m(int p) { } } }
+	                                                                                                 ^^^
+Javadoc: Zip cannot be resolved to a type
+----------
+141. WARNING in Records.java (at line 10)
+	/** @since */ /** {@link Nope} */ static { /** {@link Nada} */ int k = 0; class Loc { /** {@link Zip} @param q */ void m(int p) { } } }
+	                                                                                                                       ^^^^^^^^
+The method m(int) from the type Loc is never used locally
+----------
+142. WARNING in Records.java (at line 11)
+	/** Enum {@link #X} @author @version */ public enum En { /** {@link #W} */ X { /** {@inheritDoc} {@link No} */ @Override public void q() { } }, /** @param f z */ W; /** {@link Records#a(int)} */ public void q() { } /** @see Records#Records(int, String) @see Records#Records(int) */ En() { } }
+	                                                                                                        ^^
+Javadoc: No cannot be resolved to a type
+----------
+143. WARNING in Records.java (at line 11)
+	/** Enum {@link #X} @author @version */ public enum En { /** {@link #W} */ X { /** {@inheritDoc} {@link No} */ @Override public void q() { } }, /** @param f z */ W; /** {@link Records#a(int)} */ public void q() { } /** @see Records#Records(int, String) @see Records#Records(int) */ En() { } }
+	                                                                                                                                                     ^^^^^
+Javadoc: Unexpected tag
+----------
+144. WARNING in Records.java (at line 11)
+	/** Enum {@link #X} @author @version */ public enum En { /** {@link #W} */ X { /** {@inheritDoc} {@link No} */ @Override public void q() { } }, /** @param f z */ W; /** {@link Records#a(int)} */ public void q() { } /** @see Records#Records(int, String) @see Records#Records(int) */ En() { } }
+	                                                                                                                                                                                        ^
+Javadoc: The method a() in the type Records is not applicable for the arguments (int)
+----------
+145. WARNING in Records.java (at line 13)
+	/** {@link Map.Entry#getKey()} {@link Map.Entry} {@link java.util.Map.Entry} {@link Entry} @param x a @param y b @return r */ public <X> Map.Entry<X, T> f(int x) { return null; }
+	           ^^^^^^^^^
+Javadoc: Invalid member type qualification
+----------
+146. WARNING in Records.java (at line 13)
+	/** {@link Map.Entry#getKey()} {@link Map.Entry} {@link java.util.Map.Entry} {@link Entry} @param x a @param y b @return r */ public <X> Map.Entry<X, T> f(int x) { return null; }
+	                                      ^^^^^^^^^
+Javadoc: Invalid member type qualification
+----------
+147. WARNING in Records.java (at line 13)
+	/** {@link Map.Entry#getKey()} {@link Map.Entry} {@link java.util.Map.Entry} {@link Entry} @param x a @param y b @return r */ public <X> Map.Entry<X, T> f(int x) { return null; }
+	                                                                                    ^^^^^
+Javadoc: Entry cannot be resolved to a type
+----------
+148. WARNING in Records.java (at line 17)
+	/** @throws T x @exception E y @throws Exception z @throws java.lang.Exception w @throws */ public void j() throws Exception { }
+	            ^
+Javadoc: Exception T is not declared
+----------
+149. WARNING in Records.java (at line 18)
+	/** {@link {@literal x} {@code } {@code a{b}c} {@linkplain #h() a b} {@index x} {@systemProperty y} {@summary z} {@docRoot} {@foo} @foo @apiNote x @hidden */ public void k() { }
+	    ^^^^^^^^
+Javadoc: Missing closing brace for inline tag
+----------
+150. WARNING in Records.java (at line 18)
+	/** {@link {@literal x} {@code } {@code a{b}c} {@linkplain #h() a b} {@index x} {@systemProperty y} {@summary z} {@docRoot} {@foo} @foo @apiNote x @hidden */ public void k() { }
+	      ^^^^
+Javadoc: Missing reference
+----------
+151. WARNING in Records.java (at line 19)
+	/** {@link #h()#} {@link #h() } {@link h()} {@link Records.h()} {@link Records h()} {@link #h(} {@link #h)} {@link } {@link} */ public void l() { }
+	             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Malformed reference (missing end space separator)
+----------
+152. WARNING in Records.java (at line 19)
+	/** {@link #h()#} {@link #h() } {@link h()} {@link Records.h()} {@link Records h()} {@link #h(} {@link #h)} {@link } {@link} */ public void l() { }
+	                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Missing #: "h()} {@link Records.h()} {@link Records h()} {@link #h(} {@link #h)} {@link } {@link} */"
+----------
+153. WARNING in Records.java (at line 19)
+	/** {@link #h()#} {@link #h() } {@link h()} {@link Records.h()} {@link Records h()} {@link #h(} {@link #h)} {@link } {@link} */ public void l() { }
+	                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Missing #: "Records.h()} {@link Records h()} {@link #h(} {@link #h)} {@link } {@link} */"
+----------
+154. WARNING in Records.java (at line 19)
+	/** {@link #h()#} {@link #h() } {@link h()} {@link Records.h()} {@link Records h()} {@link #h(} {@link #h)} {@link } {@link} */ public void l() { }
+	                                                                                             ^^
+Javadoc: Invalid parameters declaration
+----------
+155. WARNING in Records.java (at line 19)
+	/** {@link #h()#} {@link #h() } {@link h()} {@link Records.h()} {@link Records h()} {@link #h(} {@link #h)} {@link } {@link} */ public void l() { }
+	                                                                                                       ^^^^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Malformed reference (missing end space separator)
+----------
+156. WARNING in Records.java (at line 19)
+	/** {@link #h()#} {@link #h() } {@link h()} {@link Records.h()} {@link Records h()} {@link #h(} {@link #h)} {@link } {@link} */ public void l() { }
+	                                                                                                              ^^^^
+Javadoc: Missing reference
+----------
+157. WARNING in Records.java (at line 19)
+	/** {@link #h()#} {@link #h() } {@link h()} {@link Records.h()} {@link Records h()} {@link #h(} {@link #h)} {@link } {@link} */ public void l() { }
+	                                                                                                                       ^^^^
+Javadoc: Missing reference
+----------
+158. WARNING in Records.java (at line 20)
+	/** {@link String[]} {@link int} {@link int#x} {@link int[]#clone()} {@link List<String>} {@link #g(List<String>)} */ public void m() { }
+	           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Malformed reference (missing end space separator)
+----------
+159. WARNING in Records.java (at line 20)
+	/** {@link String[]} {@link int} {@link int#x} {@link int[]#clone()} {@link List<String>} {@link #g(List<String>)} */ public void m() { }
+	                       ^^^^
+Javadoc: Missing reference
+----------
+160. WARNING in Records.java (at line 20)
+	/** {@link String[]} {@link int} {@link int#x} {@link int[]#clone()} {@link List<String>} {@link #g(List<String>)} */ public void m() { }
+	                                   ^^^^
+Javadoc: Missing reference
+----------
+161. WARNING in Records.java (at line 20)
+	/** {@link String[]} {@link int} {@link int#x} {@link int[]#clone()} {@link List<String>} {@link #g(List<String>)} */ public void m() { }
+	                                                 ^^^^
+Javadoc: Missing reference
+----------
+162. WARNING in Records.java (at line 20)
+	/** {@link String[]} {@link int} {@link int#x} {@link int[]#clone()} {@link List<String>} {@link #g(List<String>)} */ public void m() { }
+	                                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Malformed reference (missing end space separator)
+----------
+163. WARNING in Records.java (at line 20)
+	/** {@link String[]} {@link int} {@link int#x} {@link int[]#clone()} {@link List<String>} {@link #g(List<String>)} */ public void m() { }
+	                                                                                                   ^^^^^^
+Javadoc: Invalid parameters declaration
+----------
+164. WARNING in Records.java (at line 21)
+	/** @deprecated */ public void n() { } /** @serial x @serialData y @serialField a String b */ public void o() { }
+	     ^^^^^^^^^^
+Javadoc: Description expected after @deprecated
+----------
+165. WARNING in Records.java (at line 22)
+	/** @param this x @param 1 y @param - z @param < w @param <> v */ public void p() { }
+	           ^^^^
+Javadoc: Invalid param tag name
+----------
+166. WARNING in Records.java (at line 24)
+	class Re { /** {@inheritDoc} */ Re(int a) { } /** {@inheritDoc} */ static void s() { } /** {@inheritDoc} */ public String toString() { return ""; } /** {@inheritDoc} */ void own() { } /** @return x */ void v() { } /** @return */ int w() { return 1; } /** {@return the x} */ int x() { return 1; } /** {@return the y} */ void y() { } }
+	                 ^^^^^^^^^^
+Javadoc: Unexpected tag
+----------
+167. WARNING in Records.java (at line 24)
+	class Re { /** {@inheritDoc} */ Re(int a) { } /** {@inheritDoc} */ static void s() { } /** {@inheritDoc} */ public String toString() { return ""; } /** {@inheritDoc} */ void own() { } /** @return x */ void v() { } /** @return */ int w() { return 1; } /** {@return the x} */ int x() { return 1; } /** {@return the y} */ void y() { } }
+	                                                    ^^^^^^^^^^
+Javadoc: Unexpected tag
+----------
+168. WARNING in Records.java (at line 24)
+	class Re { /** {@inheritDoc} */ Re(int a) { } /** {@inheritDoc} */ static void s() { } /** {@inheritDoc} */ public String toString() { return ""; } /** {@inheritDoc} */ void own() { } /** @return x */ void v() { } /** @return */ int w() { return 1; } /** {@return the x} */ int x() { return 1; } /** {@return the y} */ void y() { } }
+	                                                                                                                                                          ^^^^^^^^^^
+Javadoc: Unexpected tag
+----------
+169. WARNING in Records.java (at line 24)
+	class Re { /** {@inheritDoc} */ Re(int a) { } /** {@inheritDoc} */ static void s() { } /** {@inheritDoc} */ public String toString() { return ""; } /** {@inheritDoc} */ void own() { } /** @return x */ void v() { } /** @return */ int w() { return 1; } /** {@return the x} */ int x() { return 1; } /** {@return the y} */ void y() { } }
+	                                                                                                                                                                                             ^^^^^^
+Javadoc: Unexpected tag
+----------
+170. WARNING in Records.java (at line 24)
+	class Re { /** {@inheritDoc} */ Re(int a) { } /** {@inheritDoc} */ static void s() { } /** {@inheritDoc} */ public String toString() { return ""; } /** {@inheritDoc} */ void own() { } /** @return x */ void v() { } /** @return */ int w() { return 1; } /** {@return the x} */ int x() { return 1; } /** {@return the y} */ void y() { } }
+	                                                                                                                                                                                                                           ^^^^^^
+Javadoc: Description expected after @return
+----------
+171. WARNING in Records.java (at line 24)
+	class Re { /** {@inheritDoc} */ Re(int a) { } /** {@inheritDoc} */ static void s() { } /** {@inheritDoc} */ public String toString() { return ""; } /** {@inheritDoc} */ void own() { } /** @return x */ void v() { } /** @return */ int w() { return 1; } /** {@return the x} */ int x() { return 1; } /** {@return the y} */ void y() { } }
+	                                                                                                                                                                                                                                                                                                              ^^^^^^
+Javadoc: Unexpected tag
+----------
+----------
+172. WARNING in package-info.java (at line 1)
+	/** {@link java.util.List} {@link String} {@link Bq} {@link Nope} {@link Bq#hashCode()} @param x y @return z @see p @see Bq.M */
+	                                  ^^^^^^
+Javadoc: Invalid reference
+----------
+173. WARNING in package-info.java (at line 1)
+	/** {@link java.util.List} {@link String} {@link Bq} {@link Nope} {@link Bq#hashCode()} @param x y @return z @see p @see Bq.M */
+	                                                 ^^
+Javadoc: The type Bq<E> is deprecated
+----------
+174. WARNING in package-info.java (at line 1)
+	/** {@link java.util.List} {@link String} {@link Bq} {@link Nope} {@link Bq#hashCode()} @param x y @return z @see p @see Bq.M */
+	                                                            ^^^^
+Javadoc: Nope cannot be resolved to a type
+----------
+175. WARNING in package-info.java (at line 1)
+	/** {@link java.util.List} {@link String} {@link Bq} {@link Nope} {@link Bq#hashCode()} @param x y @return z @see p @see Bq.M */
+	                                                                         ^^
+Javadoc: The type Bq<E> is deprecated
+----------
+175 problems (0 errors, 169 warnings, 6 infos)
