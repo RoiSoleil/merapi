@@ -1,0 +1,13 @@
+true
+----------
+1. WARNING in Limited.java (at line 2)
+	void a() { int i; }
+	               ^
+The value of the local variable i is not used
+----------
+2. WARNING in Limited.java (at line 3)
+	void b() { int j; }
+	               ^
+The value of the local variable j is not used
+----------
+2 problems (2 warnings)
