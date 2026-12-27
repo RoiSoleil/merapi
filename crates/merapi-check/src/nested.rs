@@ -2825,6 +2825,11 @@ impl<'a> Attr<'a, '_> {
             );
             return (Type::Error, false);
         };
+        self.cx.sources.record_use(
+            crate::unused::Used::Class(class),
+            self.cx.file,
+            tok.text_range().start(),
+        );
         if let Some((c, owner, flags)) = self
             .inaccessible_member_class(&Type::class(class))
             .filter(|_| !self.site_class_accessible(class))
@@ -2833,11 +2838,6 @@ impl<'a> Attr<'a, '_> {
             if self.syms().ecj {
                 let shown = crate::unused::Short(self.model()).raw_short(c);
                 self.error(messages::ECJ_TYPE_NOT_VISIBLE, at, &[shown]);
-                self.cx.sources.record_use(
-                    crate::unused::Used::Class(class),
-                    self.cx.file,
-                    tok.text_range().start(),
-                );
             } else {
                 let shown = [
                     self.types().class_display(c),

@@ -1,0 +1,18 @@
+true
+----------
+1. WARNING in Created.java (at line 6)
+	private class Unused {}
+	              ^^^^^^
+The type Created.Unused is never used locally
+----------
+2. WARNING in Created.java (at line 8)
+	Object generic(Created c) { return c.new Generic<String>(); }
+	       ^^^^^^^^^^^^^^^^^^
+The method generic(Created) from the type Created can potentially be declared as static
+----------
+3. WARNING in Created.java (at line 10)
+	Object extended() { return new Created().new Extended() {}; }
+	       ^^^^^^^^^^
+The method extended() from the type Created can potentially be declared as static
+----------
+3 problems (3 warnings)

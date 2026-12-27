@@ -341,7 +341,8 @@ impl Analysis<'_> {
         !info.flags.intersects(fixed)
             && match user.kind() {
                 NEW_EXPR => {
-                    user.first_token().is_some_and(|t| t.kind() == NEW_KW) && outside(pos, outer)
+                    ast::NewExpr::cast(user).is_some_and(|n| n.outer().is_none())
+                        && outside(pos, outer)
                 }
                 METHOD_REF => {
                     user.last_token().is_some_and(|t| t.kind() == NEW_KW) && outside(pos, class)
