@@ -198,12 +198,11 @@ impl ClassSet {
     }
 }
 
-#[derive(Clone, Copy)]
 pub(crate) enum Peeked {
     Missing,
     Platform,
     ClassPath(u32),
-    Bytes,
+    Bytes(Arc<[u8]>),
     Source,
 }
 
@@ -213,7 +212,7 @@ impl Peeked {
             ClassSource::Missing => Peeked::Missing,
             ClassSource::Platform => Peeked::Platform,
             ClassSource::ClassPath(i) => Peeked::ClassPath(*i),
-            ClassSource::Bytes(_) => Peeked::Bytes,
+            ClassSource::Bytes(bytes) => Peeked::Bytes(bytes.clone()),
             ClassSource::Source(_) => Peeked::Source,
         }
     }
@@ -1578,6 +1577,7 @@ impl Model {
                 let bytes = self.class_path[i as usize].read(name).ok()??;
                 Some((bytes[..].into(), true))
             }
+            Peeked::Bytes(bytes) => Some((bytes, false)),
             _ => None,
         }
     }

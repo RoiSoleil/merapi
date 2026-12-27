@@ -1581,3 +1581,28 @@ fn model_cache_hits_record_newer_class_file_reads() {
         );
     }
 }
+
+#[test]
+fn only_constants_missing_from_the_release_track_the_class_file_reads() {
+    let Some(jdk) = jdk_or_skip() else { return };
+    let work = tempfile::tempdir().unwrap();
+    let source = work.path().join("Kept.java");
+    let text = "import java.lang.annotation.*;
+@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE) @interface Kept { }
+@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.MODULE) @interface Lost { }";
+    std::fs::write(&source, text).unwrap();
+    let mut javac = Command::new(jdk.javac());
+    run(javac
+        .args(["--release", "9", "-d"])
+        .arg(work.path())
+        .arg(&source));
+    for (name, tracked) in [("Kept", false), ("Lost", true)] {
+        let Some(model) = release_model(&jdk, 8, vec![work.path().to_path_buf()]) else {
+            return;
+        };
+        model.enable_classfile_lint(false, 21, true);
+        let class = model.find_class(ModuleId::UNNAMED, name).unwrap();
+        model.complete(class).unwrap();
+        assert_eq!(model.completion_reads_tracked(), tracked, "{name}");
+    }
+}
