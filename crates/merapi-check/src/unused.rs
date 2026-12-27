@@ -2243,10 +2243,12 @@ pub(crate) fn declaration(
 ) -> Option<SyntaxNode> {
     use merapi_syntax::SyntaxKind::*;
     let index = sources.class_index(unit.class)?;
-    let root = sources.class_node(index)?.ancestors().last()?;
+    let class = sources.class_node(index)?;
+    let root = class.ancestors().last()?;
     let token = root.token_at_offset(m.pos).right_biased()?;
     token
         .parent_ancestors()
+        .take_while(|n| *n != class)
         .find(|n| matches!(n.kind(), METHOD_DECL | CONSTRUCTOR_DECL))
 }
 

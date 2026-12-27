@@ -13761,3 +13761,48 @@ class C {
         assert_eq!(lines, ["13", "14", "15", "16", "17", "18", "22"], "{text}");
     }
 }
+
+#[test]
+fn methods_of_types_in_local_classes_stay_instance_methods_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let source = r#"class C {
+  void a() { new Object() { record M(int y) { } }; }
+  void b() { class L { record M(int y) { int q() { return 1; } } } }
+  void c() { new Object() { static class S { int q() { return 1; } } enum E { A; int r() { return 2; } } }; }
+  Object f = new Object() { record M(int y) { int q() { return 1; } } };
+  static class W { int d() { return 1; } }
+  interface J { record R(int y) { int e() { return 1; } public int y() { return 2; } } }
+  Object g = new Object() { interface I { private int h() { return 1; } } };
+}
+"#;
+    fs::write(work.path().join("C.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .args([
+            "--mode=ecj",
+            "-21",
+            "-warn:+all-static-method,static-method",
+        ])
+        .args(["-proc:none", "-cp", ".", "-d", "none", "C.java"])
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
+    let found: Vec<&str> = text
+        .lines()
+        .filter(|l| l.ends_with("declared as static"))
+        .collect();
+    let expected = [
+        "The method a() from the type C can potentially be declared as static",
+        "The method b() from the type C can potentially be declared as static",
+        "The method c() from the type C can potentially be declared as static",
+        "The method d() from the type C.W can potentially be declared as static",
+        "The method e() from the type C.J.R can be declared as static",
+        "The method h() from the type new Object(){}.I can be declared as static",
+    ];
+    assert_eq!(found, expected, "{text}");
+}

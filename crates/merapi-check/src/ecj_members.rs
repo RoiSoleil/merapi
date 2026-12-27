@@ -81,6 +81,14 @@ fn links_instance(
     })
 }
 
+fn within_local_class(model: &merapi_model::Model, class: ClassId) -> bool {
+    match model.complete(class).map(|info| info.nesting) {
+        Ok(Nesting::Member { outer }) => within_local_class(model, outer),
+        Ok(Nesting::Anonymous { .. } | Nesting::Local { .. }) => true,
+        _ => false,
+    }
+}
+
 impl Analysis<'_> {
     pub(crate) fn class_node(&self, class: ClassId) -> Option<SyntaxNode> {
         let index = self.sources.class_index(class)?;
@@ -164,9 +172,10 @@ impl Analysis<'_> {
                 continue;
             };
             let inner = Flags(Flags::STATIC.0 | Flags::INTERFACE.0);
+            let local = within_local_class(model, unit.class);
             let candidate = match info.nesting {
+                _ if local => info.flags.contains(Flags::INTERFACE),
                 Nesting::Member { .. } => info.flags.intersects(inner),
-                Nesting::Anonymous { .. } | Nesting::Local { .. } => false,
                 _ => true,
             };
             let Some(class) = self.class_node(unit.class).filter(|_| candidate) else {
@@ -180,7 +189,9 @@ impl Analysis<'_> {
                         | Flags::SYNCHRONIZED.0
                         | Flags::DEFAULT.0,
                 );
-                if m.name.as_str() == "<init>" || m.flags.intersects(excluded) {
+                let accessor =
+                    m.params.is_empty() && info.record_components.iter().any(|c| c.name == m.name);
+                if accessor || m.name.as_str() == "<init>" || m.flags.intersects(excluded) {
                     continue;
                 }
                 let Some(decl) = declaration(self.sources, unit, m) else {
