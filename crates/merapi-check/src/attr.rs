@@ -4324,6 +4324,13 @@ pub fn attribute_with<'a>(
             {
                 let mut attr = Attr::new(&cx, true);
                 attr.suppress |= crate::lint::suppressions(constant.modifiers().as_ref());
+                if let Some(name) = constant.name() {
+                    let field = merapi_model::FieldId {
+                        class: cx.class,
+                        index: ordinal as u32,
+                    };
+                    attr.check_field_hiding(field, Span::new(cx.file, name.text_range()));
+                }
                 let at = attr.span_at(pos, constant.syntax());
                 attr.lint_dep_ann(
                     finfo.flags.contains(Flags::DEPRECATED),

@@ -1,0 +1,33 @@
+true
+----------
+1. WARNING in Constants.java (at line 5)
+	enum Two { A, Z, g, B }
+	              ^
+The field Constants.Two.Z is hiding a field from type Parent
+----------
+2. WARNING in Constants.java (at line 6)
+	enum Body { h { int g; }, i }
+	            ^
+The field Constants.Body.h is hiding a field from type Constants
+----------
+3. WARNING in Constants.java (at line 6)
+	enum Body { h { int g; }, i }
+	                    ^
+The value of the field new Constants.Body(){}.g is not used
+----------
+4. WARNING in Constants.java (at line 7)
+	void m() { int LOCAL = 1; enum Inner { LOCAL } }
+	               ^^^^^
+The value of the local variable LOCAL is not used
+----------
+5. WARNING in Constants.java (at line 7)
+	void m() { int LOCAL = 1; enum Inner { LOCAL } }
+	                               ^^^^^
+The type Inner is never used locally
+----------
+6. WARNING in Constants.java (at line 7)
+	void m() { int LOCAL = 1; enum Inner { LOCAL } }
+	                                       ^^^^^
+The field Inner.LOCAL is hiding another local variable defined in an enclosing scope
+----------
+6 problems (6 warnings)
