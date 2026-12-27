@@ -6081,7 +6081,6 @@ fn ecj_module_source_path_deep_class_module_compiles() {
 }
 
 #[cfg(unix)]
-
 #[test]
 fn ecj_module_source_path_deep_symlink_duplicate_is_deduplicated() {
     let Some(jdk) = jdk::latest() else {
@@ -6616,7 +6615,6 @@ fn ecj_module_source_path_module_info_name_is_exact_and_source_wins() {
 }
 
 #[cfg(unix)]
-
 #[test]
 fn ecj_module_source_path_symlink_alias_name_mismatch_aborts() {
     let Some(jdk) = jdk::latest() else {
