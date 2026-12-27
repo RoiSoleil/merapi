@@ -951,13 +951,17 @@ pub fn unused_imports(
         }
         let used = !duplicate
             && match (is_static, on_demand) {
-                (true, true) => resolve(&texts)
-                    .is_some_and(|c| index.has(Used::Import(file, ImportUse::Static(c, None)))),
+                (true, true) => resolve(&texts).is_some_and(|c| {
+                    let mut cited = doc_refs.iter().filter_map(|r| r.strip_prefix('#'));
+                    index.has(Used::Import(file, ImportUse::Static(c, None)))
+                        || cited.any(|name| cites_static_member(model, c, name))
+                }),
                 (true, false) => resolve(&texts[..texts.len() - 1]).is_some_and(|c| {
                     index.has(Used::Import(
                         file,
                         ImportUse::Static(c, Some(merapi_span::Symbol::intern(last))),
-                    ))
+                    )) || doc_refs.contains(&format!("#{last}"))
+                        && cites_static_member(model, c, last)
                 }),
                 (false, true) => {
                     let sym = match resolve(&texts) {
@@ -1064,6 +1068,27 @@ fn structurally_required(binding: &SyntaxNode) -> bool {
     false
 }
 
+fn cites_static_member(model: &Model, class: ClassId, name: &str) -> bool {
+    let Ok(info) = model.complete(class) else {
+        return false;
+    };
+    let fixed = |f: Flags| f.contains(Flags::STATIC);
+    let field = |f: &merapi_model::FieldInfo| fixed(f.flags) && f.name.as_str() == name;
+    let method = |m: &merapi_model::MethodInfo| {
+        fixed(m.flags)
+            && m.name.as_str() == name
+            && (m.params.is_empty() || m.is_varargs() && m.params.len() == 1)
+    };
+    info.fields.iter().any(field)
+        || info.methods.iter().any(method)
+        || info
+            .superclass
+            .iter()
+            .chain(&info.interfaces)
+            .filter_map(Type::class_id)
+            .any(|sup| cites_static_member(model, sup, name))
+}
+
 fn javadoc_references(root: &SyntaxNode) -> FxHashSet<String> {
     use merapi_syntax::SyntaxKind::*;
     let mut out = FxHashSet::default();
@@ -1111,7 +1136,7 @@ fn javadoc_references(root: &SyntaxNode) -> FxHashSet<String> {
 fn doc_comment_references(text: &str, out: &mut FxHashSet<String>) {
     const TAGS: [&str; 6] = ["see", "link", "linkplain", "value", "throws", "exception"];
     let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || c == '.';
-    let mut first_segment = |name: &str| {
+    let first_segment = |out: &mut FxHashSet<String>, name: &str| {
         if let Some(first) = name.split('.').next()
             && first.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '$')
         {
@@ -1130,7 +1155,13 @@ fn doc_comment_references(text: &str, out: &mut FxHashSet<String>) {
         }
         let rest = text[end..].trim_start_matches(|c: char| c.is_whitespace() || c == '*');
         let type_end = rest.find(|c: char| !is_ident(c)).unwrap_or(rest.len());
-        first_segment(&rest[..type_end]);
+        first_segment(out, &rest[..type_end]);
+        if let Some(member) = rest.strip_prefix('#') {
+            let end = member.find(|c: char| !is_ident(c)).unwrap_or(member.len());
+            if !member[end..].starts_with('(') {
+                out.insert(format!("#{}", &member[..end]));
+            }
+        }
         if let Some(member) = rest[type_end..].strip_prefix('#')
             && let Some(open) = member.find('(')
             && member[..open].chars().all(is_ident)
@@ -1138,6 +1169,7 @@ fn doc_comment_references(text: &str, out: &mut FxHashSet<String>) {
         {
             for param in member[open + 1..open + close].split(',') {
                 first_segment(
+                    out,
                     param
                         .trim()
                         .split(|c: char| !is_ident(c))

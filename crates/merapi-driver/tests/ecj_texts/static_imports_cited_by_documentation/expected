@@ -1,0 +1,13 @@
+true
+----------
+1. WARNING in Cited.java (at line 1)
+	import static java.lang.Math.max;
+	              ^^^^^^^^^^^^^^^^^^
+The import java.lang.Math.max is never used
+----------
+2. WARNING in Cited.java (at line 3)
+	import static java.lang.Math.E;
+	              ^^^^^^^^^^^^^^^^
+The import java.lang.Math.E is never used
+----------
+2 problems (2 warnings)
