@@ -466,3 +466,16 @@ fn constants_are_shorter_than_65535_characters() {
         }
     }
 }
+
+#[test]
+fn repeated_annotations_without_target_apply_to_type_parameters() {
+    let source = "import java.lang.annotation.*;
+
+@Repeatable(Rs.class) @interface R { }
+
+@interface Rs { R[] value(); }
+
+class Main<@R @R T> { <@R @R U> void m() { } }
+";
+    compare_since(21, source, &["-proc:none"]);
+}

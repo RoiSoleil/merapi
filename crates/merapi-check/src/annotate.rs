@@ -1640,8 +1640,10 @@ impl Attr<'_, '_> {
         let names = target_set(self.cx, container);
         match type_use {
             Some(type_param) => {
-                let applicable =
-                    names.any(|t| t == "TYPE_USE" || (type_param && t == "TYPE_PARAMETER"));
+                let applicable = match names {
+                    TargetSet::Default => type_param && self.annotates_type_parameters_by_default(),
+                    _ => names.any(|t| t == "TYPE_USE" || (type_param && t == "TYPE_PARAMETER")),
+                };
                 if !applicable && type_param {
                     self.error(
                         messages::INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE,
@@ -2318,6 +2320,11 @@ impl Attr<'_, '_> {
         }
     }
 
+    fn annotates_type_parameters_by_default(&self) -> bool {
+        let options = &self.cx.sources.options;
+        self.syms().ecj || options.source >= 14 && options.javac >= 21
+    }
+
     fn type_use(&mut self, a: &ast::Annotation, type_param: bool) -> Option<Compound> {
         let c = self.compound(a, None)?;
         let found = targets(self.cx, c.ty);
@@ -2325,10 +2332,7 @@ impl Attr<'_, '_> {
             Some(t) => t.iter().any(|n| {
                 n.as_str() == "TYPE_USE" || (type_param && n.as_str() == "TYPE_PARAMETER")
             }),
-            None => {
-                let options = &self.cx.sources.options;
-                type_param && (self.syms().ecj || options.source >= 14 && options.javac >= 21)
-            }
+            None => type_param && self.annotates_type_parameters_by_default(),
         };
         if !ok {
             let suppressed = a.syntax().parent().is_some_and(|p| {
