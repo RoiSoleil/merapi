@@ -1945,6 +1945,16 @@ impl<'a> Attr<'a, '_> {
             diamond,
         };
         let mut user_args = Vec::new();
+        if self.syms().ecj
+            && !sup_info.is_interface()
+            && crate::enter::is_reserved_superclass(self.model(), sup)
+        {
+            let short = crate::unused::Short(self.model()).short_type(&created);
+            let at = crate::sealed::type_ref_span(self.cx.file, &ast::Type::ClassType(ct.clone()));
+            let anonymous = format!("new {short}(){{}}");
+            self.error(messages::ECJ_CANNOT_EXTEND, at, &[short, anonymous]);
+            return Expr::error(pos);
+        }
         if self.syms().ecj && sup_info.flags.contains(Flags::ENUM) {
             let shown = crate::unused::Short(self.model()).short_type(&created);
             let at = crate::sealed::type_ref_span(self.cx.file, &ast::Type::ClassType(ct.clone()));

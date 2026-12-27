@@ -3934,6 +3934,9 @@ pub fn attribute_with<'a>(
         };
         (at, constant, shown)
     });
+    if !ecj {
+        diagnostics.extend(reserved_superclass(&cx, &class_node, decl_pos));
+    }
     let mut abstract_at = None;
     if unimplemented.is_some()
         && info.flags.contains(Flags::ENUM)
@@ -5292,6 +5295,39 @@ fn anonymous_generic_throwable_context(cx: &ClassCx<'_>) -> bool {
         };
         index = next;
     }
+}
+
+fn reserved_superclass(
+    cx: &ClassCx<'_>,
+    class_node: &SyntaxNode,
+    pos: TextSize,
+) -> Option<Diagnostic> {
+    let superclass = cx.info.superclass_id()?;
+    if superclass == cx.syms.object {
+        return None;
+    }
+    if !crate::enter::is_reserved_superclass(cx.model, superclass) {
+        return None;
+    }
+    let at = node_span(cx.file, pos, class_node);
+    if cx.model.class_name(superclass).as_str() == "java/lang/Enum" {
+        let declared = cx.info.flags.contains(Flags::ENUM);
+        return (!declared).then(|| Diagnostic::error(messages::ENUM_NO_SUBCLASSING).at(at));
+    }
+    let created = class_node
+        .ancestors()
+        .take(2)
+        .find_map(ast::NewExpr::cast)?;
+    let created = created.ty()?;
+    let mut below = created.syntax().children();
+    if below.any(|n| n.kind() == ANNOTATION) {
+        return None;
+    }
+    Some(
+        Diagnostic::error(messages::INVALID_SUPERTYPE_RECORD)
+            .arg(cx.types.display(&Type::class(superclass)))
+            .at(at),
+    )
 }
 
 fn generic_throwable(cx: &ClassCx<'_>, class_node: &SyntaxNode) -> Option<Diagnostic> {

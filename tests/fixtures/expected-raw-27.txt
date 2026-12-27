@@ -944,6 +944,7 @@ errors/expected-identifier-raw
 errors/explicit-lambda-implicit-returns
 errors/explicit-lambda-target-mismatch
 errors/explicit-type-arguments
+errors/extends-record
 errors/extraneous-semicolon
 errors/failcomplete-synthesized-box
 errors/failed-expression-types

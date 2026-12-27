@@ -1923,6 +1923,22 @@ pub const ENUM_NO_SUBCLASSING: MessageKey = MessageKey {
     raw: "compiler.err.enum.no.subclassing",
 };
 
+pub const INVALID_SUPERTYPE_RECORD: MessageKey = MessageKey {
+    code: "M4150",
+    merapi: "classes cannot directly extend `{0}`",
+    javac: "classes cannot directly extend {0}",
+    ecj: "The type {1} may not subclass {0} explicitly",
+    raw: "compiler.err.invalid.supertype.record: {0}",
+};
+
+pub const ECJ_CANNOT_EXTEND: MessageKey = MessageKey {
+    code: "M4151",
+    merapi: "The type {1} may not subclass {0} explicitly",
+    javac: "The type {1} may not subclass {0} explicitly",
+    ecj: "The type {1} may not subclass {0} explicitly",
+    raw: "",
+};
+
 pub const ENUM_TYPES_NOT_EXTENSIBLE: MessageKey = MessageKey {
     code: "M2274",
     merapi: "enum classes are not extensible",

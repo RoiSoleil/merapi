@@ -915,6 +915,13 @@ fn callable_names(node: &SyntaxNode, out: &mut Vec<Vec<String>>) {
     }
 }
 
+pub(crate) fn is_reserved_superclass(model: &Model, class: ClassId) -> bool {
+    matches!(
+        model.class_name(class).as_str(),
+        "java/lang/Enum" | "java/lang/Record"
+    )
+}
+
 pub fn decl_keyword_pos(decl: &ast::TypeDecl) -> TextSize {
     let node = decl.syntax();
     let base = node.text_range().start();
@@ -5492,6 +5499,39 @@ impl Sources {
                             } else {
                                 node_span(file.file, pos, node)
                             }),
+                    );
+                } else if !want_interface
+                    && self.options.ecj.active
+                    && !cycle_ref
+                    && !crate::sealed::has_direct_wildcard(ty)
+                    && is_reserved_superclass(model, id)
+                {
+                    let written = node.children().find(|c| c.kind() == TYPE_ARGUMENTS);
+                    let written = written.map(|a| a.text().to_string()).unwrap_or_default();
+                    d.push(
+                        Diagnostic::error(messages::ECJ_CANNOT_EXTEND)
+                            .arg(format!(
+                                "{}{written}",
+                                model
+                                    .class_name(id)
+                                    .as_str()
+                                    .trim_start_matches("java/lang/")
+                            ))
+                            .arg(class.simple_name.as_str())
+                            .at(crate::sealed::type_ref_span(file.file, tref)),
+                    );
+                    return false;
+                } else if !want_interface
+                    && !self.options.ecj.active
+                    && model.class_name(id).as_str() == "java/lang/Record"
+                    && !node.children().any(|c| c.kind() == ANNOTATION)
+                    && let Some(decl) = self.decl(index)
+                {
+                    let at = decl_keyword_pos(&decl);
+                    d.push(
+                        Diagnostic::error(messages::INVALID_SUPERTYPE_RECORD)
+                            .arg(types.display(&Type::class(id)))
+                            .at(node_span(file.file, at, decl.syntax())),
                     );
                 } else if self.options.ecj.active
                     && !cycle_ref

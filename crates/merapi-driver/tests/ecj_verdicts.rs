@@ -13597,3 +13597,27 @@ fn deprecated_annotations_are_placed_like_ecj() {
     ];
     assert_eq!(found, expected, "{text}");
 }
+
+#[test]
+fn records_and_enums_have_no_explicit_subclass_like_ecj() {
+    check(
+        r#"class C {
+  static abstract class A extends Record { }
+  Object o = new Record() { };
+  static abstract class E<T extends Enum<T>> extends Enum<T> { }
+  void m() { abstract class L extends java.lang.Record { } }
+  record R(int x) { }
+  enum F { X { } }
+}
+"#,
+        &[
+            (2, "The type A may not subclass Record explicitly"),
+            (
+                3,
+                "The type new Record(){} may not subclass Record explicitly",
+            ),
+            (4, "The type E may not subclass Enum<T> explicitly"),
+            (5, "The type L may not subclass Record explicitly"),
+        ],
+    );
+}
