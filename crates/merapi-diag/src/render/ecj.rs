@@ -14,6 +14,10 @@ fn severity_word(severity: Severity) -> &'static str {
     }
 }
 
+pub(crate) fn unplaced(severity: Severity, message: &str, index: usize) -> String {
+    format!("{index}. {}: {message}\n", severity_word(severity))
+}
+
 pub(crate) fn render(
     diagnostic: &Diagnostic,
     message: &str,

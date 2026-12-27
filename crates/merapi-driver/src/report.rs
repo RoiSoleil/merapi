@@ -340,6 +340,8 @@ pub struct Reporter<'e, 'o, 'w> {
     pub preview_files: Vec<FileId>,
     pub buffer: Option<Vec<Diagnostic>>,
     pub rewritten: FxHashMap<FileId, FileId>,
+    pub processor_messages: Vec<Diagnostic>,
+    pub host_refusals: Vec<Diagnostic>,
     pub late: Option<LateHost<'e>>,
     late_exit: Option<ExitCode>,
     pub times: crate::times::Times,
@@ -392,6 +394,8 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             preview_files: Vec::new(),
             buffer: None,
             rewritten: FxHashMap::default(),
+            processor_messages: Vec::new(),
+            host_refusals: Vec::new(),
             late: None,
             late_exit: None,
             times: crate::times::Times::new(options.times),
@@ -1133,12 +1137,32 @@ impl Reporter<'_, '_, '_> {
             })
             .collect();
         ecj.set_module_info_files(module_info_files);
+        ecj.set_originals(self.rewritten.clone());
         for d in ecj.drain(&self.trees) {
             if d.key == merapi_check::ecj_messages::TASK {
                 self.emitter.count_task(d.severity);
             }
             let text = self.emitter.emit(&d, self.sources);
             let _ = write!(self.out.stderr, "{text}");
+        }
+        let messages = std::mem::take(&mut self.processor_messages);
+        if self.emitter.error_count() == 0
+            && !messages.iter().any(|d| d.severity == Severity::Error)
+        {
+            for d in std::mem::take(&mut self.host_refusals) {
+                let text = self.emitter.emit(&d, self.sources);
+                let _ = write!(self.out.stderr, "{text}");
+            }
+        }
+        let mut first = true;
+        for d in messages {
+            if ecj.ignores_message(&d) {
+                continue;
+            }
+            let d = crate::processing::placed_like_ecj(d, self.sources);
+            let text = self.emitter.emit_extra(&d, self.sources, first);
+            let _ = write!(self.out.stderr, "{text}");
+            first = false;
         }
         let _ = write!(self.out.stderr, "{}", self.emitter.summary());
         let fail_on_warning =

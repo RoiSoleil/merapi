@@ -51,6 +51,79 @@ pub(crate) fn emit_report(report: Report, reporter: &mut Reporter<'_, '_, '_>) {
     reporter.emit(&report.diagnostics);
 }
 
+const MESSAGER: &str = ".proc.messager";
+
+const LOMBOK_SKIPPED: &str = "merapi.lombok.skipped";
+
+fn from_processor(d: &HostDiagnostic) -> bool {
+    d.code != LOMBOK_SKIPPED && !d.javac_key || d.code.ends_with(MESSAGER)
+}
+
+fn from_front(d: &HostDiagnostic) -> bool {
+    d.javac_key && !d.code.contains(".proc.")
+}
+
+pub(crate) fn placed_like_ecj(mut d: Diagnostic, sources: &SourceMap) -> Diagnostic {
+    let Some(label) = &mut d.primary else {
+        return d;
+    };
+    let text = sources.get(label.span.file);
+    let root = merapi_syntax::parse(text.text()).syntax_node();
+    match element_range(&root, label.span.range.start()) {
+        Some(range) => label.span.range = range,
+        None => d.primary = None,
+    }
+    d
+}
+
+fn element_range(root: &merapi_syntax::SyntaxNode, at: TextSize) -> Option<TextRange> {
+    use merapi_syntax::SyntaxKind::{
+        ANNOTATION, ANNOTATION_TYPE_DECL, CLASS_DECL, CONSTRUCTOR_DECL, ENUM_CONSTANT, ENUM_DECL,
+        IDENT, INTERFACE_DECL, METHOD_DECL, MODULE_DECL, PARAMETER, PARAMETER_LIST, RECORD_DECL,
+        TYPE_PARAMETER, VARIABLE_DECLARATOR,
+    };
+    let token = root.token_at_offset(at).right_biased()?;
+    for node in token.parent_ancestors() {
+        let named = || {
+            let mut tokens = node.children_with_tokens().filter_map(|e| e.into_token());
+            tokens.find(|t| t.kind() == IDENT).map(|t| t.text_range())
+        };
+        match node.kind() {
+            ANNOTATION => {
+                let start = node.first_token().map(|t| t.text_range().start())?;
+                let end = node
+                    .descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .take_while(|t| t.text() != "(")
+                    .filter(|t| t.kind() == IDENT)
+                    .last()?;
+                return Some(TextRange::new(start, end.text_range().end()));
+            }
+            CLASS_DECL | INTERFACE_DECL | ENUM_DECL | ANNOTATION_TYPE_DECL
+            | VARIABLE_DECLARATOR => return named(),
+            PARAMETER
+                if node
+                    .parent()
+                    .is_some_and(|p| p.parent().is_none_or(|p| p.kind() != RECORD_DECL)) =>
+            {
+                return named();
+            }
+            METHOD_DECL | CONSTRUCTOR_DECL => {
+                let start = named()?.start();
+                return Some(TextRange::new(
+                    start,
+                    merapi_check::unused::header_end(&node)?,
+                ));
+            }
+            RECORD_DECL | ENUM_CONSTANT | TYPE_PARAMETER | PARAMETER => return None,
+            MODULE_DECL => return Some(token.text_range()),
+            PARAMETER_LIST => {}
+            _ => {}
+        }
+    }
+    None
+}
+
 fn status_exit(
     status: HostStatus,
     options: &Options,
@@ -677,6 +750,27 @@ pub(crate) fn host_forced(options: &Options) -> bool {
     !options.plugins.is_empty() || !options.class_names.is_empty()
 }
 
+pub(crate) fn only_discovered(options: &Options) -> bool {
+    let config = options.ecj.as_ref();
+    config.is_some_and(|config| !config.processors_requested)
+}
+
+pub(crate) fn warn_unusable_jdk(options: &Options, java_home: &Path, out: &mut dyn std::io::Write) {
+    let config = options.ecj.as_ref();
+    let jars: Vec<&str> = config
+        .into_iter()
+        .flat_map(|config| &config.processor_path)
+        .filter(|entry| entry_lists_processors(Path::new(entry), &mut FxHashSet::default()))
+        .map(String::as_str)
+        .collect();
+    let _ = writeln!(
+        out,
+        "Annotation processors are ignored: a JDK 21 or later is required to run them, and {} is an older one. They are in {}. Use a JDK 21 or later, or -proc:none to hide this message.",
+        java_home.display(),
+        jars.join(", ")
+    );
+}
+
 pub(crate) fn processors_found(options: &Options, class_path: &[PathBuf]) -> bool {
     let mut processor_path = None;
     let mut flags = options.flags.iter();
@@ -804,6 +898,9 @@ fn vm_options(options: &Options, java_home: &Path, sources: usize) -> Vec<String
             out.push("-Xlog:disable".to_string());
         }
         _ => {}
+    }
+    if only_discovered(options) {
+        out.push("-Dsun.misc.unsafe.memory.access=allow".to_string());
     }
     out.extend(options.vm_options());
     out.push("-XX:-UsePerfData".to_string());
@@ -1042,6 +1139,12 @@ fn request(options: &Options, paths: &[PathBuf]) -> HostRequest {
         host_options.push("-XDshould-stop.ifNoError=FLOW".into());
     }
     host_options.push("-implicit:none".into());
+    if options.mode == merapi_diag::Mode::Ecj {
+        host_options.retain(|f| !f.starts_with("-Xlint"));
+        if only_discovered(options) {
+            host_options.push("-XDmerapi.processors=discovered".into());
+        }
+    }
     host_options.extend(["-Xmaxerrs", "2147483647", "-Xmaxwarns", "2147483647"].map(String::from));
     if options.mode != merapi_diag::Mode::Ecj {
         let werror = |f: &&String| *f == "-Werror" || f.starts_with("-Werror:");
@@ -1093,9 +1196,13 @@ pub(crate) fn finish(
         .peekable();
     let silent = errors.peek().is_none();
     let continues = result.status == HostStatus::Error
-        && options.ecj.is_none()
-        && !options.should_stop.should_stop(CompileState::Attr, true)
-        && errors.all(|d| d.code.contains(".proc.") || d.code == WARNINGS_AND_WERROR);
+        && match options.ecj {
+            Some(_) => !silent && errors.all(|d| from_processor(d) || from_front(d)),
+            None => {
+                !options.should_stop.should_stop(CompileState::Attr, true)
+                    && errors.all(|d| d.code.contains(".proc.") || d.code == WARNINGS_AND_WERROR)
+            }
+        };
     let native = result.status == HostStatus::Ok || continues;
     if native
         && !proc_only
@@ -1103,6 +1210,19 @@ pub(crate) fn finish(
     {
         return Outcome::Fallback(path, reason);
     }
+    let ran = !result.sources.is_empty() || result.diagnostics.iter().any(from_processor);
+    let only_front = |d: &HostDiagnostic| d.kind != DiagnosticKind::Error || from_front(d);
+    let status = match result.status {
+        HostStatus::Error
+            if proc_only
+                && ran
+                && options.ecj.is_some()
+                && result.diagnostics.iter().all(only_front) =>
+        {
+            HostStatus::Ok
+        }
+        status => status,
+    };
     let warnings = result
         .diagnostics
         .iter()
@@ -1113,8 +1233,12 @@ pub(crate) fn finish(
         .diagnostics
         .iter()
         .filter(|d| kept(d, proc_only, native))
+        .filter(|d| !(ran && proc_only && options.ecj.is_some()) || !from_front(d))
         .filter(|d| {
-            !(proc_only && options.ecj.is_some()) || !d.javac_key || d.code.contains(".proc.")
+            options.ecj.is_none()
+                || d.kind == DiagnosticKind::Error
+                    && !from_processor(d)
+                    && (!native || proc_only || !from_front(d))
         })
         .map(|d| convert(d, files))
         .chain(
@@ -1126,6 +1250,35 @@ pub(crate) fn finish(
             .then(|| class_names_refused(options)),
         )
         .collect();
+    for skipped in result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == LOMBOK_SKIPPED)
+    {
+        let jar = skipped.path.as_deref().unwrap_or(Path::new("lombok.jar"));
+        let _ = writeln!(
+            reporter.out.stderr,
+            "Lombok is ignored: {} does not run in the JDK of {} ({}). Use a more recent version of Lombok, or -proc:none to hide this message.",
+            jar.display(),
+            java_home.display(),
+            skipped.message
+        );
+    }
+    if options.ecj.is_some() {
+        let sent = result.diagnostics.iter().filter(|d| from_processor(d));
+        for message in sent {
+            let mut converted = convert(message, files);
+            if converted.severity == Severity::Note {
+                converted.severity = Severity::Info;
+            }
+            reporter.processor_messages.push(converted);
+        }
+        if native && !proc_only {
+            let front = |d: &&HostDiagnostic| d.kind == DiagnosticKind::Error && from_front(d);
+            let refused = result.diagnostics.iter().filter(front);
+            reporter.host_refusals = refused.map(|d| convert(d, files)).collect();
+        }
+    }
     let report = Report {
         stdout: result.stdout,
         output: result.output,
@@ -1136,8 +1289,7 @@ pub(crate) fn finish(
     if !native || proc_only {
         emit_report(report, reporter);
         return Outcome::Stop(
-            status_exit(result.status, options, java_home, reporter)
-                .unwrap_or_else(|| reporter.finish()),
+            status_exit(status, options, java_home, reporter).unwrap_or_else(|| reporter.finish()),
         );
     }
     if continues && silent {

@@ -1185,7 +1185,15 @@ fn attempt(
             options.class_path.clone()
         }
     };
-    let found = requested && crate::processing::processors_found(options, &search_path());
+    let mut found = requested && crate::processing::processors_found(options, &search_path());
+    if found
+        && crate::processing::only_discovered(options)
+        && let Some(home) = java_home.as_deref()
+        && jdk_feature(home).is_some_and(|feature| feature < 21)
+    {
+        crate::processing::warn_unusable_jdk(options, home, reporter.out.stderr);
+        found = false;
+    }
     let ends_before =
         |state| options.ecj.is_none() && options.should_stop.should_stop(state, false);
     let host = requested

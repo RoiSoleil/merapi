@@ -61,6 +61,7 @@ public final class Host {
         int listeners = 1;
         private boolean entered;
         AnnotatedRoots roots;
+        boolean discovered;
         int units;
         final java.util.Map<String, Integer> enters = new java.util.LinkedHashMap<>();
 
@@ -149,6 +150,10 @@ public final class Host {
             if (e.getKind() == TaskEvent.Kind.ENTER && e.getSourceFile() != null
                     && "file".equals(e.getSourceFile().toUri().getScheme())) {
                 enters.merge(RecordingFileManager.path(e.getSourceFile()), 1, Integer::sum);
+            }
+            if (discovered && e.getKind() == TaskEvent.Kind.ENTER) {
+                discovered = false;
+                OptionalLombok.install(context, fields);
             }
             if (roots != null && e.getKind() == TaskEvent.Kind.ENTER) {
                 AnnotatedRoots pending = roots;
@@ -1619,6 +1624,7 @@ public final class Host {
                     Arrays.asList(options), classNames.length == 0 ? null : Arrays.asList(classNames), units);
             if (task instanceof com.sun.tools.javac.api.BasicJavacTask basic) {
                 collector.context = basic.getContext();
+                collector.discovered = Arrays.asList(options).contains(OptionalLombok.OPTION);
                 if (standard instanceof CachingJavacFileManager cached) {
                     cached.configure(basic.getContext(), ProcessorLoaders.mode(!capture));
                     collector.files = cached;

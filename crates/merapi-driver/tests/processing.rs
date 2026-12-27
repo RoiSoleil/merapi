@@ -4767,3 +4767,252 @@ fn annotated_units_give_the_results_of_the_full_round() {
         }
     }
 }
+
+const TALKER: &str = "import java.util.*;\nimport javax.annotation.processing.*;\nimport javax.lang.model.SourceVersion;\nimport javax.lang.model.element.*;\nimport javax.tools.Diagnostic.Kind;\n@SupportedAnnotationTypes(\"*\")\npublic class Talker extends AbstractProcessor {\n  public SourceVersion getSupportedSourceVersion() { return SourceVersion.latest(); }\n  public boolean process(Set<? extends TypeElement> s, RoundEnvironment r) {\n    if (r.processingOver()) return false;\n    Messager m = processingEnv.getMessager();\n    TypeElement z = processingEnv.getElementUtils().getTypeElement(\"Z\");\n    boolean fails = processingEnv.getOptions().containsKey(\"fail\");\n    m.printMessage(fails ? Kind.ERROR : Kind.WARNING, \"on the class\", z);\n    for (Element e : z.getEnclosedElements())\n      if (e.getSimpleName().contentEquals(\"m\")) m.printMessage(Kind.NOTE, \"on the method\", e);\n      else if (e.getSimpleName().contentEquals(\"f\")) m.printMessage(Kind.MANDATORY_WARNING, \"on the annotation\", e, e.getAnnotationMirrors().get(0));\n    m.printMessage(Kind.WARNING, \"alone\");\n    return false;\n  }\n}\n";
+
+fn talker(dir: &Path, jdk: &merapi_testkit::Jdk) -> PathBuf {
+    let classes = dir.join("talker");
+    std::fs::create_dir_all(classes.join("META-INF/services")).unwrap();
+    std::fs::write(dir.join("Talker.java"), TALKER).unwrap();
+    let status = Command::new(jdk.javac())
+        .args(["-proc:none", "-d"])
+        .arg(&classes)
+        .arg(dir.join("Talker.java"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::write(
+        classes.join("META-INF/services/javax.annotation.processing.Processor"),
+        "Talker\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Z.java"),
+        "class Z {\n\t@Deprecated int f;\n\tvoid m(int a) { }\n}\n",
+    )
+    .unwrap();
+    classes
+}
+
+#[test]
+fn ecj_runs_the_processors_of_the_class_path() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let run = |out: &str, flags: &[&str]| {
+        std::fs::create_dir_all(dir.path().join(out)).unwrap();
+        let output = merapi(dir.path(), &jdk, &["--mode=ecj", "-21", "-d", out])
+            .args(flags)
+            .arg("src/p/A.java")
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            dir.path().join(out).join("p/AGen.class").is_file(),
+        )
+    };
+    let path = processors.to_str().unwrap();
+    assert_eq!(run("a", &["-cp", path]), (true, true));
+    assert!(dir.path().join("p/AGen.java").is_file());
+    std::fs::remove_dir_all(dir.path().join("p")).unwrap();
+    assert_eq!(run("b", &["-cp", path, "-s", "b"]), (true, true));
+    assert!(dir.path().join("b/p/AGen.java").is_file());
+    assert!(!dir.path().join("p").exists());
+    assert_eq!(run("c", &["-cp", path, "-proc:none"]), (false, false));
+    assert_eq!(
+        run("d", &["-cp", path, "-processorpath", "src"]),
+        (false, false)
+    );
+    assert_eq!(
+        run("e", &["-processorpath", path, "-cp", path]),
+        (true, true)
+    );
+}
+
+#[test]
+fn ecj_prints_the_messages_of_the_processors() {
+    let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let classes = talker(dir.path(), &jdk);
+    let run = |flags: &[&str]| {
+        std::fs::remove_dir_all(dir.path().join("out")).ok();
+        let output = merapi(dir.path(), &jdk, &["--mode=ecj", "-21", "-d", "out", "-cp"])
+            .arg(&classes)
+            .args(flags)
+            .arg("Z.java")
+            .output()
+            .unwrap();
+        let shown = text(&output.stderr);
+        let lines: Vec<String> = shown
+            .lines()
+            .map(|line| match (line.find(" in "), line.find("Z.java (at")) {
+                (Some(start), Some(end)) => format!("{} in {}", &line[..start], &line[end..]),
+                _ => line.to_string(),
+            })
+            .collect();
+        let written = dir.path().join("out/Z.class").is_file();
+        (output.status.success(), written, lines.join("\n"))
+    };
+    let expected = |kind: &str, summary: &str| {
+        format!(
+            "----------\n1. {kind} in Z.java (at line 1)\n\tclass Z {{\n\t      ^\non the class\n----------\n2. WARNING in Z.java (at line 2)\n\t@Deprecated int f;\n\t^^^^^^^^^^^\non the annotation\n----------\n3. INFO in Z.java (at line 3)\n\tvoid m(int a) {{ }}\n\t     ^^^^^^^^\non the method\n----------\n4. WARNING: alone\n{summary}"
+        )
+    };
+    assert_eq!(
+        run(&[]),
+        (
+            true,
+            true,
+            expected("WARNING", "4 problems (0 errors, 3 warnings, 1 info)")
+        )
+    );
+    assert_eq!(
+        run(&["-Afail"]),
+        (
+            false,
+            true,
+            expected("ERROR", "4 problems (1 error, 2 warnings, 1 info)")
+        )
+    );
+    assert_eq!(run(&["-nowarn"]), (true, true, String::new()));
+    std::fs::write(
+        dir.path().join("Z.java"),
+        "class Z {\n\tint x = \"s\";\n\tAbsent a;\n}\n",
+    )
+    .unwrap();
+    let errors = "----------\n1. ERROR in Z.java (at line 2)\n\tint x = \"s\";\n\t        ^^^\nType mismatch: cannot convert from String to int\n----------\n2. ERROR in Z.java (at line 3)\n\tAbsent a;\n\t^^^^^^\nAbsent cannot be resolved to a type\n----------\n";
+    let messages = "----------\n3. WARNING in Z.java (at line 1)\n\tclass Z {\n\t      ^\non the class\n----------\n4. WARNING: alone\n4 problems (2 errors, 2 warnings)";
+    let shown = run(&[]);
+    assert_eq!(shown, (false, false, format!("{errors}{messages}")));
+}
+
+fn failing_lombok(dir: &Path, jdk: &merapi_testkit::Jdk) -> PathBuf {
+    let classes = dir.join("lombok");
+    std::fs::create_dir_all(classes.join("META-INF/services")).unwrap();
+    std::fs::create_dir_all(dir.join("lombok-src/lombok")).unwrap();
+    let source = dir.join("lombok-src/lombok/Old.java");
+    std::fs::write(
+        &source,
+        "package lombok;\nimport java.util.*;\nimport javax.annotation.processing.*;\nimport javax.lang.model.element.*;\n@SupportedAnnotationTypes(\"*\")\npublic class Old extends AbstractProcessor {\n  public void init(ProcessingEnvironment e) { throw new ExceptionInInitializerError(\"too old\"); }\n  public boolean process(Set<? extends TypeElement> s, RoundEnvironment r) { throw new Error(\"called\"); }\n}\n",
+    )
+    .unwrap();
+    let status = Command::new(jdk.javac())
+        .args(["-proc:none", "-d"])
+        .arg(&classes)
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::write(
+        classes.join("META-INF/services/javax.annotation.processing.Processor"),
+        "lombok.Old\n",
+    )
+    .unwrap();
+    classes
+}
+
+#[test]
+fn ecj_ignores_a_lombok_that_does_not_start() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let lombok = failing_lombok(dir.path(), &jdk);
+    let run = |order: [&Path; 2], flags: &[&str]| {
+        std::fs::remove_dir_all(dir.path().join("out")).ok();
+        let path = std::env::join_paths(order).unwrap();
+        let output = merapi(dir.path(), &jdk, &["--mode=ecj", "-21", "-d", "out", "-cp"])
+            .arg(&path)
+            .args(flags)
+            .arg("src/p/A.java")
+            .output()
+            .unwrap();
+        let generated = dir.path().join("out/p/AGen.class").is_file();
+        (output.status.success(), generated, text(&output.stderr))
+    };
+    for order in [[&*lombok, &*processors], [&*processors, &*lombok]] {
+        let (success, generated, shown) = run(order, &["-failOnWarning"]);
+        assert!(success && generated, "{shown}");
+        assert_eq!(shown.matches("Lombok is ignored: ").count(), 1, "{shown}");
+        assert!(
+            shown.contains("java.lang.ExceptionInInitializerError: too old"),
+            "{shown}"
+        );
+        assert!(!shown.contains("problem"), "{shown}");
+    }
+    let path = std::env::join_paths([&lombok, &processors]).unwrap();
+    let explicit = ["-processorpath", path.to_str().unwrap()];
+    let (success, _, shown) = run([&lombok, &processors], &explicit);
+    assert!(!success && !shown.contains("Lombok is ignored"), "{shown}");
+}
+
+#[test]
+fn ecj_compiles_without_the_discovered_processors_on_an_old_jdk() {
+    let old = merapi_testkit::jdk::discover()
+        .into_iter()
+        .find(|jdk| (17..21).contains(&jdk.feature));
+    let (Some((dir, processors, _)), Some(old)) = (setup(), old) else {
+        return;
+    };
+    std::fs::write(dir.path().join("Z.java"), "class Z { }\n").unwrap();
+    let path = processors.to_str().unwrap();
+    let run = |flags: &[&str]| {
+        std::fs::remove_dir_all(dir.path().join("out")).ok();
+        let output = merapi(dir.path(), &old, &["--mode=ecj", "-17", "-d", "out"])
+            .args(flags)
+            .arg("Z.java")
+            .output()
+            .unwrap();
+        let written = dir.path().join("out/Z.class").is_file();
+        (output.status.success(), written, text(&output.stderr))
+    };
+    let (success, written, shown) = run(&["-cp", path, "-failOnWarning"]);
+    assert!(success && written, "{shown}");
+    assert!(
+        shown.starts_with("Annotation processors are ignored: ") && shown.contains(path),
+        "{shown}"
+    );
+    assert_eq!(
+        run(&["-cp", path, "-proc:none"]),
+        (true, true, String::new())
+    );
+    for flags in [
+        &["-cp", path, "-processorpath", path][..],
+        &[
+            "-cp",
+            path,
+            "-processor",
+            "org.merapi.testproc.GenProcessor",
+        ],
+        &["-cp", path, "-proc:only"],
+    ] {
+        let (success, written, shown) = run(flags);
+        assert!(!success && !written, "{shown}");
+        assert!(shown.contains("a JDK 21 or later is required"), "{shown}");
+    }
+}
+
+#[test]
+fn ecj_keeps_the_order_of_the_edited_sources() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    for (name, annotation) in [("First", "@org.merapi.testproc.Edit "), ("Second", "")] {
+        std::fs::write(
+            dir.path().join(format!("{name}.java")),
+            format!("class {name} {{ {annotation}void m() {{ int unused = 1; }} }}\n"),
+        )
+        .unwrap();
+    }
+    let output = merapi(dir.path(), &jdk, &["--mode=ecj", "-21", "-d", "out", "-cp"])
+        .arg(&processors)
+        .args(["First.java", "Second.java"])
+        .output()
+        .unwrap();
+    check(&output);
+    let shown = text(&output.stderr);
+    let at = |name: &str| shown.find(name).unwrap_or(usize::MAX);
+    assert!(at("1. WARNING") < at("First.java (at line 1)"), "{shown}");
+    assert!(at("First.java") < at("Second.java"), "{shown}");
+}

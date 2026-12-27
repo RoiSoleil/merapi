@@ -473,3 +473,41 @@ fn per_process_vm_options_keep_the_forked_path() {
     );
     assert!(daemons.pids().is_empty());
 }
+
+#[test]
+fn ecj_finds_the_processors_of_the_class_path() {
+    let Some(jdk) = jdk() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let daemons = Daemons::new(root.path());
+    let processor = counting_processor(&jdk, root.path(), "E");
+    let services = processor.join("META-INF/services");
+    std::fs::create_dir_all(&services).unwrap();
+    std::fs::write(
+        services.join("javax.annotation.processing.Processor"),
+        "Counter\n",
+    )
+    .unwrap();
+    let dir = project(root.path(), "w", "package p;\npublic class A { }\n");
+    let run = |daemons: Option<&Daemons>, flags: &[&str]| {
+        merapi(&dir, &jdk, daemons)
+            .args(["--mode=ecj", "-21", "-cp"])
+            .arg(&processor)
+            .args(flags)
+            .arg("-d")
+            .arg(dir.join("out"))
+            .arg(dir.join("src/p/A.java"))
+            .output()
+            .unwrap()
+    };
+    let plain = run(None, &[]);
+    assert_eq!(plain.status.code(), Some(0), "{}", text(&plain.stderr));
+    assert!(text(&plain.stderr).contains("E count=1"));
+    same(&plain, &run(Some(&daemons), &[]));
+    let warm = run(Some(&daemons), &[]);
+    same(&plain, &warm);
+    let none = run(Some(&daemons), &["-proc:none"]);
+    same(&run(None, &["-proc:none"]), &none);
+    assert!(!text(&none.stderr).contains("E count"));
+}

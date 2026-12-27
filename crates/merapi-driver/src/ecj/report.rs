@@ -31,6 +31,7 @@ pub struct EcjReport {
     suppressions: Suppressions,
     used_suppressions: FxHashSet<(FileId, TextRange)>,
     module_info_files: FxHashSet<FileId>,
+    originals: FxHashMap<FileId, FileId>,
     empty_decl_starts: FxHashSet<(FileId, TextSize)>,
     restricted_seen: FxHashSet<(FileId, merapi_span::TextSize, &'static str, Vec<String>)>,
 }
@@ -280,6 +281,7 @@ impl EcjReport {
             suppressions: FxHashMap::default(),
             used_suppressions: FxHashSet::default(),
             module_info_files: FxHashSet::default(),
+            originals: FxHashMap::default(),
             empty_decl_starts: FxHashSet::default(),
             restricted_seen: FxHashSet::default(),
         }
@@ -289,8 +291,21 @@ impl EcjReport {
         &self.config
     }
 
+    pub fn set_originals(&mut self, originals: FxHashMap<FileId, FileId>) {
+        self.originals = originals;
+    }
+
     pub fn set_module_info_files(&mut self, files: FxHashSet<FileId>) {
         self.module_info_files = files;
+    }
+
+    pub fn ignores_message(&self, d: &Diagnostic) -> bool {
+        let key = match d.severity {
+            Severity::Error => return false,
+            Severity::Warning => WARNING,
+            _ => INFO,
+        };
+        self.config.get(key) == IGNORE
     }
 
     pub fn severity(&self, d: &Diagnostic) -> Option<Severity> {
@@ -639,12 +654,14 @@ impl EcjReport {
         let _ = std::mem::take(&mut self.buffered_mandatory);
         drop_unimplemented(&mut all);
         let modules_first = self.config.compliance_level() >= 9;
+        let originals = std::mem::take(&mut self.originals);
+        let original = |file: FileId| *originals.get(&file).unwrap_or(&file);
         let rank = |d: &Diagnostic| {
             match d.primary.as_ref() {
             Some(label) => (
                 0,
                 u8::from(modules_first && !self.module_info_files.contains(&label.span.file)),
-                Some(label.span.file),
+                Some(original(label.span.file)),
                 u32::from(label.span.range.start()),
                 u8::from(
                     d.key != merapi_check::messages::SUPERFLUOUS_SEMICOLON

@@ -101,6 +101,9 @@ pub struct Config {
     pub emacs: bool,
     pub no_exit: bool,
     pub processing: Vec<String>,
+    pub processor_path: Vec<String>,
+    pub process_annotations: bool,
+    pub processors_requested: bool,
 }
 
 impl Config {
@@ -148,6 +151,9 @@ impl Config {
             emacs: false,
             no_exit: false,
             processing: Vec::new(),
+            processor_path: Vec::new(),
+            process_annotations: true,
+            processors_requested: false,
         }
     }
 
@@ -667,6 +673,7 @@ fn configure_with(
     let mut did_specify_target = false;
     let mut did_specify_deprecation = false;
     let mut disable_annotation_processing = false;
+    let mut discovery_path: Option<String> = None;
     let mut print_usage: Option<&'static str> = None;
     let mut enable_javadoc = false;
     let mut warn_javadoc = false;
@@ -855,6 +862,7 @@ fn configure_with(
             "-classpath" | "-cp" => {
                 let v = next(&mut index, "")?;
                 classpaths.push(process_paths(&args, &mut index, &v)?);
+                discovery_path = classpaths.last().cloned();
             }
             "-bootclasspath" => {
                 if !bootclasspaths.is_empty() {
@@ -879,6 +887,7 @@ fn configure_with(
             "--module-path" | "-p" => {
                 let v = next(&mut index, "")?;
                 config.module_path = Some(process_paths(&args, &mut index, &v)?);
+                discovery_path = config.module_path.clone();
             }
             "--module-source-path" => {
                 if config.sourcepath.is_some() {
@@ -991,7 +1000,8 @@ fn configure_with(
             "-help" | "-?" => print_usage = Some("misc.usage"),
             "-help:warn" | "-?:warn" => print_usage = Some("misc.usage.warn"),
             "-noExit" => config.no_exit = true,
-            "-inlineJSR" | "-O" | "-XprintProcessorInfo" | "-XprintRounds" => {}
+            "-inlineJSR" | "-O" => {}
+            "-XprintProcessorInfo" | "-XprintRounds" => config.processing.push(arg.clone()),
             "-verbose" => config.verbose = true,
             "-referenceInfo" => {}
             "-parameters" => config.put(&format!("{C}codegen.methodParameters"), "generate"),
@@ -1267,7 +1277,28 @@ fn configure_with(
     {
         return Err(invalid("configure.cannotOpenLog", &[log]));
     }
+    config.process_annotations = !disable_annotation_processing;
+    config.processors_requested = config.processing.iter().any(|flag| {
+        matches!(
+            flag.as_str(),
+            "-processor" | "-processorpath" | "--processor-module-path" | "-proc:only"
+        )
+    });
     if !disable_annotation_processing {
+        let named = |flag: &str| {
+            let mut pairs = config.processing.windows(2).rev();
+            pairs.find(|w| w[0] == flag).map(|w| w[1].clone())
+        };
+        let path = named("--processor-module-path")
+            .or_else(|| named("-processorpath"))
+            .or(discovery_path)
+            .or(class_path_property)
+            .unwrap_or_default();
+        config.processor_path = ruled_entries(&path, false, &mut Vec::new())?
+            .into_iter()
+            .map(|(entry, _)| entry)
+            .filter(|entry| Path::new(entry).exists())
+            .collect();
         let source_output = config
             .processing
             .windows(2)
@@ -1683,6 +1714,7 @@ fn enable_all(config: &mut Config, severity: Severity) {
         }
     }
     config.put(&format!("{C}taskTags"), "");
+    config.settings.remove(value);
 }
 
 fn disable_all(config: &mut Config, severity: Severity) {
@@ -1692,6 +1724,7 @@ fn disable_all(config: &mut Config, severity: Severity) {
             *v = IGNORE.to_string();
         }
     }
+    config.put(value, IGNORE);
     if severity == Severity::Warning {
         disable_all(config, Severity::Info);
     }

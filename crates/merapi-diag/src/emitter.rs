@@ -307,6 +307,19 @@ impl Emitter {
         }
     }
 
+    pub fn emit_extra(&mut self, problem: &Diagnostic, sources: &SourceMap, first: bool) -> String {
+        self.ecj_unit = problem.primary.as_ref().map(|label| Some(label.span.file));
+        if first {
+            self.ecj_unit = None;
+        }
+        let text = self.emit(problem, sources);
+        if self.format != Format::Ecj || problem.primary.is_some() || self.listener {
+            return text;
+        }
+        let index = self.errors + self.warnings + self.infos + self.notes;
+        render::ecj::unplaced(problem.severity, text.trim_end_matches('\n'), index)
+    }
+
     pub fn summary(&self) -> String {
         if self.listener {
             return String::new();

@@ -2633,7 +2633,7 @@ fn calls_this(decl: &SyntaxNode) -> bool {
             .any(|n| n.kind() == merapi_syntax::SyntaxKind::METHOD_CALL)
 }
 
-pub(crate) fn header_end(decl: &SyntaxNode) -> Option<TextSize> {
+pub fn header_end(decl: &SyntaxNode) -> Option<TextSize> {
     decl.children()
         .filter(|c| {
             matches!(

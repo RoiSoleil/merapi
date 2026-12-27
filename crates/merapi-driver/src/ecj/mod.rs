@@ -284,11 +284,7 @@ pub fn javac_args(config: &Config, merapi_flags: &[String]) -> Vec<String> {
     if config.enable_preview {
         out.push("--enable-preview".to_string());
     }
-    if config.processing.is_empty() {
-        out.push("-proc:none".to_string());
-    } else {
-        out.extend(config.processing.iter().cloned());
-    }
+    out.extend(processing_args(config, separator));
     let debug: Vec<&str> = [
         ("org.eclipse.jdt.core.compiler.debug.lineNumber", "lines"),
         ("org.eclipse.jdt.core.compiler.debug.localVariable", "vars"),
@@ -318,6 +314,40 @@ pub fn javac_args(config: &Config, merapi_flags: &[String]) -> Vec<String> {
         .collect();
     out.push(format!("-Xlint:none{lints}"));
     out.extend(config.files.iter().cloned());
+    out
+}
+
+fn processing_args(config: &Config, separator: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut given = config.processing.iter();
+    let mut sources = false;
+    let mut runs = !config.processor_path.is_empty();
+    while let Some(arg) = given.next() {
+        let value = match arg.as_str() {
+            "-processorpath" | "--processor-module-path" | "-processor" | "-s" => given.next(),
+            _ => None,
+        };
+        if matches!(arg.as_str(), "-processorpath" | "--processor-module-path") {
+            continue;
+        }
+        sources |= arg == "-s";
+        runs |= matches!(arg.as_str(), "-processor" | "-proc:only");
+        out.push(arg.clone());
+        out.extend(value.cloned());
+    }
+    if !config.process_annotations || !runs {
+        out.push("-proc:none".to_string());
+        return out;
+    }
+    if !config.processor_path.is_empty() {
+        out.extend([
+            "-processorpath".to_string(),
+            config.processor_path.join(separator),
+        ]);
+    }
+    if !sources && let Ok(dir) = std::env::current_dir() {
+        out.extend(["-s".to_string(), dir.to_string_lossy().into_owned()]);
+    }
     out
 }
 
