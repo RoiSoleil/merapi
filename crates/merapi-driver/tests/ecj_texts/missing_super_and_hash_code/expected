@@ -1,0 +1,103 @@
+true
+----------
+1. WARNING in Supers.java (at line 2)
+	class Supers { static void s() { } void m(List<?> l) { } public boolean equals(Object o) { return true; } static void t(int a) { } private static void p() { } }
+	      ^^^^^^
+The type Supers should also implement hashCode() since it overrides Object.equals()
+----------
+2. WARNING in Supers.java (at line 2)
+	class Supers { static void s() { } void m(List<?> l) { } public boolean equals(Object o) { return true; } static void t(int a) { } private static void p() { } }
+	                                                                        ^^^^^^^^^^^^^^^^
+The method Supers.equals(Object) is overriding a method without making a super invocation
+----------
+3. WARNING in Supers.java (at line 3)
+	class Sub extends Supers { static void s() { } void m(List<? extends Object> l) { super.m(l); } static void t(long a) { } static void p() { } public int hashCode() { return 1; } }
+	                                       ^^^
+The method Sub.s() is overriding a method without making a super invocation
+----------
+4. WARNING in Supers.java (at line 3)
+	class Sub extends Supers { static void s() { } void m(List<? extends Object> l) { super.m(l); } static void t(long a) { } static void p() { } public int hashCode() { return 1; } }
+	                                                                                                                                                         ^^^^^^^^^^
+The method Sub.hashCode() is overriding a method without making a super invocation
+----------
+5. WARNING in Supers.java (at line 4)
+	class Sua extends Sub { static void s() { Sub.s(); } void m(List<?> l) { Runnable r = () -> super.m(l); } public String toString() { return ""; } }
+	                                    ^^^
+The method Sua.s() is overriding a method without making a super invocation
+----------
+6. WARNING in Supers.java (at line 4)
+	class Sua extends Sub { static void s() { Sub.s(); } void m(List<?> l) { Runnable r = () -> super.m(l); } public String toString() { return ""; } }
+	                                                          ^^^^^^^^^^^^
+The method Sua.m(List<?>) is overriding a method without making a super invocation
+----------
+7. WARNING in Supers.java (at line 4)
+	class Sua extends Sub { static void s() { Sub.s(); } void m(List<?> l) { Runnable r = () -> super.m(l); } public String toString() { return ""; } }
+	                                                                                                                        ^^^^^^^^^^
+The method Sua.toString() is overriding a method without making a super invocation
+----------
+8. WARNING in Supers.java (at line 5)
+	abstract class Abs { public abstract boolean equals(Object o); } abstract class Abt { public abstract boolean equals(Object o); public abstract int hashCode(); }
+	               ^^^
+The type Abs should also implement hashCode() since it overrides Object.equals()
+----------
+9. WARNING in Supers.java (at line 5)
+	abstract class Abs { public abstract boolean equals(Object o); } abstract class Abt { public abstract boolean equals(Object o); public abstract int hashCode(); }
+	                                             ^^^^^^^^^^^^^^^^
+The method Abs.equals(Object) is overriding a method without making a super invocation
+----------
+10. WARNING in Supers.java (at line 5)
+	abstract class Abs { public abstract boolean equals(Object o); } abstract class Abt { public abstract boolean equals(Object o); public abstract int hashCode(); }
+	                                                                                                              ^^^^^^^^^^^^^^^^
+The method Abt.equals(Object) is overriding a method without making a super invocation
+----------
+11. WARNING in Supers.java (at line 5)
+	abstract class Abs { public abstract boolean equals(Object o); } abstract class Abt { public abstract boolean equals(Object o); public abstract int hashCode(); }
+	                                                                                                                                                    ^^^^^^^^^^
+The method Abt.hashCode() is overriding a method without making a super invocation
+----------
+12. WARNING in Supers.java (at line 6)
+	class An { Object o = new Object() { public boolean equals(Object x) { return false; } }; class G<T> { public boolean equals(Object x) { return false; } } } class Cmp implements Comparator<String> { public int compare(String a, String b) { return 0; } public boolean equals(Object x) { return false; } }
+	                          ^^^^^^^^
+The type new Object(){} should also implement hashCode() since it overrides Object.equals()
+----------
+13. WARNING in Supers.java (at line 6)
+	class An { Object o = new Object() { public boolean equals(Object x) { return false; } }; class G<T> { public boolean equals(Object x) { return false; } } } class Cmp implements Comparator<String> { public int compare(String a, String b) { return 0; } public boolean equals(Object x) { return false; } }
+	                                                    ^^^^^^^^^^^^^^^^
+The method new Object(){}.equals(Object) is overriding a method without making a super invocation
+----------
+14. WARNING in Supers.java (at line 6)
+	class An { Object o = new Object() { public boolean equals(Object x) { return false; } }; class G<T> { public boolean equals(Object x) { return false; } } } class Cmp implements Comparator<String> { public int compare(String a, String b) { return 0; } public boolean equals(Object x) { return false; } }
+	                                                                                                ^
+The type An.G<T> should also implement hashCode() since it overrides Object.equals()
+----------
+15. WARNING in Supers.java (at line 6)
+	class An { Object o = new Object() { public boolean equals(Object x) { return false; } }; class G<T> { public boolean equals(Object x) { return false; } } } class Cmp implements Comparator<String> { public int compare(String a, String b) { return 0; } public boolean equals(Object x) { return false; } }
+	                                                                                                                      ^^^^^^^^^^^^^^^^
+The method An.G<T>.equals(Object) is overriding a method without making a super invocation
+----------
+16. WARNING in Supers.java (at line 6)
+	class An { Object o = new Object() { public boolean equals(Object x) { return false; } }; class G<T> { public boolean equals(Object x) { return false; } } } class Cmp implements Comparator<String> { public int compare(String a, String b) { return 0; } public boolean equals(Object x) { return false; } }
+	                                                                                                                                                                   ^^^
+The type Cmp should also implement hashCode() since it overrides Object.equals()
+----------
+17. WARNING in Supers.java (at line 7)
+	interface Ie { boolean equals(Object o); } enum Ee { A { } } record Re(int a) { public boolean equals(Object o) { return true; } } class Pr extends Properties { public synchronized Object compute(Object k, BiFunction<? super Object, ? super Object, ? extends Object> f) { return super.compute(k, f); } public synchronized void putAll(Map<? extends Object, ?> t) { super.putAll(t); } } class In<T> { void a(T t) { } } class Io extends In<String> { void a(String t) { super.a(t); } }
+	                       ^^^^^^^^^^^^^^^^
+The method Ie.equals(Object) is overriding a method without making a super invocation
+----------
+18. WARNING in Supers.java (at line 8)
+	@Deprecated class Old { public void a() { int q = 1; } }
+	                                    ^^^
+The method a() from the type Old can potentially be declared as static
+----------
+19. WARNING in Supers.java (at line 9)
+	class Older extends Old { public void a() { } }
+	                    ^^^
+The type Old is deprecated
+----------
+20. WARNING in Supers.java (at line 9)
+	class Older extends Old { public void a() { } }
+	                                      ^^^
+The method Older.a() is overriding a method without making a super invocation
+----------
+20 problems (20 warnings)

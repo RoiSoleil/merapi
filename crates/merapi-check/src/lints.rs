@@ -1617,18 +1617,25 @@ impl Attr<'_, '_> {
             && let Some(name) = crate::enter::decl_name(&decl)
         {
             Span::new(self.cx.file, name.text_range())
+        } else if self.cx.sources.options.ecj.active
+            && let Some(node) = self.cx.sources.class_node(self.cx.index)
+            && let Some(range) = crate::check::ecj_type_name_range(&node)
+        {
+            Span::new(self.cx.file, range)
         } else {
             at
         };
+        let ecj = self.syms().ecj;
         if info.is_interface()
             || info.flags.contains(Flags::ENUM)
             || info.flags.contains(Flags::ANNOTATION)
-            || info.flags.contains(Flags::ABSTRACT)
+            || !ecj && info.flags.contains(Flags::ABSTRACT)
         {
             return;
         }
         let model = self.model();
         if anonymous
+            && !ecj
             && info
                 .interfaces
                 .first()
@@ -1642,7 +1649,7 @@ impl Attr<'_, '_> {
                 m.name.as_str() == name
                     && m.descriptor.as_str() == descriptor
                     && !m.flags.contains(Flags::SYNTHETIC)
-                    && !m.flags.contains(Flags::ABSTRACT)
+                    && (ecj || !m.flags.contains(Flags::ABSTRACT))
             })
         };
         if !declares(&info.methods, "equals", "(Ljava/lang/Object;)Z") {
@@ -1667,7 +1674,9 @@ impl Attr<'_, '_> {
             current = ci.superclass_id();
         }
         if !hash {
-            let shown = if anonymous {
+            let shown = if ecj {
+                crate::unused::Short(model).short_class(self.cx.class)
+            } else if anonymous {
                 format!(
                     "<anonymous {}>",
                     model.class_name(self.cx.class).as_str().replace('/', ".")

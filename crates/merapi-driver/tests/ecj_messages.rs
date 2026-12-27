@@ -14918,7 +14918,7 @@ The method Z.r() is overriding a method without making a super invocation
 }
 
 #[test]
-fn static_methods_and_record_accessors_do_not_miss_super_invocations() {
+fn static_methods_and_record_accessors_miss_super_invocations_like_ecj() {
     ecj_exact_args(
         "class Y { static void st() {} }
 class T extends Y {
@@ -14929,7 +14929,19 @@ record R(int x) {
 }
 ",
         &["-warn:+super"],
-        "",
+        r#"----------
+1. WARNING in T.java (at line 3)
+	static void st() {}
+	            ^^^^
+The method T.st() is overriding a method without making a super invocation
+----------
+2. WARNING in T.java (at line 6)
+	public int x() { return x; }
+	           ^^^
+The method R.x() is overriding a method without making a super invocation
+----------
+2 problems (2 warnings)
+"#,
     );
 }
 

@@ -594,7 +594,7 @@ impl<'a> ClassCx<'a> {
 
     pub(crate) fn ecj_missing_super_invocation(&self, index: usize) -> Option<Diagnostic> {
         let minfo = self.info.methods.get(index)?;
-        if minfo.is_constructor() || minfo.flags.contains(Flags::STATIC) {
+        if minfo.is_constructor() {
             return None;
         }
         let m = Meth {
@@ -607,7 +607,13 @@ impl<'a> ClassCx<'a> {
             .map_or((false, false), |(_, checked)| {
                 self.ecj_override_kind(&m, checked)
             });
-        if implementing || !overriding {
+        let accessor = minfo.params.is_empty()
+            && self
+                .info
+                .record_components
+                .iter()
+                .any(|c| c.name == minfo.name);
+        if implementing || !overriding && !accessor {
             return None;
         }
         let params = minfo

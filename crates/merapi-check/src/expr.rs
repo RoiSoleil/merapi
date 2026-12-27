@@ -4549,7 +4549,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ..
             } = self.owner
             && owner.as_str() == name
-            && *params == *cand.params
+            && params.len() == cand.params.len()
+            && std::iter::zip(params.iter(), cand.params.iter())
+                .all(|(p, q)| self.ecj_same_parameter(p, q))
         {
             self.ecj_super_invocation = true;
         }

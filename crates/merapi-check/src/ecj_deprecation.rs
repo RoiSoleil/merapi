@@ -694,6 +694,28 @@ impl Attr<'_, '_> {
         constant_name(&constant).filter(|_| constant.kind() == ENUM_CONSTANT)
     }
 
+    pub(crate) fn ecj_same_parameter(&self, a: &Type, b: &Type) -> bool {
+        use merapi_model::Wildcard;
+        let object = self.syms().object;
+        let unbounded = |t: &Type| match t {
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => true,
+                Wildcard::Extends(bound) => bound.class_id() == Some(object),
+                Wildcard::Super(_) => false,
+            },
+            _ => false,
+        };
+        match (a, b) {
+            (Type::Class(x), Type::Class(y)) => {
+                x.class == y.class
+                    && x.args.len() == y.args.len()
+                    && std::iter::zip(x.args.iter(), y.args.iter())
+                        .all(|(p, q)| unbounded(p) && unbounded(q) || self.ecj_same_parameter(p, q))
+            }
+            _ => a == b,
+        }
+    }
+
     pub(crate) fn ecj_implicit_range(&self, at: Span) -> Option<TextRange> {
         let node = self.cx.sources.class_node(self.cx.index)?;
         let root = node.ancestors().last()?;

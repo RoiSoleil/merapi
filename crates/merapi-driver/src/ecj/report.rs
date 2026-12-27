@@ -618,8 +618,14 @@ impl EcjReport {
                     .contains(&d.key)
                 {
                     1
-                } else if d.key == merapi_check::ecj_messages::MISSING_DEFAULT_CASE {
+                } else if d.key == merapi_check::ecj_messages::MISSING_DEFAULT_CASE
+                    || d.key == merapi_check::ecj_messages::MEMBER_OF_DEPRECATED_TYPE
+                {
                     3
+                } else if d.key == merapi_check::ecj_messages::METHOD_CAN_BE_STATIC
+                    || d.key == merapi_check::ecj_messages::METHOD_CAN_POTENTIALLY_BE_STATIC
+                {
+                    4
                 } else {
                     2
                 },
