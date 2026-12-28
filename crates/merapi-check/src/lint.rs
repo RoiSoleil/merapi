@@ -1,6 +1,7 @@
 use merapi_diag::{Diagnostic, MessageKey};
 use merapi_syntax::SyntaxKind;
 use merapi_syntax::ast::{self, AstNode};
+use merapi_syntax::stack::{RED_ZONE, STACK_SEGMENT};
 
 pub type LintSet = u64;
 
@@ -282,7 +283,7 @@ pub fn suppression_ranges(green: &rowan::GreenNode) -> Vec<(merapi_span::TextRan
             depth: u32,
         ) {
             if depth != 0 && depth & 0xff == 0 {
-                stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || {
+                stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, || {
                     go_inner(green, offset, parent, parent_range, out, depth)
                 });
                 return;
@@ -428,7 +429,7 @@ pub fn text_block_warnings(
         depth: u32,
     ) {
         if depth != 0 && depth & 0xff == 0 {
-            stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || {
+            stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, || {
                 walk_inner(green, offset, templates, blocks, depth)
             });
             return;

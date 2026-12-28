@@ -1,5 +1,6 @@
 use std::num::NonZeroU32;
 
+use crate::stack::{MAX_DEPTH, RED_ZONE, STACK_SEGMENT};
 use merapi_diag::MessageKey;
 use merapi_span::{TextRange, TextSize};
 
@@ -32,20 +33,15 @@ impl TokenSet {
     }
 }
 
-const RED_ZONE: usize = 128 * 1024;
-const STACK_SEGMENT: usize = 8 * 1024 * 1024;
-const MAX_SEGMENTS: usize = 64;
+const MAX_NESTING: usize = 3 * MAX_DEPTH;
 
 pub(crate) fn guarded<R>(p: &mut Parser<'_>, f: impl FnOnce(&mut Parser<'_>) -> R) -> R {
-    if stacker::remaining_stack().is_some_and(|left| left >= RED_ZONE) {
-        return f(p);
-    }
-    p.segments += 1;
-    if p.segments > MAX_SEGMENTS {
+    p.nesting += 1;
+    if p.nesting > MAX_NESTING {
         p.give_up();
     }
-    let result = stacker::grow(STACK_SEGMENT, || f(p));
-    p.segments -= 1;
+    let result = grown(|| f(p));
+    p.nesting -= 1;
     result
 }
 
@@ -202,7 +198,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) eof_reported: bool,
     pub(crate) eof_frames: Vec<EofFrame>,
     pub(crate) eof_inserted: bool,
-    segments: usize,
+    nesting: usize,
     class_nesting: u32,
     pub(crate) gave_up: bool,
     pub(crate) bare_stmt_depth: u32,
@@ -517,7 +513,7 @@ impl<'t> Parser<'t> {
             eof_reported: false,
             eof_frames,
             eof_inserted: false,
-            segments: 0,
+            nesting: 0,
             class_nesting: 0,
             gave_up: false,
             bare_stmt_depth: 0,

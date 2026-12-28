@@ -7,16 +7,26 @@ pub const MAX_LINKS: usize = if cfg!(debug_assertions) {
 };
 pub const LINKS_AT_ONCE: usize = 256;
 pub const WORKER: usize = 512 * 1024 * 1024;
+pub const RED_ZONE: usize = if cfg!(debug_assertions) || cfg!(not(target_arch = "x86_64")) {
+    256 * 1024
+} else {
+    128 * 1024
+};
+pub const STACK_SEGMENT: usize = 8 * 1024 * 1024;
 
 const COMFORTABLE: usize = if cfg!(debug_assertions) {
     112 * 1024
-} else {
+} else if cfg!(target_arch = "x86_64") {
     16 * 1024
+} else {
+    20 * 1024
 };
 const TIGHT: usize = if cfg!(debug_assertions) {
     84 * 1024
-} else {
+} else if cfg!(target_arch = "x86_64") {
     12_800
+} else {
+    16 * 1024
 };
 const MARGIN: usize = 64 * 1024 * 1024;
 const FRAMES: usize = 512 * 1024;

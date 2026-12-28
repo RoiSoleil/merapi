@@ -7,6 +7,7 @@ use crate::generics::TypeOps;
 use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{self, *};
 use merapi_syntax::ast::{self, AstNode};
+use merapi_syntax::stack::{RED_ZONE, STACK_SEGMENT};
 use merapi_syntax::{SyntaxNode, SyntaxToken};
 
 use crate::enter::{
@@ -311,7 +312,7 @@ fn green_start(green: &rowan::GreenNodeData, base: TextSize) -> TextSize {
     fn first_non_trivia(green: &rowan::GreenNodeData, offset: TextSize) -> Option<TextSize> {
         fn go(green: &rowan::GreenNodeData, offset: TextSize, depth: u32) -> Option<TextSize> {
             if depth != 0 && depth & 0xff == 0 {
-                return stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || {
+                return stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, || {
                     go_inner(green, offset, depth)
                 });
             }

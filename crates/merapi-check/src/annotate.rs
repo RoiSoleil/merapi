@@ -4,6 +4,7 @@ use merapi_span::{Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
+use merapi_syntax::stack::{RED_ZONE, STACK_SEGMENT};
 
 use crate::attr::{Attr, ClassCx, pref, start};
 use crate::enter::{FieldSource, MethodSource, ident_segments, node_span};
@@ -4546,7 +4547,7 @@ pub(crate) fn tested_type_annotations(
 pub(crate) fn green_has_annotation(g: &rowan::GreenNodeData) -> bool {
     fn go(g: &rowan::GreenNodeData, depth: u32) -> bool {
         if depth != 0 && depth & 0xff == 0 {
-            return stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || go_inner(g, depth));
+            return stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, || go_inner(g, depth));
         }
         go_inner(g, depth)
     }

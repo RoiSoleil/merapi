@@ -1360,3 +1360,19 @@ fn trees_that_are_too_deep_are_not_built() {
         .is_too_deep()
     );
 }
+
+#[test]
+fn only_the_depth_of_the_tree_limits_the_parser() {
+    use merapi_syntax::stack::MAX_DEPTH;
+    let levels = MAX_DEPTH - 10;
+    for (open, middle, close) in [("a[", "0", "]"), ("() -> ", "null", ""), ("(", "1", ")")] {
+        let nested = |n: usize| {
+            let text = format!("{}{middle}{}", open.repeat(n), close.repeat(n));
+            parse(&format!("class T {{ Object x = {text}; }}"))
+        };
+        let deepest = nested(levels);
+        assert!(!deepest.is_too_deep(), "{open}");
+        assert!(deepest.errors().is_empty(), "{open}");
+        assert!(nested(MAX_DEPTH).is_too_deep(), "{open}");
+    }
+}

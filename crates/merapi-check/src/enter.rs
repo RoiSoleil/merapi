@@ -11,6 +11,7 @@ use merapi_model::{
 use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
+use merapi_syntax::stack::{RED_ZONE, STACK_SEGMENT};
 use merapi_syntax::{SyntaxNode, SyntaxToken};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -1457,7 +1458,7 @@ pub(crate) fn type_kind_name(kind: merapi_syntax::SyntaxKind) -> &'static str {
 }
 
 pub(crate) fn guarded<R>(f: impl FnOnce() -> R) -> R {
-    stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, f)
+    stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, f)
 }
 
 fn declares_class(node: &rowan::GreenNodeData) -> bool {
@@ -9388,7 +9389,7 @@ pub(crate) fn green_token_positions(
         depth: u32,
     ) {
         if depth != 0 && depth & 0xff == 0 {
-            stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || {
+            stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, || {
                 go_inner(green, base, kind, out, depth)
             });
             return;
@@ -9493,7 +9494,7 @@ fn green_name_is(green: &rowan::GreenNodeData, name: &str) -> bool {
 fn green_text_into(green: &rowan::GreenNodeData, out: &mut String) {
     fn go(green: &rowan::GreenNodeData, out: &mut String, depth: u32) {
         if depth != 0 && depth & 0xff == 0 {
-            stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || go_inner(green, out, depth));
+            stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, || go_inner(green, out, depth));
             return;
         }
         go_inner(green, out, depth);
@@ -9574,7 +9575,7 @@ pub(crate) fn green_deprecation_flags_node(green: &rowan::GreenNodeData) -> u32 
 fn green_collect_suppressions(green: &rowan::GreenNodeData, out: &mut crate::lint::LintSet) {
     fn go(green: &rowan::GreenNodeData, out: &mut crate::lint::LintSet, depth: u32) {
         if depth != 0 && depth & 0xff == 0 {
-            stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || go_inner(green, out, depth));
+            stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, || go_inner(green, out, depth));
             return;
         }
         go_inner(green, out, depth);
@@ -9683,7 +9684,7 @@ pub(crate) fn ecj_javadoc_deprecated(decl: &SyntaxNode) -> bool {
 fn green_leading_deprecated(green: &rowan::GreenNodeData) -> Option<bool> {
     fn go(green: &rowan::GreenNodeData, depth: u32) -> Option<bool> {
         if depth != 0 && depth & 0xff == 0 {
-            return stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || go_inner(green, depth));
+            return stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, || go_inner(green, depth));
         }
         go_inner(green, depth)
     }
@@ -10533,7 +10534,7 @@ pub fn annotation_arg(a: &ast::Annotation, element: &str) -> Option<SyntaxNode> 
 pub fn last_ident(node: &SyntaxNode) -> Option<String> {
     fn walk(green: &rowan::GreenNodeData, depth: u32) -> Option<String> {
         if depth != 0 && depth & 0xff == 0 {
-            return stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || walk_inner(green, depth));
+            return stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, || walk_inner(green, depth));
         }
         walk_inner(green, depth)
     }
@@ -10566,9 +10567,7 @@ pub fn last_ident(node: &SyntaxNode) -> Option<String> {
 pub fn ident_segments(node: &SyntaxNode) -> Vec<String> {
     fn walk(green: &rowan::GreenNodeData, out: &mut Vec<String>, depth: u32) {
         if depth != 0 && depth & 0xff == 0 {
-            stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || {
-                walk_inner(green, out, depth)
-            });
+            stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, || walk_inner(green, out, depth));
             return;
         }
         walk_inner(green, out, depth);

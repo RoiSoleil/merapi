@@ -107,6 +107,26 @@ fn code_deeper_than_the_stack_of_a_thread_compiles() {
 }
 
 #[test]
+fn long_chains_of_constants_compile() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let links = 1_500;
+    let mut text = format!("class K{links} {{ static final int A = 1; }}\n");
+    for i in 0..links {
+        text += &format!("class K{i} {{ static final int A = K{}.A + 1; }}\n", i + 1);
+    }
+    std::fs::write(dir.path().join("K.java"), text).unwrap();
+    for args in [
+        &["--mode=javac", "--jobs=1", "K.java"][..],
+        &["--mode=ecj", "--jobs=1", "-21", "-cp", ".", "K.java"],
+    ] {
+        assert_eq!(merapi(&jdk, dir.path(), args), (Some(0), String::new()));
+    }
+}
+
+#[test]
 fn constants_that_need_too_many_others_are_refused_like_javac() {
     let Some(jdk) = jdk::latest() else {
         return;
