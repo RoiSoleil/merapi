@@ -3777,6 +3777,54 @@ pub const ECJ_LIMIT_SYNTHETIC_PARAMETERS: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const LIMIT_CODE: MessageKey = MessageKey {
+    code: "M4154",
+    merapi: "code too large (the limit is 65535 bytes)",
+    javac: "code too large",
+    ecj: "code too large",
+    raw: "compiler.err.limit.code",
+};
+
+pub const LIMIT_LOCALS: MessageKey = MessageKey {
+    code: "M4155",
+    merapi: "too many local variables (the limit is 65535 words)",
+    javac: "too many local variables",
+    ecj: "too many local variables",
+    raw: "compiler.err.limit.locals",
+};
+
+pub const LIMIT_STACK: MessageKey = MessageKey {
+    code: "M4156",
+    merapi: "code requires too much stack (the limit is 65535 words)",
+    javac: "code requires too much stack",
+    ecj: "code requires too much stack",
+    raw: "compiler.err.limit.stack",
+};
+
+pub const LIMIT_POOL: MessageKey = MessageKey {
+    code: "M4157",
+    merapi: "too many constants (the limit is 65535)",
+    javac: "too many constants",
+    ecj: "too many constants",
+    raw: "compiler.err.limit.pool",
+};
+
+pub const LIMIT_STRING: MessageKey = MessageKey {
+    code: "M4158",
+    merapi: "constant string too long (the limit is 65534 characters)",
+    javac: "constant string too long",
+    ecj: "constant string too long",
+    raw: "compiler.err.limit.string",
+};
+
+pub const LIMIT_STRING_OVERFLOW: MessageKey = MessageKey {
+    code: "M4159",
+    merapi: "the string \"{0}...\" needs more than 65535 bytes in the constant pool",
+    javac: "UTF8 representation for string \"{0}...\" is too long for the constant pool",
+    ecj: "UTF8 representation for string \"{0}...\" is too long for the constant pool",
+    raw: "compiler.err.limit.string.overflow",
+};
+
 pub const LIMIT_DIMENSIONS: MessageKey = MessageKey {
     code: "M2699",
     merapi: "array type has too many dimensions (the limit is 255)",

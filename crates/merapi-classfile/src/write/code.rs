@@ -174,6 +174,7 @@ pub struct CodeBuilder {
     pub max_stack: Option<u16>,
     pub max_locals: Option<u16>,
     pub min_locals: u16,
+    pub too_many_locals: bool,
     pub handlers: Vec<Handler>,
     pub attributes: Vec<CodeAttr>,
     pub compress_catch_table: bool,
@@ -1043,6 +1044,9 @@ impl CodeBuilder {
         scratch: &mut CodeScratch,
     ) -> Result<(), WriteError> {
         let lay = self.layout(scratch)?;
+        if self.too_many_locals {
+            return Err(WriteError::TooMany("local slots"));
+        }
         out.reserve(lay.len as usize + 32);
         let header = out.len();
         out.u2(0);

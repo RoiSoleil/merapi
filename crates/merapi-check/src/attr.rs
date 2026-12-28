@@ -4509,7 +4509,8 @@ pub fn attribute_with<'a>(
                     if let Some(init) = &init
                         && is_static
                         && constant.is_some()
-                        && green_has_ident(&init.syntax().green())
+                        && (green_has_ident(&init.syntax().green())
+                            || constant.as_ref().is_some_and(Const::is_too_long))
                     {
                         let mut attr = Attr::new(&cx, is_static);
                         attr.in_ctor = true;

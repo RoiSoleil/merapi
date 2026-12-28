@@ -13,6 +13,7 @@ use merapi_span::{SourceFile, Symbol, TextSize};
 use rustc_hash::FxHashMap;
 
 use crate::CodegenOptions;
+use crate::Limit;
 use crate::bsm::{Bsms, Loadable};
 use crate::state::{State, VT};
 
@@ -275,6 +276,7 @@ pub struct MethodGen<'a, 'u> {
     handlers: Vec<HandlerEntry>,
     max_reg: u16,
     pub internal_error: Option<&'static str>,
+    pub limits: Vec<(TextSize, Limit)>,
     pub probe: Option<crate::Probe>,
     switch_exprs: Vec<SwitchExprCx>,
     guarded: bool,
@@ -592,7 +594,7 @@ fn is_wide(ty: &Type) -> bool {
 }
 
 #[inline]
-fn width(ty: &Type) -> u16 {
+pub(crate) fn width(ty: &Type) -> u16 {
     if is_wide(ty) { 2 } else { 1 }
 }
 
@@ -978,6 +980,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             handlers: Vec::new(),
             max_reg: 0,
             internal_error: None,
+            limits: Vec::new(),
             probe,
             switch_exprs: Vec::new(),
             guarded: false,
@@ -1101,12 +1104,39 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .map(|(_, slot, ty)| (*slot, ty.clone()))
     }
 
+    fn reserve_slots(&mut self, width: u16) -> u16 {
+        if self.next_reg > u16::MAX - width {
+            self.code.too_many_locals = true;
+            self.next_reg = u16::MAX - width;
+        }
+        let slot = self.next_reg;
+        self.next_reg += width;
+        self.max_reg = self.max_reg.max(self.next_reg);
+        slot
+    }
+
+    fn check_dimensions(&mut self, pos: TextSize, ty: &Type) {
+        if merapi_check::array_dims(ty) > 255 {
+            self.limits.push((pos, Limit::Dimensions));
+        }
+    }
+
+    pub(super) fn check_string(&mut self, pos: TextSize, constant: &Const) {
+        if constant.is_too_long() && !self.opts.ecj {
+            self.limits.push((pos, Limit::String));
+        }
+    }
+
+    fn check_string_expr(&mut self, e: &Expr) {
+        if let Some(c) = e.constant.as_ref().filter(|c| c.is_too_long()) {
+            self.check_string(crate::string_pos(self.source.text(), e), c);
+        }
+    }
+
     fn alloc_slot(&mut self, ty: &Type) -> u16 {
         self.resolve_pending();
-        let slot = self.next_reg;
         let w = width(ty);
-        self.next_reg += w;
-        self.max_reg = self.max_reg.max(self.next_reg);
+        let slot = self.reserve_slots(w);
         let needed = self.next_reg as usize;
         if self.lvar.len() < needed {
             self.lvar.resize(needed, None);
@@ -1212,16 +1242,20 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     fn declare(&mut self, id: LocalId, defined: bool) -> u16 {
         self.resolve_pending();
         let model = self.model;
-        let Some(table) = self.tables.last_mut() else {
+        let Some(table) = self.tables.last() else {
             return 0;
         };
         let var = &table.vars[id.index()];
         let table_seq = table.seq;
-        let slot = self.next_reg;
-        table.slots[id.index()] = Some(slot);
         let w = width(&var.ty);
-        self.next_reg += w;
-        self.max_reg = self.max_reg.max(self.next_reg);
+        let slot = self.reserve_slots(w);
+        if let Some(table) = self.tables.last_mut() {
+            table.slots[id.index()] = Some(slot);
+        }
+        let bound = matches!(var.kind, VarKind::Binding | VarKind::PreservedBinding);
+        if !bound && !matches!(var.kind, VarKind::Param) {
+            self.check_dimensions(var.pos, &var.ty);
+        }
         let needed = self.next_reg as usize;
         if self.lvar.len() < needed {
             self.lvar.resize(needed, None);
@@ -2042,6 +2076,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         match &s.kind {
             StmtKind::Expr(e) => self.gen_discard(e),
             StmtKind::Local { local, init } => {
+                if let Some(init) = init {
+                    self.check_string_expr(init);
+                }
                 if !self.opts.vars
                     && let Some(init) = init
                     && init.constant.is_some()
@@ -2049,10 +2086,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 {
                     return;
                 }
+                let before = self.limits.len();
                 let slot = self.declare(*local, false);
+                let too_deep = self.limits.len() > before;
                 if let Some(init) = init {
                     self.gen_expr(init);
                     self.store_local_id(slot, *local);
+                }
+                if too_deep {
+                    self.limits[before..].rotate_left(1);
                 }
             }
             StmtKind::Block(b) => self.gen_block(b),
@@ -2657,7 +2699,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.push_split_string(units)
             }
             Const::String(units) => {
-                let i = self.pool.string_constant(units, !self.opts.ecj);
+                let i = self.pool.string_utf16(units);
                 let _ = ty;
                 let vt = VT::Ref(self.string_symbol());
                 self.emit(
@@ -3116,6 +3158,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if let Some(c) = &e.constant {
             if self.is_alive() {
                 self.refs.visit(self.pool, e, &mut self.const_refs);
+                self.check_string_expr(e);
             }
             self.push_const(c, &e.ty);
             if !e.annos.is_empty() {
@@ -3130,6 +3173,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.internal_error = Some("an erroneous expression reached code generation");
             }
             ExprKind::ClassLit(ty) => {
+                self.check_dimensions(e.pos, ty);
                 let class_vt = VT::Ref(self.class_symbol());
                 match ty {
                     Type::Primitive(p) => {
@@ -3251,6 +3295,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.gen_expr(receiver);
                 if let Some(c) = inline {
                     self.null_check_consuming(receiver.pos);
+                    self.check_string(e.pos, c);
                     self.push_const(c, &e.ty);
                     self.record_annos_here(e);
                     return;
@@ -3354,6 +3399,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.mark_initialized(&VT::Uninit(label), vt);
             }
             ExprKind::NewArray { dims } => {
+                self.check_dimensions(e.pos, &e.ty);
                 self.record_annos_here(e);
                 for d in dims {
                     self.gen_expr(d);
@@ -3378,6 +3424,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
             }
             ExprKind::ArrayLiteral { elements } => {
+                self.check_dimensions(e.pos, &e.ty);
                 self.record_annos_here(e);
                 let component = match &e.ty {
                     Type::Array(c) => (**c).clone(),
@@ -3450,6 +3497,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.op(Opcode::Iconst1, 0, Some(VT::Int));
             }
             ExprKind::InstanceOf { expr, test } => {
+                self.check_dimensions(e.pos, test);
                 self.gen_expr(expr);
                 self.record_annos_here(e);
                 let c = self.class_ref(test);
@@ -3479,6 +3527,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::PatternTest { .. } => {}
             ExprKind::CheckCast(inner) => {
+                self.check_dimensions(e.pos, &e.ty);
                 let at = self.code.new_label();
                 self.record_annos(e, at);
                 let before = self.code_annos.len();
@@ -3546,6 +3595,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     if let ExprKind::StaticField { .. } = &then.kind
                         && let Some(c) = &then.constant
                     {
+                        self.check_string(e.pos, c);
                         self.push_const(c, &then.ty);
                         if !then.annos.is_empty() {
                             let at = self.here();

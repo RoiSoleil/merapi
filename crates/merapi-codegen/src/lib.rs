@@ -13,7 +13,9 @@ use merapi_classfile::write::{
 };
 use merapi_classfile::{InnerClass, ModuleRequire};
 use merapi_model::{Flags, Model, Type};
-use merapi_span::{SourceFile, TextSize};
+use merapi_span::{SourceFile, Symbol, TextSize};
+
+pub use merapi_classfile::write::WriteError as ClassError;
 
 use crate::method::{MethodGen, PendingCode, ResolveCache, SynthRefs};
 
@@ -347,8 +349,41 @@ pub fn generate(
     unit: &ClassUnit,
     source: &SourceFile,
     opts: &CodegenOptions,
-) -> Result<Vec<u8>, WriteError> {
+) -> Result<Vec<u8>, Failure> {
     generate_class(types, unit, source, opts, &mut None)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit {
+    Code,
+    Locals,
+    Stack,
+    Parameters(Symbol),
+    Dimensions,
+    String,
+    Pool,
+}
+
+#[derive(Debug)]
+pub enum Failure {
+    Write(WriteError),
+    Limits(Vec<(TextSize, Limit)>),
+    LongString(String),
+}
+
+impl From<WriteError> for Failure {
+    fn from(error: WriteError) -> Failure {
+        Failure::Write(error)
+    }
+}
+
+fn exceeding_parameter(m: &MethodUnit) -> Option<Symbol> {
+    let mut words = usize::from(!m.flags.contains(Flags::STATIC));
+    let exceeding = m.params.iter().map(|p| &m.locals[p.index()]).find(|p| {
+        words += usize::from(method::width(&p.ty));
+        words > 255
+    })?;
+    Some(exceeding.name)
 }
 
 fn generate_class(
@@ -357,10 +392,10 @@ fn generate_class(
     source: &SourceFile,
     opts: &CodegenOptions,
     enclosing: &mut Option<Probe>,
-) -> Result<Vec<u8>, WriteError> {
+) -> Result<Vec<u8>, Failure> {
     let model = types.model;
     if let Some(module) = &unit.module {
-        return generate_module(model, unit, module, opts);
+        return Ok(generate_module(model, unit, module, opts)?);
     }
     let super_name = unit.superclass.map(|s| model.class_name(s));
     let mut class_flags = unit.flags;
@@ -415,8 +450,33 @@ fn generate_class(
     let mut synth_refs = SynthRefs::default();
     let mut resolve_cache = RESOLVE_CACHE.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
     resolve_cache.clear();
+    let mut limits: Vec<(usize, TextSize, Limit)> = Vec::new();
+    if !opts.ecj {
+        let mut values = unit.constant_inits.iter().map(|(_, value)| value);
+        let long = |value: &&merapi_check::ir::Expr| {
+            value.constant.as_ref().is_some_and(Const::is_too_long)
+        };
+        if let Some(value) = values.find(long) {
+            limits.push((0, string_pos(source.text(), value), Limit::String));
+        }
+    }
     for mi in gen_order(unit, opts.javac) {
         let m = &unit.methods[mi];
+        let lambda = m.flags.contains(Flags::SYNTHETIC) && m.name.as_str().starts_with("lambda$");
+        if lambda {
+            let mut types = m.params.iter().map(|p| &m.locals[p.index()].ty);
+            let deep = |t: &Type| merapi_check::array_dims(t) > 255;
+            if deep(&m.ret) || types.any(deep) {
+                limits.push((mi, unit.decl_pos, Limit::Dimensions));
+            }
+        }
+        if (lambda || matches!(m.kind, MethodKind::Constructor { .. }))
+            && m.params.len() > 126
+            && let Some(name) = exceeding_parameter(m)
+        {
+            limits.push((mi, method_pos(unit, mi), Limit::Parameters(name)));
+            continue;
+        }
         let is_static = m.flags.contains(Flags::STATIC);
         let code = match &m.body {
             Some(body) => {
@@ -500,8 +560,9 @@ fn generate_class(
                     g.gen_return_if_alive(body.end);
                 }
                 if let Some(what) = g.internal_error {
-                    return Err(WriteError::Internal(what));
+                    return Err(WriteError::Internal(what).into());
                 }
+                limits.extend(g.limits.drain(..).map(|(pos, limit)| (mi, pos, limit)));
                 member_refs = std::mem::take(&mut g.member_refs);
                 *enclosing = g.probe.take();
                 const_refs = std::mem::take(&mut g.const_refs);
@@ -551,8 +612,10 @@ fn generate_class(
             .unwrap_or(unit.start_pos);
         g.gen_return_if_alive(end);
         if let Some(what) = g.internal_error {
-            return Err(WriteError::Internal(what));
+            return Err(WriteError::Internal(what).into());
         }
+        let last = unit.methods.len();
+        limits.extend(g.limits.drain(..).map(|(pos, limit)| (last, pos, limit)));
         *enclosing = g.probe.take();
         bsms = std::mem::take(&mut g.bsms);
         clinit_code = Some(g.finish().0);
@@ -564,6 +627,7 @@ fn generate_class(
         .map(|c| c.map(|c| c.resolve(&mut cb.pool, model, &mut resolve_cache)))
         .collect();
     let clinit_code = clinit_code.map(|c| c.resolve(&mut cb.pool, model, &mut resolve_cache));
+    let full = cb.pool.overflowed();
     cb.this_class = cb.pool.class(unit.name.as_str());
     cb.super_class = super_name.map_or(0, |s| cb.pool.class(s.as_str()));
     for &i in &unit.interfaces {
@@ -588,7 +652,7 @@ fn generate_class(
             (Const::Long(v), _) => cb.pool.long(*v),
             (Const::Float(v), _) => cb.pool.float(*v),
             (Const::Double(v), _) => cb.pool.double(*v),
-            (Const::String(s), _) => cb.pool.string_constant(s, !opts.ecj),
+            (Const::String(s), _) => cb.pool.string_utf16(s),
         });
         let fb = cb.add_field(
             access(f.flags, 0x58DF),
@@ -850,7 +914,25 @@ fn generate_class(
     } else {
         Vec::new()
     };
-    let w = cb.begin_javac_order(generated)?;
+    let begun = cb.begin_javac_order(generated);
+    for (mi, error) in cb.limits.drain(..) {
+        let limit = match error {
+            WriteError::CodeTooLarge => Limit::Code,
+            WriteError::TooMany("local slots") => Limit::Locals,
+            _ => Limit::Stack,
+        };
+        limits.push((mi, method_pos(unit, mi), limit));
+    }
+    if !limits.is_empty() {
+        return Err(Failure::Limits(reported(unit, limits, full)));
+    }
+    let w = match begun {
+        Err(WriteError::BadConstant(index)) if cb.pool.is_method(index) => {
+            return Err(Failure::Limits(Vec::new()));
+        }
+        Err(error) => return Err(write_failure(&cb, error)),
+        Ok(w) => w,
+    };
     let (inner, entered) = inner_classes(model, unit, &mut cb.pool, w.class_references(), identity);
     if let Some(probe) = enclosing.as_mut()
         && probe.found.is_none()
@@ -871,7 +953,116 @@ fn generate_class(
     }
     let result = cb.finish_javac_order(w, &extra);
     RESOLVE_CACHE.with(|cell| *cell.borrow_mut() = resolve_cache);
-    result
+    result.map_err(|error| write_failure(&cb, error))
+}
+
+fn string_pos(source: &str, e: &merapi_check::ir::Expr) -> TextSize {
+    let plus = usize::from(e.pos);
+    TextSize::from(folded_start(source, plus).unwrap_or(plus) as u32)
+}
+
+fn folded_start(source: &str, plus: usize) -> Option<usize> {
+    let left_literal = |at: usize| literal_start(source.get(..at)?.trim_end());
+    let plus_before = |at: usize| {
+        let left = source.get(..at)?.trim_end().strip_suffix('+')?;
+        (!left.ends_with('+')).then_some(left.len())
+    };
+    let right = source.get(plus..)?.strip_prefix('+')?.trim_start();
+    let mut first = left_literal(plus)?;
+    if !right.starts_with('"') {
+        left_literal(plus_before(first)?)?;
+        return Some(source.len() - right.len());
+    }
+    while let Some(start) = plus_before(first).and_then(left_literal) {
+        first = start;
+    }
+    Some(first)
+}
+
+fn literal_start(text: &str) -> Option<usize> {
+    let quote = match text.ends_with("\"\"\"") {
+        true => "\"\"\"",
+        false => "\"",
+    };
+    let mut rest = text.strip_suffix(quote)?;
+    loop {
+        rest = &rest[..rest.rfind(quote)?];
+        let escapes = rest.len() - rest.trim_end_matches('\\').len();
+        if escapes % 2 == 0 {
+            return Some(rest.len());
+        }
+    }
+}
+
+fn write_failure(cb: &ClassBuilder, error: WriteError) -> Failure {
+    match cb.pool.too_long_utf8() {
+        Some(bytes) if error == WriteError::ConstantTooLong => {
+            Failure::LongString(string_start(bytes))
+        }
+        _ => Failure::Write(error),
+    }
+}
+
+fn string_start(bytes: &[u8]) -> String {
+    let mut units = Vec::with_capacity(20);
+    let mut rest = bytes;
+    while units.len() < 20
+        && let Some((&first, tail)) = rest.split_first()
+    {
+        let extra = match first {
+            0xE0.. => 2,
+            0xC0.. => 1,
+            _ => 0,
+        };
+        let mask = [0x7F, 0x1F, 0x0F][extra];
+        let continued = tail.iter().take(extra);
+        let unit = continued.fold(u16::from(first & mask), |unit, b| {
+            unit << 6 | u16::from(b & 0x3F)
+        });
+        match unit {
+            0 => units.extend([0xFFFD; 2]),
+            0xD800..=0xDFFF => units.push(0xFFFD),
+            _ => units.push(unit),
+        }
+        rest = tail.get(extra..).unwrap_or_default();
+    }
+    units.truncate(20);
+    String::from_utf16_lossy(&units)
+}
+
+fn reported(
+    unit: &ClassUnit,
+    mut limits: Vec<(usize, TextSize, Limit)>,
+    full: bool,
+) -> Vec<(TextSize, Limit)> {
+    limits.sort_by_key(|(mi, ..)| *mi);
+    if full {
+        limits.push((usize::MAX, unit.decl_pos, Limit::Pool));
+    }
+    let mut found: Vec<(TextSize, Limit)> = Vec::with_capacity(limits.len());
+    for (_, pos, limit) in limits {
+        let known = found.iter().any(|(at, _)| *at == pos);
+        if !known && (limit != Limit::String || found.is_empty()) {
+            found.push((pos, limit));
+        }
+    }
+    found
+}
+
+fn method_pos(unit: &ClassUnit, index: usize) -> TextSize {
+    let Some(m) = unit.methods.get(index) else {
+        let first = unit.initializers.iter().find(|i| i.is_static());
+        return match first {
+            Some(Initializer::Field { pos, .. } | Initializer::Block { pos, .. }) => *pos,
+            None => unit.decl_pos,
+        };
+    };
+    let implicit = matches!(m.kind, MethodKind::Constructor { implicit: true, .. });
+    if implicit || m.flags.contains(Flags::SYNTHETIC) {
+        unit.decl_pos
+    } else {
+        m.pos
+    }
 }
 
 fn loadable_descriptors(model: &Model, unit: &ClassUnit) -> Vec<String> {

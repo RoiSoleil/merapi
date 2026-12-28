@@ -47,10 +47,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     pub(super) fn alloc_temp(&mut self, ty: &Type) -> u16 {
         self.resolve_pending();
-        let slot = self.next_reg;
         let w = width(ty);
-        self.next_reg += w;
-        self.max_reg = self.max_reg.max(self.next_reg);
+        let slot = self.reserve_slots(w);
         let needed = self.next_reg as usize;
         if self.lvar.len() < needed {
             self.lvar.resize(needed, None);
@@ -979,6 +977,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if hashes.is_empty() {
             self.op(Opcode::Pop, 1, None);
         } else {
+            for (units, _) in &positions {
+                if units.len() >= 0xFFFF {
+                    self.check_string(sw.pos, &Const::String(units.clone().into()));
+                }
+            }
             self.gen_hash_switch(s, tmp, &positions, &hashes);
         }
         Some(tmp)

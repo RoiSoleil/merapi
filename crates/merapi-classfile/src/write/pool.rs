@@ -289,7 +289,7 @@ pub struct ConstantPoolBuilder {
     member_slots: Vec<Option<(u16, u8)>>,
     desc_slots: Vec<Option<(u16, u8)>>,
     overflow: bool,
-    too_long: bool,
+    too_long: Option<Box<[u8]>>,
 }
 
 impl Default for ConstantPoolBuilder {
@@ -320,7 +320,7 @@ impl ConstantPoolBuilder {
             member_slots: Vec::new(),
             desc_slots: Vec::new(),
             overflow: false,
-            too_long: false,
+            too_long: None,
         }
     }
 
@@ -339,14 +339,21 @@ impl ConstantPoolBuilder {
         self.overflow
     }
 
-    pub fn string_constant(&mut self, units: &[u16], javac: bool) -> u16 {
-        self.too_long |= javac && units.len() >= 0xFFFF;
-        self.string_utf16(units)
+    #[inline]
+    pub fn has_too_long_utf8(&self) -> bool {
+        self.too_long.is_some()
+    }
+
+    pub fn is_method(&self, index: u16) -> bool {
+        matches!(
+            self.get(index),
+            Some(PoolEntry::Methodref(..) | PoolEntry::InterfaceMethodref(..))
+        )
     }
 
     #[inline]
-    pub fn has_too_long_utf8(&self) -> bool {
-        self.too_long
+    pub fn too_long_utf8(&self) -> Option<&[u8]> {
+        self.too_long.as_deref()
     }
 
     #[inline]
@@ -358,7 +365,7 @@ impl ConstantPoolBuilder {
         if let PoolEntry::Utf8(b) = &entry
             && b.len() > 0xFFFF
         {
-            self.too_long = true;
+            self.too_long.get_or_insert_with(|| b[..].into());
             return 0;
         }
         let size = if entry.is_wide() { 2 } else { 1 };
@@ -387,7 +394,7 @@ impl ConstantPoolBuilder {
         if let PoolEntry::Utf8(b) = &entry
             && b.len() > 0xFFFF
         {
-            self.too_long = true;
+            self.too_long.get_or_insert_with(|| b[..].into());
             return 0;
         }
         let size = if entry.is_wide() { 2 } else { 1 };

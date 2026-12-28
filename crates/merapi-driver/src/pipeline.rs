@@ -3768,7 +3768,10 @@ fn attempt(
             .with_max_len(LARGEST_BLOCK)
             .map(|unit| {
                 let source = sources.get(unit.file);
-                let bytes = merapi_codegen::generate(&types, unit, &source, &opts);
+                let bytes =
+                    merapi_codegen::generate(&types, unit, &source, &opts).map_err(|failure| {
+                        crate::generation::errors(unit, failure, options.ecj.is_some())
+                    });
                 let path = match &output_dir {
                     Some(dir) => match output_modules.get(&unit.file) {
                         Some(module) => dir.join(module).join(format!("{}.class", unit.name)),
@@ -3795,6 +3798,9 @@ fn attempt(
                 (unit.name, path, written)
             })
             .collect();
+        if options.ecj.is_none() && results.iter().any(|(_, _, result)| result.is_err()) {
+            results = crate::generation::stop_at_errors(&model, &todo, results, !no_output);
+        }
         let mut reported: FxHashMap<usize, Vec<Diagnostic>> = FxHashMap::default();
         if let Some(outputs) = &intercepted {
             let (held, classes): (Vec<usize>, Vec<_>) = results
@@ -3876,9 +3882,7 @@ fn attempt(
                 Ok(Err(e)) => reporter.emit(&[Diagnostic::error(messages::CANT_WRITE)
                     .arg(merapi_diag::display_path(&path))
                     .arg(e.to_string())]),
-                Err(e) => reporter.emit(&[Diagnostic::error(messages::CODEGEN_FAILED)
-                    .arg(name.as_str().replace('/', "."))
-                    .arg(e.to_string())]),
+                Err(errors) => reporter.emit(&errors),
             }
         }
         reporter.times.mark("generate");

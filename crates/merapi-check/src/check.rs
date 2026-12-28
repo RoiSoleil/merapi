@@ -1106,32 +1106,61 @@ impl<'a> ClassCx<'a> {
     }
 
     pub fn dimension_limits(&self) -> Vec<Diagnostic> {
-        let mut out = Vec::new();
-        let mut report = |pos: TextSize| {
-            out.push(
-                Diagnostic::error(messages::LIMIT_DIMENSIONS)
-                    .at(Span::new(self.file, TextRange::empty(pos))),
-            );
-        };
+        let mut found: Vec<TextSize> = Vec::new();
         for (i, f) in self.info.fields.iter().enumerate() {
-            if array_dims(&f.ty) > 255
-                && let Some(pos) = self.field_pos(i)
-            {
-                report(pos);
+            if array_dims(&f.ty) > 255 {
+                found.extend(self.field_pos(i).or_else(|| self.component_pos(i)));
             }
         }
         for (i, m) in self.info.methods.iter().enumerate() {
-            let Some(pos) = self.method_pos(i) else {
-                continue;
-            };
             let erased = |t: &Type| t.erasure(self.model);
-            if array_dims(&erased(&m.ret)) > 255
-                || m.params.iter().any(|p| array_dims(&erased(p)) > 255)
+            if array_dims(&erased(&m.ret)) <= 255
+                && m.params.iter().all(|p| array_dims(&erased(p)) <= 255)
             {
-                report(pos);
+                continue;
+            }
+            let implicit = matches!(
+                self.header.methods.get(i),
+                Some(MethodSource::RecordCanonical | MethodSource::RecordAccessor { .. })
+            );
+            found.extend(match self.method_pos(i) {
+                None if implicit && !self.syms.ecj => Some(self.class_pos()),
+                pos => pos,
+            });
+            if !self.syms.ecj {
+                found.extend(self.deep_parameters(i, m));
             }
         }
-        out
+        let mut known = rustc_hash::FxHashSet::default();
+        found.retain(|pos| known.insert(*pos));
+        let error = |pos| {
+            Diagnostic::error(messages::LIMIT_DIMENSIONS)
+                .at(Span::new(self.file, TextRange::empty(pos)))
+        };
+        found.into_iter().map(error).collect()
+    }
+
+    fn component_pos(&self, index: usize) -> Option<TextSize> {
+        let node = self.sources.class_node(self.index)?;
+        let header = ast::RecordDecl::cast(node)?.header()?;
+        let name = header.components().nth(index)?.name()?;
+        (!self.syms.ecj).then(|| name.text_range().start())
+    }
+
+    fn deep_parameters(&self, index: usize, m: &merapi_model::MethodInfo) -> Vec<TextSize> {
+        let member = match self.header.methods.get(index) {
+            Some(MethodSource::Declared { member }) => self.members().get(*member),
+            _ => None,
+        };
+        let parameters = match member {
+            Some(ast::Member::MethodDecl(d)) if d.body().is_some() => d.parameters(),
+            Some(ast::Member::ConstructorDecl(d)) => d.parameters(),
+            _ => None,
+        };
+        let listed = parameters.iter().flat_map(|list| list.params());
+        let deep = listed.zip(&m.params).filter(|(_, ty)| array_dims(ty) > 255);
+        deep.filter_map(|(p, _)| Some(p.name()?.text_range().start()))
+            .collect()
     }
 
     pub fn parameter_limits(&self) -> Vec<Diagnostic> {
@@ -4435,7 +4464,7 @@ impl SuperThisChecker {
     }
 }
 
-pub(crate) fn array_dims(t: &Type) -> usize {
+pub fn array_dims(t: &Type) -> usize {
     let mut n = 0;
     let mut t = t;
     while let Type::Array(c) = t {

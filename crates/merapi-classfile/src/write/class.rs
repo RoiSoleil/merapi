@@ -67,6 +67,7 @@ pub struct ClassBuilder {
     pub fields: Vec<FieldBuilder>,
     pub methods: Vec<MethodBuilder>,
     pub attributes: Vec<Attr>,
+    pub limits: Vec<(usize, WriteError)>,
 }
 
 impl ClassBuilder {
@@ -90,6 +91,7 @@ impl ClassBuilder {
             fields: Vec::new(),
             methods: Vec::new(),
             attributes: Vec::new(),
+            limits: Vec::new(),
         }
     }
 
@@ -105,6 +107,7 @@ impl ClassBuilder {
             fields: Vec::new(),
             methods: Vec::new(),
             attributes: Vec::new(),
+            limits: Vec::new(),
         }
     }
 
@@ -259,16 +262,16 @@ impl ClassBuilder {
         body.cp(pool, self.super_class, RefKind::Plain);
         put_u2_list(body, pool, &self.interfaces, "interfaces", RefKind::Plain)?;
         body.touch(pool, 0, RefKind::Marker);
-        body.len_u2(self.fields.len(), "fields")?;
+        body.u2(self.fields.len() as u16);
         for f in &self.fields {
             body.u2(f.access_flags);
             body.cp(pool, f.name, RefKind::Plain);
             body.cp(pool, f.descriptor, RefKind::Descriptor);
             put_attributes(body, &f.attributes, pool, None, scratch)?;
         }
-        body.len_u2(self.methods.len(), "methods")?;
+        body.u2(self.methods.len() as u16);
         let mut desc_buf = Vec::new();
-        for m in &self.methods {
+        for (index, m) in self.methods.iter().enumerate() {
             body.u2(m.access_flags);
             body.cp(pool, m.name, RefKind::Plain);
             body.cp(pool, m.descriptor, RefKind::Descriptor);
@@ -283,9 +286,20 @@ impl ClassBuilder {
                 is_init,
                 descriptor: std::borrow::Cow::Borrowed(&desc_buf),
             };
-            put_attributes(body, &m.attributes, pool, Some(&ctx), scratch)?;
+            match put_attributes(body, &m.attributes, pool, Some(&ctx), scratch) {
+                Err(
+                    error @ (WriteError::CodeTooLarge
+                    | WriteError::TooMany("local slots" | "stack slots")),
+                ) => self.limits.push((index, error)),
+                other => other?,
+            }
         }
-        Ok(())
+        match self.limits.first() {
+            Some((_, error)) => Err(*error),
+            None if self.fields.len() > 0xFFFF => Err(WriteError::TooMany("fields")),
+            None if self.methods.len() > 0xFFFF => Err(WriteError::TooMany("methods")),
+            None => Ok(()),
+        }
     }
 }
 

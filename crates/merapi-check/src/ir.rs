@@ -49,6 +49,10 @@ pub enum Const {
 }
 
 impl Const {
+    pub fn is_too_long(&self) -> bool {
+        matches!(self, Const::String(units) if units.len() >= 0xFFFF)
+    }
+
     pub fn same_value(&self, other: &Const) -> bool {
         match (self, other) {
             (Const::Float(a), Const::Float(b)) => {

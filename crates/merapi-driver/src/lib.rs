@@ -4,6 +4,7 @@ pub mod daemon;
 mod ecj;
 pub mod encoding;
 pub mod env;
+mod generation;
 mod headers;
 mod legacy;
 mod lints;

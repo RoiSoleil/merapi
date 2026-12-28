@@ -171,6 +171,8 @@ In `javac` mode:
 - `abstract class I { public abstract void m() throws Exception; }`, `interface J { default void m() { } }`, `interface K { void m() throws Exception; }`, `abstract class S extends I implements J, K { void t() { m(); } }`: "unreported exception", in both orders of the interfaces. `javac` accepts it, and Merapi accepts it without `K`.
 - Some class files differ without effect on the run: an unused `MethodRef` constant, shorter stack frames, a `try` with empty bodies, an unused `$SwitchMap$` class with JDK 17, the owner of a method of a parent interface. In the 168 projects measured first on 2026-12-27 with `cf6c2fd82`, 6 of 20487 class files differed.
 
+- A constructor with more than 255 words of parameters, `this` and the captured variables included, is refused with "too many parameters": a local class that captures 254 variables in an instance method, or an enum constructor with 253 parameters. `Gen.genMethod` does not count these synthetic parameters, so `javac` writes a class that the JVM rejects.
+
 In `ecj` mode, another method than ECJ, without an error, when the call has explicit type arguments:
 
 - `X.<Integer>m(1)` with `static void m(Number n)` and `static <A> void m(A a)`: Merapi calls the generic method, ECJ the other one.
