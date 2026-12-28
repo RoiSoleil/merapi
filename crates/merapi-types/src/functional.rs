@@ -541,16 +541,16 @@ impl Types<'_> {
     }
 
     pub fn overrides_object_method(&self, origin: ClassId, m: MethodId) -> bool {
-        let Some(info) = self.model.method(m) else {
-            return false;
-        };
-        let Ok(object_methods) = self
+        self.overridden_object_method(origin, m).is_some()
+    }
+
+    pub fn overridden_object_method(&self, origin: ClassId, m: MethodId) -> Option<MethodId> {
+        let info = self.model.method(m)?;
+        let object_methods = self
             .model
             .declared_methods(self.syms.object, info.name.as_str())
-        else {
-            return false;
-        };
-        object_methods.into_iter().any(|om| {
+            .ok()?;
+        object_methods.into_iter().find(|&om| {
             self.method_flags(om).contains(Flags::PUBLIC) && self.overrides(m, om, origin, true)
         })
     }

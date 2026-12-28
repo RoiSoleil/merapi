@@ -4432,6 +4432,22 @@ impl Types<'_> {
         (scopes, classes)
     }
 
+    pub fn redeclared_object_method(&self, site: ClassId, method: MethodId) -> Option<MethodId> {
+        let name = self.model.method(method)?.name;
+        let (scopes, _) = self.lookup_scopes(&self.declared_type(site));
+        let redeclared = |class| {
+            let declared = self.model.declared_methods(class, name.as_str()).ok()?;
+            declared
+                .into_iter()
+                .find(|&m| m != method && self.overridden_object_method(class, m) == Some(method))
+        };
+        let mut found = scopes.into_iter().filter_map(redeclared);
+        let first = found.next()?;
+        found
+            .all(|m| self.is_subclass(first.class, m.class))
+            .then_some(first)
+    }
+
     fn is_abstract(&self, m: MethodId) -> bool {
         self.method_flags(m).contains(Flags::ABSTRACT)
     }

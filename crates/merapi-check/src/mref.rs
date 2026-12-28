@@ -48,6 +48,7 @@ pub(crate) enum Kind {
 
 pub(crate) const LEGACY_MREF_LAMBDA_BEFORE: u32 = 24;
 const UNCAST_RECEIVER_SINCE: u32 = 28;
+const DESERIALIZED_OBJECT_METHODS_SINCE: u32 = 27;
 
 #[derive(Clone)]
 pub(crate) struct Lookup {
@@ -3868,7 +3869,54 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn needs_conversion(&self, lookup: &Lookup, desc: &MethodType) -> bool {
+    fn resolve_object_method(&self, lookup: &mut Lookup) -> Option<ClassId> {
+        let types = self.types().mt?;
+        let method = lookup.method?;
+        if !matches!(lookup.kind, Kind::Bound | Kind::Unbound) {
+            return None;
+        }
+        let method = Some(method)
+            .filter(|m| self.syms().ecj && self.types().is_interface(m.class))
+            .and_then(|m| types.overridden_object_method(m.class, m))
+            .unwrap_or(method);
+        lookup.method = Some(method);
+        if method.class != self.syms().object
+            || self.cx.sources.options.javac < crate::expr::INTERFACE_OBJECT_METHODS_SINCE
+            || self.intersection_site(&lookup.site)
+            || !self
+                .model()
+                .method(method)
+                .is_some_and(|m| m.flags.contains(Flags::PUBLIC))
+        {
+            return None;
+        }
+        let interface = self
+            .site_class(&lookup.site)
+            .filter(|class| self.types().is_interface(*class))?;
+        let redeclared = types.redeclared_object_method(interface, method);
+        if redeclared.is_some() {
+            lookup.method = redeclared;
+            return None;
+        }
+        Some(interface)
+    }
+
+    fn in_hidden_package(&self, class: ClassId) -> bool {
+        let model = self.model();
+        let module = self.cx.sources.files[self.cx.scope.file_index].module;
+        let package = model.class_package(class);
+        let public = model
+            .complete(class)
+            .is_ok_and(|info| info.flags.contains(Flags::PUBLIC));
+        public && package != model.lookup_package(module, model.package_name(package).as_str())
+    }
+
+    fn needs_conversion(
+        &self,
+        lookup: &Lookup,
+        interface: Option<ClassId>,
+        desc: &MethodType,
+    ) -> bool {
         if matches!(
             lookup.kind,
             Kind::Super | Kind::ArrayCtor | Kind::ArrayClone
@@ -3897,7 +3945,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             return true;
         }
-        if !self.site_class_accessible(m.class) {
+        let owner = interface.unwrap_or(m.class);
+        if !self.site_class_accessible(owner) || self.in_hidden_package(owner) {
             return true;
         }
         if lookup.kind == Kind::Ctor
@@ -3931,14 +3980,15 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn build_mref(
         &mut self,
         q: Qual,
-        lookup: Lookup,
+        mut lookup: Lookup,
         inst: MethodType,
         info: &crate::lambda::TargetInfo,
         pos: TextSize,
         mref_annos: Vec<crate::annotate::TypeAnno>,
     ) -> Expr {
         let func = self.functional_info(&info.target, &info.desc);
-        if self.needs_conversion(&lookup, &info.desc) {
+        let interface = self.resolve_object_method(&mut lookup);
+        if self.needs_conversion(&lookup, interface, &info.desc) {
             return self.mref_to_lambda(q, lookup, inst, info, func, pos, mref_annos);
         }
         let model = self.model();
@@ -3958,15 +4008,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             let at = merapi_span::Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
             self.warn_serializable_access(method.class, &mname, mpublic, at, true);
         }
-        let interface = (method.class == self.syms().object
-            && matches!(lookup.kind, Kind::Bound | Kind::Unbound)
-            && !self.syms().ecj
-            && self.cx.sources.options.javac >= crate::expr::INTERFACE_OBJECT_METHODS_SINCE
-            && minfo.flags.contains(Flags::PUBLIC)
-            && !self.intersection_site(&lookup.site))
-        .then(|| self.site_class(&lookup.site))
-        .flatten()
-        .filter(|class| self.types().is_interface(*class));
         let owner = interface.unwrap_or(method.class);
         let owner_is_interface = self.types().is_interface(owner);
         let handle = match lookup.kind {
@@ -4000,8 +4041,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             descriptor: minfo.descriptor,
             owner_is_interface,
         };
-        let object_method = interface.map(|_| MemberRef {
-            owner: method.class,
+        let object_method = if interface.is_some() {
+            Some(method)
+        } else if owner_is_interface
+            && matches!(lookup.kind, Kind::Bound | Kind::Unbound)
+            && self.cx.sources.options.javac >= DESERIALIZED_OBJECT_METHODS_SINCE
+        {
+            let types = self.types().mt;
+            types.and_then(|types| types.overridden_object_method(owner, method))
+        } else {
+            None
+        };
+        let object_method = object_method.map(|m| MemberRef {
+            owner: m.class,
             owner_is_interface: false,
             ..member
         });
@@ -4091,7 +4143,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             info.flags.contains(Flags::PROTECTED)
                 && model.class_package(method.class) != model.class_package(self.cx.class)
         });
-        self.site_class_accessible(method.class) && !protected_elsewhere
+        self.site_class_accessible(method.class)
+            && !self.in_hidden_package(method.class)
+            && !protected_elsewhere
     }
 
     fn legacy_receiver_type(&self, qualifier: &Type, lookup: &Lookup) -> Type {

@@ -14,6 +14,7 @@ pub(crate) struct Case {
     pub impl_desc: Symbol,
     pub inst_desc: Symbol,
     pub func: Functional,
+    pub handle: HandleKind,
     pub implementation: MemberRef,
     pub arg_types: Vec<Type>,
     pub indy_desc: Symbol,
@@ -281,7 +282,7 @@ impl Builder<'_, '_> {
             let indy = Expr::new(
                 ExprKind::Indy(Box::new(Indy {
                     func: c.func.clone(),
-                    handle: c.kind,
+                    handle: c.handle,
                     implementation: c.implementation,
                     args,
                     descriptor: c.indy_desc,

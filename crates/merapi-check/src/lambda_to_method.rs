@@ -462,11 +462,11 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 }
                 let descriptor = self.indy_descriptor(&args, m.func.iface);
                 if m.func.serializable {
-                    let (handle, method) = match m.object_method {
+                    let recorded = match m.object_method {
                         Some(method) => (HandleKind::InvokeVirtual, method),
                         None => (m.handle, m.method),
                     };
-                    self.add_deserialization(&m.func, handle, method, &args);
+                    self.add_deserialization(&m.func, (m.handle, m.method), recorded, &args);
                 }
                 *e = Expr::new(
                     ExprKind::Indy(Box::new(Indy {
@@ -833,7 +833,8 @@ impl<'t, 'a> Lowering<'t, 'a> {
             owner_is_interface: self.is_interface,
         };
         if l.func.serializable {
-            self.add_deserialization(&l.func, handle, implementation, &args);
+            let method = (handle, implementation);
+            self.add_deserialization(&l.func, method, method, &args);
         }
         let descriptor = self.indy_descriptor(&args, l.func.iface);
         let iface = l.func.iface;
@@ -869,22 +870,23 @@ impl<'t, 'a> Lowering<'t, 'a> {
     fn add_deserialization(
         &mut self,
         func: &Functional,
-        kind: HandleKind,
-        implementation: MemberRef,
+        (handle, implementation): (HandleKind, MemberRef),
+        (kind, recorded): (HandleKind, MemberRef),
         args: &[Expr],
     ) {
         let model = self.model();
-        let impl_class = model.class_name(implementation.owner).to_string();
+        let impl_class = model.class_name(recorded.owner).to_string();
         self.deserialize.push(crate::lambda_serial::Case {
-            impl_name: implementation.name,
+            impl_name: recorded.name,
             kind,
             iface_class: model.class_name(func.iface).to_string(),
             sam_name: func.sam_name,
             sam_desc: func.sam_desc,
             impl_class,
-            impl_desc: implementation.descriptor,
+            impl_desc: recorded.descriptor,
             inst_desc: func.inst_desc,
             func: func.clone(),
+            handle,
             implementation,
             arg_types: args.iter().map(|a| a.ty.erasure(model)).collect(),
             indy_desc: self.indy_descriptor(args, func.iface),
