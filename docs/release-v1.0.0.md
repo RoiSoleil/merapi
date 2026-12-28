@@ -37,7 +37,7 @@ For Maven and Gradle, follow the [README](https://github.com/RoiSoleil/merapi/bl
 
 Each project was built with `javac` and with Merapi, on the same JDK.
 
-| Measure | 2026-12-19 | Release (2026-12-27) |
+| Measure, on Linux | 2026-12-19 | 2026-12-27 |
 |---|---|---|
 | Projects built by both compilers | 996 of 999 | 999 of 999 |
 | Compilation time, median | 4.20 times faster than `javac` | 4.30 times faster |
@@ -47,7 +47,7 @@ Each project was built with `javac` and with Merapi, on the same JDK.
 | Compilation time with annotation processors or plug-ins, median | 1.79 times faster | 2.06 times faster |
 | Compilation time without them, median | 5.71 times faster | 6.04 times faster |
 
-Sources: [run of 2026-12-19](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105), Merapi `f40214e1`, and [run of 2026-12-27](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/52141068671), Merapi `ceb0c28ca`, which has the code of this release. Both runs were on Linux.
+Sources: [run of 2026-12-19](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105), Merapi `f40214e1`, and [run of 2026-12-27](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/52141068671), Merapi `ceb0c28ca`. Both runs were on Linux. This release has two later fixes, for very long string concatenations and for extremely nested code. The figures were not measured again.
 
 - **Only the compilation is 4.3 times faster.** The full build is 1.36 times faster, because Maven also downloads dependencies and runs other plug-ins.
 - **The gain depends on the size of the project.** When Merapi needs at least one second, compilation is 2.74 times faster (median of 567 projects). With annotation processors or plug-ins, it is 2.06 times faster (381 projects).
@@ -57,9 +57,10 @@ Sources: [run of 2026-12-19](https://github.com/RoiSoleil/ecj-non-regression-tes
 - **48 projects have different numbers of classes, and the test bench explains them.** In 44, Merapi has more: the bench uses a newer Maven compiler plug-in with it, which adds `package-info` classes. In 4, Merapi has fewer: the bench did not run the annotation processors or the Groovy compiler with it.
 - **A successful build does not prove that the class files are equivalent.** The same number of classes does not prove it either.
 
-On Windows, run of 2026-12-27: TO FILL.
+On Windows, Merapi built 975 of 999 projects in the [run of 2026-12-27](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/52163269186), Merapi `ceb0c28ca`. The test bench did not use Merapi in 8 projects, and 16 builds failed. That run has no `javac` build to compare with.
 
-Before that, Merapi built 976 of 999 projects on Windows in the [run of 2026-12-25](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/51799274492), Merapi `917419a30`. 15 builds failed and 8 did not use Merapi. That run has no `javac` build to compare with.
+- In 15 of the 16 failures, a step unrelated to the compiler failed, such as npm, protoc, Scala or a script.
+- The last one, Checkstyle, was a defect of Merapi. With very long string concatenations, Merapi could stop the JVM of Maven after it wrote the classes. This release fixes it: Checkstyle builds on Windows in a [separate run](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/52227813024), with 17,392 classes, [as many as `javac`](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/52176723706). The full run was not repeated.
 
 ### Same verdict as the reference compilers
 
@@ -69,7 +70,7 @@ This local measure has a limit: many dependencies were not on the machine. The r
 
 In a first run, 31 comparisons with ECJ gave different verdicts. Those class paths had a jar with packages of the JDK, such as `org.w3c.dom`. These jars were removed for the figures above, and Merapi gives the verdict of ECJ in this case since then.
 
-This measure was not repeated on the release commit. There, the Linux run above shows one thing: `javac` and Merapi both accept the 999 projects.
+This measure was not repeated later. The Linux run of 2026-12-27 shows one thing: `javac` and Merapi both accept the 999 projects.
 
 ### Single modules
 
@@ -78,6 +79,10 @@ On 2026-12-02, Merapi `5478e9b` was 5.6 to 17.6 times faster from the command li
 ## Known limits
 
 Keep a `javac` build as a reference when you adopt Merapi, and compare the results of the tests.
+
+### Both modes
+
+- **Extremely nested code.** Merapi refuses code nested more than 131,072 levels deep in the syntax tree, more than 1,000 classes inside each other, or a chain of more than 30,000 constants. In `javac` mode, it prints "The system is out of resources." with exit code 3, as `javac` does when its stack is full. In Eclipse mode, it prints "Internal compiler error". These limits do not depend on `-Xss`. Absurd code can still use up the memory.
 
 ### `javac` mode
 

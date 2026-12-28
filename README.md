@@ -33,7 +33,7 @@ Merapi compiles **4.3 times faster** than `javac` (median of 995 projects). Full
 - Merapi compiled faster than `javac` on 975 of the 995 projects. Its peak memory was 20.8% lower at the median.
 - These figures replace an earlier one, 2.86 times. That measure counted the downloads between two Maven modules as compilation, for both compilers.
 
-Each project used the same JDK for both compilers, and all 999 projects built with both. This does not prove that the class files are equivalent: 48 projects had different numbers of classes. These online builds are not comparable with the [warm and cold module benchmarks](PLAN.md#warm-javac-benchmark-2026-12-02).
+Each project used the same JDK for both compilers, and all 999 projects built with both on Linux. On Windows, Merapi built 975 of them the same day, without a `javac` build to compare with: see the [release notes](docs/release-v1.0.0.md#real-projects). A successful build does not prove that the class files are equivalent: 48 projects had different numbers of classes. These online builds are not comparable with the [warm and cold module benchmarks](PLAN.md#warm-javac-benchmark-2026-12-02).
 
 ## Requirements
 

@@ -168,6 +168,7 @@ In both modes:
 
 In `javac` mode:
 
+- Code nested more than 131072 syntax nodes or 1000 classes deep, and a chain of more than 30000 constants, are refused with "The system is out of resources." and exit code 3, as `Main.compile` does for a `StackOverflowError`. The limit does not depend on `-Xss`, and one line replaces the stack trace. Merapi `28e440388`; `ecj` mode is described in [ECJ compatibility](docs/ecj-mode.md).
 - `abstract class I { public abstract void m() throws Exception; }`, `interface J { default void m() { } }`, `interface K { void m() throws Exception; }`, `abstract class S extends I implements J, K { void t() { m(); } }`: "unreported exception", in both orders of the interfaces. `javac` accepts it, and Merapi accepts it without `K`.
 - Some class files differ without effect on the run: an unused `MethodRef` constant, shorter stack frames, a `try` with empty bodies, an unused `$SwitchMap$` class with JDK 17, the owner of a method of a parent interface. In the 168 projects measured first on 2026-12-27 with `cf6c2fd82`, 6 of 20487 class files differed.
 
