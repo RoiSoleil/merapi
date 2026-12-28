@@ -7,8 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-merapi-diag = { version = "0.1.0", path = "../merapi-diag" }
-merapi-span = { version = "0.1.0", path = "../merapi-span" }
+merapi-diag = { version = "1.0.0", path = "../merapi-diag" }
+merapi-span = { version = "1.0.0", path = "../merapi-span" }
 rowan = "0.16.1"
 rustc-hash = "2.1.4"
 stacker = "0.1"

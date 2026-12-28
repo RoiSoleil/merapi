@@ -8,10 +8,10 @@ repository.workspace = true
 
 [dependencies]
 merapi-classfile = { path = "../merapi-classfile" }
-merapi-diag = { version = "0.1.0", path = "../merapi-diag" }
+merapi-diag = { version = "1.0.0", path = "../merapi-diag" }
 merapi-model = { path = "../merapi-model" }
 merapi-types = { path = "../merapi-types" }
-merapi-span = { version = "0.1.0", path = "../merapi-span" }
+merapi-span = { version = "1.0.0", path = "../merapi-span" }
 merapi-syntax = { path = "../merapi-syntax" }
 parking_lot = "0.12.5"
 rayon = "1.10"

@@ -94,7 +94,7 @@ then select the `merapi` compiler of maven-compiler-plugin 3.13.0 or later, with
     <dependency>
       <groupId>io.github.roisoleil</groupId>
       <artifactId>merapi-maven</artifactId>
-      <version>0.1.0</version>
+      <version>1.0.0</version>
     </dependency>
   </dependencies>
 </plugin>

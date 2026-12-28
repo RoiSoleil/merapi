@@ -338,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-check"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "merapi-classfile",
  "merapi-diag",
@@ -357,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-classfile"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "merapi-testkit",
  "tempfile",
@@ -366,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-codegen"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "merapi-check",
  "merapi-classfile",
@@ -380,14 +380,14 @@ dependencies = [
 
 [[package]]
 name = "merapi-diag"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "merapi-span",
 ]
 
 [[package]]
 name = "merapi-driver"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "encoding_rs",
  "libc",
@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-jimage"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "memmap2",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-jni"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "jni",
  "merapi-diag",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-jvm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "jni",
  "libloading",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-model"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "merapi-classfile",
  "merapi-jimage",
@@ -462,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-span"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "parking_lot",
  "rustc-hash 2.1.4",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-syntax"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "merapi-diag",
  "merapi-span",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-testkit"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-types"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "merapi-jimage",
  "merapi-model",
