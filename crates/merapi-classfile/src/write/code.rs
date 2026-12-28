@@ -561,7 +561,8 @@ impl CodeBuilder {
         item_pos.resize(n, 0);
         label_pos.clear();
         label_pos.resize(self.next_label as usize, UNBOUND);
-        let mut simple = self.handlers.is_empty();
+        let framed = |a: &CodeAttr| matches!(a, CodeAttr::StackMapTable(f) if !f.is_empty());
+        let mut simple = self.handlers.is_empty() && !self.attributes.iter().any(framed);
         loop {
             let mut pos: u64 = 0;
             for (k, item) in self.items.iter().enumerate() {
@@ -878,11 +879,6 @@ impl CodeBuilder {
         lay: &Layout,
         scratch: &mut CodeScratch,
     ) -> Result<u16, WriteError> {
-        let n = self.items.len();
-        let target = |l: &Label| -> Result<usize, WriteError> {
-            let pos = lay.pos(*l)?;
-            Ok(lay.item_pos.partition_point(|&p| p < pos))
-        };
         if lay.simple {
             let mut d = 0u32;
             let mut max = 0u32;
@@ -902,6 +898,20 @@ impl CodeBuilder {
             }
             return u16::try_from(max).map_err(|_| WriteError::TooMany("stack slots"));
         }
+        self.search_max_stack(pool, lay, scratch)
+    }
+
+    fn search_max_stack(
+        &self,
+        pool: &mut ConstantPoolBuilder,
+        lay: &Layout,
+        scratch: &mut CodeScratch,
+    ) -> Result<u16, WriteError> {
+        let n = self.items.len();
+        let target = |l: &Label| -> Result<usize, WriteError> {
+            let pos = lay.pos(*l)?;
+            Ok(lay.item_pos.partition_point(|&p| p < pos))
+        };
         scratch.seen.clear();
         scratch.seen.resize(n, 0);
         let seen = &mut scratch.seen;
@@ -1064,6 +1074,10 @@ impl CodeBuilder {
             Some(v) => v,
             None => match simple_stack {
                 Some(s) if s.valid => {
+                    debug_assert_eq!(
+                        self.search_max_stack(pool, &lay, scratch).ok(),
+                        u16::try_from(s.max).ok()
+                    );
                     u16::try_from(s.max).map_err(|_| WriteError::TooMany("stack slots"))?
                 }
                 _ => self.compute_max_stack(pool, &lay, scratch)?,
