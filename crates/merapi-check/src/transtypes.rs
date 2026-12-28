@@ -437,6 +437,17 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         self.sub(e, Some(&pt));
     }
 
+    fn selected(&mut self, first: &mut Box<Expr>, then: &Expr) {
+        match then.kind {
+            ExprKind::StaticField { .. }
+            | ExprKind::Invoke {
+                kind: InvokeKind::Static,
+                ..
+            } => self.sub_erased(first),
+            _ => self.sub(first, None),
+        }
+    }
+
     fn lvalue(&mut self, mut e: Expr) -> Expr {
         let casts = self.moved_casts;
         match &mut e.kind {
@@ -461,7 +472,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 };
             }
             ExprKind::Seq { first, then } => {
-                self.sub(first, None);
+                self.selected(first, then);
                 let t = boxed_take(then);
                 **then = self.lvalue(t);
                 e.ty = then.ty.clone();
@@ -688,7 +699,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 e.ty = string;
             }
             ExprKind::Seq { first, then } => {
-                self.sub(first, None);
+                self.selected(first, then);
                 let t = boxed_take(then);
                 **then = self.inner(t, None);
                 e.ty = then.ty.clone();
