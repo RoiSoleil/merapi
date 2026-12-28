@@ -256,6 +256,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ecj_error |= error;
             }
             ArgType::Deferred(std::rc::Rc::new(crate::lambda::ConditionalArg {
+                settled: None,
                 branches,
                 positions,
                 keys,
@@ -383,13 +384,30 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn cond_type_despite_errors(&self, types: &[Type]) -> Type {
+        let error = |t: &Type| matches!(t, Type::Error);
+        if !self.classifying || self.syms().ecj || types.first().is_none_or(error) {
+            return Type::Error;
+        }
+        let boxed = |t: &Type| match t {
+            Type::Primitive(p) => self.syms().boxed(*p),
+            other => other.clone(),
+        };
+        let boxed: Vec<Type> = types.iter().map(boxed).collect();
+        let accepts = |t: &&Type| {
+            let fits = |o: &Type| o == *t || error(t) || error(o) || self.branch_fits(o, t);
+            boxed.iter().all(fits)
+        };
+        boxed.iter().find(accepts).cloned().unwrap_or(Type::Error)
+    }
+
     pub(crate) fn cond_type(&self, found: &[(TextSize, Type, Option<Const>)]) -> Type {
         let types: Vec<Type> = found.iter().map(|(_, t, _)| t.clone()).collect();
         let Some(first) = types.first() else {
             return self.syms().object_type();
         };
         if types.iter().any(|t| matches!(t, Type::Error)) {
-            return Type::Error;
+            return self.cond_type_despite_errors(&types);
         }
         if types
             .iter()

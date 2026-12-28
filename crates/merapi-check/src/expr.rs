@@ -3449,7 +3449,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut cargs = self.call_args(args_node.clone());
         self.arguments_first(from, receiver_end);
         let deferred_args = self.deferred_args;
-        if !self.syms().ecj && cargs.has_error() {
+        let failed = !self.syms().ecj
+            && self.classifying
+            && (cargs.has_error() || self.branches_fail(&cargs));
+        let tolerant = failed && self.erroneous_call == Some(node.text_range());
+        if failed && !tolerant && !cargs.has_error() {
+            return Expr::error(pos);
+        }
+        if !self.syms().ecj && cargs.has_error() && !tolerant {
             self.erroneous_calls.push(node.text_range());
         }
         if matches!(site, Site::Value(_) | Site::Type) {
@@ -3678,6 +3685,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     break;
                 }
             }
+        }
+        if tolerant {
+            return self.call_despite_errors(&site_ty, &cands, &cargs, targs.as_deref(), pos);
         }
         if cands.is_empty() && crate::enter::is_bad_class_file(self.model(), site_class) {
             if let Some(d) = crate::enter::bad_class_file(self.model(), site_class, at) {
@@ -8651,6 +8661,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let cargs = self.call_args(n.args());
         let args_failed = cargs.has_error();
+        if args_failed && self.classifying && !self.syms().ecj && !variable {
+            return match diamond {
+                true => Expr::error(pos),
+                false => self.creation_despite_errors(created, &cargs, None, pos),
+            };
+        }
         let at = self.new_expr_span(node, qualifier.is_some());
         if variable {
             if self.syms().ecj && !cargs.has_error() {
@@ -10866,7 +10882,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let (Some(ce), Some(te), Some(ee)) = (c.condition(), c.then_expr(), c.else_expr()) else {
             return None;
         };
-        if self.boolean_or_numeric(&te) && self.boolean_or_numeric(&ee) {
+        if self.boolean_or_numeric_branches(&ce, &te, &ee) {
             self.ecj_poly_failed = false;
             return None;
         }
@@ -11164,6 +11180,103 @@ impl<'a, 'c> Attr<'a, 'c> {
         (!kept.is_empty() && kept.len() < cands.len()).then_some(kept)
     }
 
+    fn unknown_reference(&mut self, arg: &SyntaxNode) -> bool {
+        match arg.kind() {
+            METHOD_REF => ast::MethodRef::cast(arg.clone()).is_some_and(|m| {
+                let pos = start(m.syntax());
+                !self.known_reference(arg) && self.method_ref_arg(&m, pos).is_none()
+            }),
+            PAREN_EXPR | CONDITIONAL_EXPR | SWITCH_EXPR | SWITCH_BLOCK | SWITCH_RULE
+            | EXPR_STMT | YIELD_STMT | BLOCK => {
+                arg.children().any(|child| self.unknown_reference(&child))
+            }
+            _ => false,
+        }
+    }
+
+    #[cold]
+    fn select_despite_errors(
+        &mut self,
+        site: &Type,
+        methods: &[MethodId],
+        cargs: &crate::infer::CallArgs,
+        targs: Option<&[Type]>,
+    ) -> Option<MethodId> {
+        use merapi_types::Selection::{Ambiguous, Found};
+        let args = cargs.list.iter().flat_map(|l| l.args());
+        let args: Vec<ast::Expr> = args.collect();
+        if args.iter().any(|a| self.unknown_reference(a.syntax())) {
+            return None;
+        }
+        let resolution = self
+            .types()
+            .mt?
+            .resolve_method(site, methods, &cargs.types, targs);
+        match resolution.selection {
+            Found(m) => Some(m),
+            Ambiguous(found) => found.first().copied(),
+            _ => None,
+        }
+    }
+
+    #[cold]
+    fn call_despite_errors(
+        &mut self,
+        site: &Type,
+        cands: &[crate::resolve::Cand],
+        cargs: &crate::infer::CallArgs,
+        targs: Option<&[Type]>,
+        pos: TextSize,
+    ) -> Expr {
+        let methods: Vec<MethodId> = cands.iter().filter_map(|c| c.method).collect();
+        let found = self.select_despite_errors(site, &methods, cargs, targs);
+        let ret = found.zip(self.types().mt);
+        let ret = ret.map(|(m, mt)| mt.method_type(site, m).ret.clone());
+        match ret.filter(|ret| !self.mentions_method_tvar(ret)) {
+            Some(ret) => Expr::new(ExprKind::Null, ret, pos),
+            None => Expr::error(pos),
+        }
+    }
+
+    fn branches_fail(&mut self, cargs: &crate::infer::CallArgs) -> bool {
+        let args = cargs.list.iter().flat_map(|l| l.args());
+        let mut branches = args.filter(|arg| {
+            let arg = crate::lambda::strip_parens(arg);
+            matches!(
+                arg,
+                ast::Expr::ConditionalExpr(_) | ast::Expr::SwitchExpr(_)
+            )
+        });
+        branches.any(|arg| self.unknown_reference(arg.syntax()))
+    }
+
+    #[cold]
+    pub(crate) fn creation_despite_errors(
+        &mut self,
+        created: Type,
+        cargs: &crate::infer::CallArgs,
+        targs: Option<&[Type]>,
+        pos: TextSize,
+    ) -> Expr {
+        let model = self.model();
+        let constructors = created.class_id().and_then(|class| {
+            let info = model.complete(class).ok()?;
+            let methods = info.methods.iter().enumerate();
+            let methods = methods
+                .filter(|(_, m)| m.is_constructor() && self.accessible(class, m.flags, class));
+            let ids = methods.map(|(index, _)| MethodId {
+                class,
+                index: index as u32,
+            });
+            Some(ids.collect::<Vec<_>>())
+        });
+        let constructors = constructors.unwrap_or_default();
+        match self.select_despite_errors(&created, &constructors, cargs, targs) {
+            Some(_) => Expr::new(ExprKind::Null, created, pos),
+            None => Expr::error(pos),
+        }
+    }
+
     #[cold]
     fn hidden_result(
         &self,
@@ -11283,6 +11396,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         otherwise: Expr,
         pos: TextSize,
     ) -> Expr {
+        if self.classifying && (then.is_error() || otherwise.is_error()) {
+            let ty = self.cond_type_despite_errors(&[then.ty, otherwise.ty]);
+            return Expr::new(ExprKind::Null, ty, pos);
+        }
         if then.is_error() || otherwise.is_error() || cond.is_error() && self.syms().ecj {
             return Expr::error(pos);
         }

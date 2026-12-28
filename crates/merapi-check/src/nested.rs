@@ -1879,6 +1879,12 @@ impl<'a> Attr<'a, '_> {
         }
         let cargs = self.call_args(n.args());
         let args_failed = cargs.has_error();
+        if args_failed && self.classifying && !self.syms().ecj {
+            return match diamond {
+                true => Expr::error(pos),
+                false => self.creation_despite_errors(created, &cargs, None, pos),
+            };
+        }
         let Ok((targs, _targ_annos)) = self.ctor_type_args(node) else {
             return Expr::error(pos);
         };

@@ -4666,6 +4666,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let targs = self.mref_targs(m);
         let exact = self.mref_exact(&q, m, targs.as_deref());
+        if !self.bound.is_empty() && !self.syms().ecj {
+            let range = m.syntax().text_range();
+            self.exact_references
+                .borrow_mut()
+                .insert(range, exact.is_some());
+        }
         let array_ctor = m.is_constructor_ref() && matches!(q.ty(), Type::Array(_));
         Some(ArgType::Deferred(Rc::new(MethodRefArg {
             env: self.fork(),

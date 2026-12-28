@@ -196,6 +196,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         a.constant_only = self.constant_only;
         a.serializable_lambda = self.serializable_lambda;
         a.speculative = self.speculative;
+        a.bound = self.bound.clone();
+        a.exact_references = self.exact_references.clone();
+        a.first_passes = self.first_passes.clone();
+        a.classified = self.classified.clone();
+        a.settling = self.settling;
         a
     }
 
@@ -2013,6 +2018,14 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Scalar {
+    Null,
+    Boolean,
+    Numeric,
+    Mixed,
+}
+
 pub(crate) struct ConditionalArg<'c> {
     pub branches: Vec<ArgType<'c>>,
     pub positions: Vec<u32>,
@@ -2023,20 +2036,59 @@ pub(crate) struct ConditionalArg<'c> {
     pub ecj_error: bool,
     pub ecj: bool,
     pub constants: Vec<Option<i32>>,
+    pub settled: Option<ArgType<'c>>,
 }
 
 impl<'a, 'c> Attr<'a, 'c> {
+    fn settles(&mut self, c: &ast::ConditionalExpr) -> bool {
+        if self.syms().ecj || self.exact_references.borrow().is_empty() {
+            return false;
+        }
+        match (c.condition(), c.then_expr(), c.else_expr()) {
+            (Some(cond), Some(then), Some(otherwise)) => {
+                self.boolean_or_numeric_branches(&cond, &then, &otherwise)
+            }
+            _ => false,
+        }
+    }
+
+    fn settled_type(&mut self, c: &ast::ConditionalExpr) -> Option<ArgType<'c>> {
+        let mark = self.diags.len();
+        let found = crate::find::mark();
+        let nested_mark = self.cx.nested.borrow().len();
+        let mut fork = self.fork();
+        fork.boolean_or_numeric_cache = std::mem::take(&mut self.boolean_or_numeric_cache);
+        let ty = fork.value(&ast::Expr::ConditionalExpr(c.clone())).ty;
+        self.boolean_or_numeric_cache = fork.boolean_or_numeric_cache;
+        self.diags.truncate(mark);
+        crate::find::truncate(found);
+        self.cx.nested.borrow_mut().truncate(nested_mark);
+        (ty != Type::Error).then_some(ArgType::Standalone(ty))
+    }
+
     pub(crate) fn conditional_arg(&mut self, c: &ast::ConditionalExpr) -> Option<ArgType<'c>> {
         let (Some(t), Some(e)) = (c.then_expr(), c.else_expr()) else {
             return None;
         };
-        let bound = c.condition().is_some_and(|ce| {
-            ce.syntax()
-                .descendants()
-                .any(|n| ast::InstanceofExpr::cast(n).is_some_and(|i| i.pattern().is_some()))
+        let first_pass = crate::passes::outermost(c.syntax().clone()).text_range();
+        let bound = c.condition().filter(declares_bindings);
+        if let Some(ce) = &bound {
+            self.first_passes.push(first_pass);
+            let numeric = self.boolean_or_numeric_branches(ce, &t, &e);
+            self.first_passes.pop();
+            if numeric {
+                return None;
+            }
+        }
+        let bound = bound.is_some();
+        let settling = self.settling;
+        let nested = settling == Some(first_pass);
+        let chained = [&t, &e].iter().any(|b| match strip_parens(b) {
+            ast::Expr::ConditionalExpr(c) => c.condition().is_some_and(|c| declares_bindings(&c)),
+            _ => false,
         });
-        if bound && self.boolean_or_numeric(&t) && self.boolean_or_numeric(&e) {
-            return None;
+        if !nested && chained && self.settles(c) {
+            self.settling = Some(first_pass);
         }
         let mark = self.diags.len();
         let found_mark = crate::find::mark();
@@ -2063,9 +2115,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (a, b, ecj_error, [&te, &ee].map(int_constant))
             }
         };
+        self.settling = settling;
         self.diags.truncate(mark);
         crate::find::truncate(found_mark);
-        if !bound && self.classify_with(&t, &a) && self.classify_with(&e, &b) {
+        self.first_passes.push(first_pass);
+        let numeric = !bound && self.classify_with(&t, &a) && self.classify_with(&e, &b);
+        self.first_passes.pop();
+        if numeric {
             self.cx.nested.borrow_mut().truncate(nested_mark);
             return None;
         }
@@ -2075,7 +2131,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         ];
         let branches = vec![a, b];
         let bad_branch = self.conditional_bad_branch(c, &branches, &positions);
+        let settled = match nested || !self.settles(c) {
+            true => None,
+            false => self.settled_type(c),
+        };
         Some(ArgType::Deferred(Rc::new(ConditionalArg {
+            settled,
             branches,
             positions,
             keys: vec![placeholder_key(&t), placeholder_key(&e)],
@@ -2166,33 +2227,137 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.boolean_or_numeric(e)
             }
             other => {
-                let key = (other.syntax().text_range(), other.syntax().kind());
+                let bound = self.bound_names(other.syntax());
+                let key = (other.syntax().text_range(), other.syntax().kind(), bound);
                 if let Some(&known) = self.boolean_or_numeric_cache.get(&key) {
-                    return known;
+                    return known.is_some();
                 }
-                let known = self.boolean_or_numeric_arg(arg);
+                let known = self.scalar_arg(arg);
                 self.boolean_or_numeric_cache.insert(key, known);
-                known
+                known.is_some()
             }
         }
     }
 
+    pub(crate) fn boolean_or_numeric_branches(
+        &mut self,
+        cond: &ast::Expr,
+        then: &ast::Expr,
+        otherwise: &ast::Expr,
+    ) -> bool {
+        self.scalar_branches(cond, then, otherwise).is_some()
+    }
+
+    fn scalar_branches(
+        &mut self,
+        cond: &ast::Expr,
+        then: &ast::Expr,
+        otherwise: &ast::Expr,
+    ) -> Option<Scalar> {
+        let ecj = self.syms().ecj;
+        let bound = declares_bindings(cond);
+        if bound && !ecj && self.unseen_reference(&[then, otherwise]) {
+            self.scalars_in_scope(cond, then, otherwise);
+        }
+        let (first, second) = match bound && ecj {
+            true => self.scalars_in_scope(cond, then, otherwise),
+            false => {
+                let first = self.scalar(then);
+                (first, first.and_then(|_| self.scalar(otherwise)))
+            }
+        };
+        match (first?, second?) {
+            (Scalar::Null, other) | (other, Scalar::Null) => Some(other),
+            (first, second) if first == second => Some(first),
+            _ => Some(Scalar::Mixed),
+        }
+    }
+
+    fn unseen_reference(&self, branches: &[&ast::Expr]) -> bool {
+        let seen = self.exact_references.borrow();
+        branches.iter().any(|b| {
+            let mut nodes = b.syntax().descendants();
+            nodes.any(|n| n.kind() == METHOD_REF && !seen.contains_key(&n.text_range()))
+        })
+    }
+
+    fn scalars_in_scope(
+        &mut self,
+        cond: &ast::Expr,
+        then: &ast::Expr,
+        otherwise: &ast::Expr,
+    ) -> (Option<Scalar>, Option<Scalar>) {
+        let nested_mark = self.cx.nested.borrow().len();
+        let found = crate::find::mark();
+        let mut fork = self.fork();
+        fork.boolean_or_numeric_cache = std::mem::take(&mut self.boolean_or_numeric_cache);
+        let _ = fork.boolean_expr(cond);
+        let bindings = fork.take_bindings();
+        let first = fork.in_bindings(&bindings.when_true, |a| a.scalar(then));
+        let second = match first {
+            None if self.syms().ecj => None,
+            _ => fork.in_bindings(&bindings.when_false, |a| a.scalar(otherwise)),
+        };
+        self.boolean_or_numeric_cache = fork.boolean_or_numeric_cache;
+        crate::find::truncate(found);
+        self.cx.nested.borrow_mut().truncate(nested_mark);
+        (first, second)
+    }
+
+    fn bound_names(&mut self, node: &merapi_syntax::SyntaxNode) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let exact = self.exact_references.borrow().values().any(|exact| *exact);
+        if self.bound.is_empty() && !exact {
+            return 0;
+        }
+        let mut hasher = rustc_hash::FxHasher::default();
+        for token in node
+            .descendants_with_tokens()
+            .filter_map(|t| t.into_token())
+        {
+            let bound = self.bound.iter().rev();
+            if let Some((_, pos)) = bound
+                .filter(|_| !token.kind().is_trivia())
+                .find(|(name, _)| name.as_str() == token.text())
+            {
+                pos.hash(&mut hasher);
+            }
+        }
+        if exact {
+            for reference in node.descendants().filter(|n| n.kind() == METHOD_REF) {
+                self.known_reference(&reference).hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
     pub(crate) fn boolean_or_numeric(&mut self, e: &ast::Expr) -> bool {
+        self.scalar(e).is_some()
+    }
+
+    fn scalar(&mut self, e: &ast::Expr) -> Option<Scalar> {
         let e = strip_parens(e);
-        let key = (e.syntax().text_range(), e.syntax().kind());
+        let bound = self.bound_names(e.syntax());
+        let key = (e.syntax().text_range(), e.syntax().kind(), bound);
         if let Some(&known) = self.boolean_or_numeric_cache.get(&key) {
             return known;
         }
         let known = match &e {
-            ast::Expr::Literal(l) => !matches!(
-                l.value(),
-                ast::LiteralValue::String(_) | ast::LiteralValue::Invalid
-            ),
-            ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_) => false,
-            ast::Expr::SwitchExpr(_) if self.cx.sources.options.ecj.active => false,
-            ast::Expr::ConditionalExpr(c) => match (c.then_expr(), c.else_expr()) {
-                (Some(t), Some(f)) => self.boolean_or_numeric(&t) && self.boolean_or_numeric(&f),
-                _ => false,
+            ast::Expr::Literal(l) => match l.value() {
+                ast::LiteralValue::String(_) | ast::LiteralValue::Invalid => None,
+                ast::LiteralValue::Boolean(_) => Some(Scalar::Boolean),
+                ast::LiteralValue::Null => Some(Scalar::Null),
+                _ => Some(Scalar::Numeric),
+            },
+            ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_) => None,
+            ast::Expr::SwitchExpr(_) if self.cx.sources.options.ecj.active => None,
+            ast::Expr::ConditionalExpr(c) => match (c.condition(), c.then_expr(), c.else_expr()) {
+                (Some(c), Some(t), Some(f)) => {
+                    let ecj = self.syms().ecj;
+                    self.scalar_branches(&c, &t, &f)
+                        .filter(|scalar| !ecj || *scalar != Scalar::Mixed)
+                }
+                _ => None,
             },
             ast::Expr::NewExpr(n) => {
                 let mark = self.diags.len();
@@ -2200,7 +2365,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .ty()
                     .and_then(|t| self.scope.resolve_class_type(&t, &mut Vec::new()));
                 self.diags.truncate(mark);
-                class.is_some_and(|c| self.unboxed(&Type::class(c)).is_some())
+                class.and_then(|c| self.scalar_type(&Type::class(c)))
             }
             other => {
                 let mark = self.diags.len();
@@ -2208,23 +2373,34 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let nested_mark = self.cx.nested.borrow().len();
                 let saved = self.take_bindings();
                 let saved_poly_args = self.poly_args.clone();
+                let saved_insts = std::mem::take(&mut self.nested_insts);
+                let saved_log = self.resolved.take();
+                let classifying = std::mem::replace(&mut self.classifying, true);
+                self.classified.push(other.syntax().text_range());
                 let mut variable = false;
                 let a = if matches!(other, ast::Expr::SwitchExpr(_)) {
                     let v = self.value(other);
                     ArgType::Standalone(v.ty)
                 } else {
+                    let range = other.syntax().text_range();
+                    let outer = self.erroneous_call.replace(range);
                     let (v, a, _) = self.arg_of(other);
+                    self.erroneous_call = outer;
                     variable = !self.cx.sources.options.ecj.active
                         && matches!(other, ast::Expr::MethodCall(c) if c.type_arguments().is_some())
                         && self.returns_method_variable(&v);
                     a
                 };
+                self.classifying = classifying;
+                self.classified.pop();
                 self.poly_args = saved_poly_args;
+                self.nested_insts = saved_insts;
+                self.resolved = saved_log;
                 self.bindings = saved;
                 self.diags.truncate(mark);
                 crate::find::truncate(found);
                 self.cx.nested.borrow_mut().truncate(nested_mark);
-                !variable && self.boolean_or_numeric_arg(&a)
+                self.scalar_arg(&a).filter(|_| !variable)
             }
         };
         self.boolean_or_numeric_cache.insert(key, known);
@@ -2280,17 +2456,25 @@ impl Attr<'_, '_> {
             .is_some_and(test)
     }
 
-    fn boolean_or_numeric_arg(&self, a: &ArgType<'_>) -> bool {
+    fn scalar_arg(&self, a: &ArgType<'_>) -> Option<Scalar> {
         let ty = match a {
             ArgType::Standalone(t) => t.clone(),
-            ArgType::Call(p) => match self.types().mt {
-                Some(mt) => p.return_type(mt),
-                None => return false,
-            },
-            ArgType::Deferred(_) => return false,
+            ArgType::Call(p) => p.return_type(self.types().mt?),
+            ArgType::Deferred(_) => return None,
         };
-        !matches!(ty, Type::TypeVar(_) | Type::Error)
-            && (ty.is_primitive() || self.unboxed(&ty).is_some())
+        self.scalar_type(&ty)
+    }
+
+    fn scalar_type(&self, ty: &Type) -> Option<Scalar> {
+        let primitive = match ty {
+            Type::TypeVar(_) | Type::Error => return None,
+            Type::Primitive(p) => *p,
+            ty => self.unboxed(ty)?,
+        };
+        Some(match primitive {
+            merapi_model::PrimitiveType::Boolean => Scalar::Boolean,
+            _ => Scalar::Numeric,
+        })
     }
 }
 
@@ -2403,6 +2587,10 @@ fn wild_walk_branch(
 }
 
 impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
+    fn settled(&self) -> Option<ArgType<'c>> {
+        self.settled.clone()
+    }
+
     fn is_conditional(&self) -> bool {
         true
     }
@@ -2517,6 +2705,11 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
         formal: &Type,
         pending: &mut PendingNodes<'c>,
     ) -> Result<(), MethodCheckDetail> {
+        if let Some(settled) = &self.settled
+            && matches!(cx.mode, DeferredMode::Check | DeferredMode::CheckEager)
+        {
+            return cx.check_nested(settled, formal, pending);
+        }
         if cx.collects_branches(&self.branches, formal) {
             cx.mode = DeferredMode::Partial;
             let checked = self.check(cx, formal, pending);
@@ -2552,6 +2745,11 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
         formal: &Type,
         pending: &mut PendingNodes<'c>,
     ) -> Result<Vec<Type>, MethodCheckDetail> {
+        if let Some(settled) = &self.settled
+            && matches!(cx.mode, DeferredMode::Check | DeferredMode::CheckEager)
+        {
+            return cx.check_nested_thrown(settled, formal, pending);
+        }
         if cx.collects_branches(&self.branches, formal) {
             cx.mode = DeferredMode::Partial;
             let thrown = self.check_thrown(cx, formal, pending);
@@ -2576,6 +2774,12 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
         formal: &Type,
         pending: &mut PendingNodes<'c>,
     ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
+        if let Some(settled) = &self.settled
+            && matches!(cx.mode, DeferredMode::Check | DeferredMode::CheckEager)
+        {
+            let at = self.keys.first().copied().unwrap_or(u32::MAX);
+            return cx.check_nested_thrown_at(settled, formal, at, pending);
+        }
         if cx.collects_branches(&self.branches, formal) {
             cx.mode = DeferredMode::Partial;
             let thrown = self.check_thrown_at(cx, formal, pending);
@@ -2639,7 +2843,11 @@ struct ImplicitBody<'c> {
     body: Rc<LambdaBody<'c>>,
 }
 
-fn lambda_returns(body: &ast::LambdaExpr, out: &mut Vec<ast::Expr>, has_void_return: &mut bool) {
+pub(crate) fn lambda_returns(
+    body: &ast::LambdaExpr,
+    out: &mut Vec<ast::Expr>,
+    has_void_return: &mut bool,
+) {
     fn scan(node: &merapi_syntax::SyntaxNode, out: &mut Vec<ast::Expr>, void: &mut bool) {
         for child in node.children() {
             match child.kind() {
@@ -3292,4 +3500,11 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
     fn display(&self) -> String {
         self.display.clone()
     }
+}
+
+fn declares_bindings(condition: &ast::Expr) -> bool {
+    condition
+        .syntax()
+        .descendants()
+        .any(|n| ast::InstanceofExpr::cast(n).is_some_and(|i| i.pattern().is_some()))
 }

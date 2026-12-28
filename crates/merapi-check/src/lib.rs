@@ -67,6 +67,7 @@ pub mod modules;
 mod mref;
 mod nested;
 mod overloads;
+mod passes;
 mod patterns;
 pub mod problem;
 mod records;

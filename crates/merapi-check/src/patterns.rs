@@ -842,9 +842,15 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn in_bindings<R>(&mut self, ids: &[LocalId], f: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = self.bound.len();
+        for id in ids {
+            let local = &self.locals[id.index()];
+            self.bound.push((local.name, local.pos));
+        }
         self.scopes.push(ids.to_vec());
         let r = f(self);
         self.scopes.pop();
+        self.bound.truncate(outer);
         r
     }
 

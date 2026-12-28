@@ -120,6 +120,10 @@ pub struct WildPrime {
 }
 
 pub trait DeferredArg<'d> {
+    fn settled(&self) -> Option<ArgType<'d>> {
+        None
+    }
+
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck;
 
     fn check_structural(
@@ -1155,6 +1159,7 @@ pub struct PartialCall<'d> {
     raw_branch: bool,
     raw_argument: bool,
     erased: OnceCell<Rc<PartialCall<'d>>>,
+    settled: OnceCell<Rc<PartialCall<'d>>>,
     varargs: bool,
     phase: Phase,
     poly: Vec<Option<PolyRecord<'d>>>,
@@ -1268,6 +1273,9 @@ impl PartialCall<'_> {
         self.key.set(Some(key));
         if let Some(erased) = self.erased.get() {
             erased.set_key(key);
+        }
+        if let Some(settled) = self.settled.get() {
+            settled.set_key(key);
         }
     }
 
@@ -1902,6 +1910,7 @@ impl Types<'_> {
                     method: sig.method,
                     mt,
                     erased: OnceCell::new(),
+                    settled: OnceCell::new(),
                     ivars,
                     ic,
                     unchecked: warn.has_non_silent_unchecked() || raw_branch,
@@ -3362,6 +3371,12 @@ impl Types<'_> {
         mode: DeferredMode,
         warn: &mut Warner,
     ) -> Result<PolyRecord<'d>, MethodCheckDetail> {
+        let partial = match partial.settled.get() {
+            Some(settled) if matches!(mode, DeferredMode::Check | DeferredMode::CheckEager) => {
+                settled
+            }
+            _ => partial,
+        };
         let partial = match partial.erased.get() {
             Some(erased) if !warn.keeps_bounds => erased,
             kept => {
@@ -3659,6 +3674,7 @@ impl Types<'_> {
                 raw_branch: false,
                 raw_argument: false,
                 erased: OnceCell::new(),
+                settled: OnceCell::new(),
                 varargs: phase.varargs() && sig.varargs,
                 phase,
                 poly,
@@ -3686,6 +3702,25 @@ impl Types<'_> {
     }
 
     fn check_signature<'d>(
+        &self,
+        sig: &CallSig<'_>,
+        args: &[ArgType<'d>],
+        type_args: Option<&[Type]>,
+        phase: Phase,
+        target: Target,
+    ) -> Result<Instantiation<'d>, MethodCheckError> {
+        let checked = self.check_arguments(sig, args, type_args, phase, target)?;
+        if let Instantiation::Partial(partial) = &checked
+            && let Some(args) = self.settled_args(args)
+            && let Ok(Instantiation::Partial(settled)) =
+                self.check_arguments(sig, &args, type_args, phase, target)
+        {
+            let _ = partial.settled.set(settled);
+        }
+        Ok(checked)
+    }
+
+    fn check_arguments<'d>(
         &self,
         sig: &CallSig<'_>,
         args: &[ArgType<'d>],
@@ -3955,6 +3990,20 @@ impl Types<'_> {
         }
     }
 
+    fn settled_args<'d>(&self, args: &[ArgType<'d>]) -> Option<Vec<ArgType<'d>>> {
+        let settled = |a: &ArgType<'d>| match a {
+            ArgType::Call(p) => p.settled.get().cloned().map(ArgType::Call),
+            ArgType::Deferred(d) => d.settled(),
+            ArgType::Standalone(_) => None,
+        };
+        let any = !self.ecj && args.iter().any(|a| settled(a).is_some());
+        any.then(|| {
+            args.iter()
+                .map(|a| settled(a).unwrap_or_else(|| a.clone()))
+                .collect()
+        })
+    }
+
     fn erase_raw_calls<'d>(&self, args: &[ArgType<'d>]) -> Option<Vec<ArgType<'d>>> {
         let raw = |p: &PartialCall<'d>| {
             !p.unchecked
@@ -3975,6 +4024,7 @@ impl Types<'_> {
                         raw_branch: true,
                         raw_argument: false,
                         erased: OnceCell::new(),
+                        settled: OnceCell::new(),
                         varargs: p.varargs,
                         phase: p.phase,
                         poly: p.poly.clone(),

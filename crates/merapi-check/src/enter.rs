@@ -2552,13 +2552,13 @@ enum Lowering {
     Body,
 }
 
-fn is_diamond(creation: &SyntaxNode) -> bool {
+pub(crate) fn is_diamond(creation: &SyntaxNode) -> bool {
     ast::NewExpr::cast(creation.clone())
         .and_then(|n| n.ty()?.type_arguments())
         .is_some_and(|args| args.is_diamond())
 }
 
-fn is_deferred_arg(arg: &SyntaxNode) -> bool {
+pub(crate) fn is_deferred_arg(arg: &SyntaxNode) -> bool {
     match arg.kind() {
         LAMBDA_EXPR | METHOD_REF | PAREN_EXPR | CONDITIONAL_EXPR | SWITCH_EXPR => true,
         METHOD_CALL => !arg.children().any(|c| c.kind() == TYPE_ARGUMENTS),

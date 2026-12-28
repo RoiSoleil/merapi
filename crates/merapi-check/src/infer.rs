@@ -3385,7 +3385,7 @@ fn vanilla_context(call: &merapi_syntax::SyntaxNode) -> bool {
     false
 }
 
-fn implicit_lambda(node: &ast::Expr) -> bool {
+pub(crate) fn implicit_lambda(node: &ast::Expr) -> bool {
     matches!(strip(node), ast::Expr::LambdaExpr(l)
         if !l.parameters().is_empty() && !l.has_explicit_types())
 }
