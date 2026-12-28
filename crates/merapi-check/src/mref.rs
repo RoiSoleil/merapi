@@ -132,6 +132,7 @@ pub(crate) const CAPTURE_SITE: u32 = 0;
 pub(crate) const CAPTURE_RESULT: u32 = 1;
 pub(crate) const CAPTURE_ARG: u32 = 2;
 const CAPTURE_PARAM: u32 = 3;
+const POLYMORPHIC_RETURN: u32 = (1 << 30) - 3;
 
 fn mref_key(pos: TextSize) -> u32 {
     u32::from(pos) | 0x8000_0000
@@ -2738,7 +2739,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             self.start_missing_lookup(class, None, at, receiver);
         }
-        let lookup = match self.mref_lookup(&q, m, &desc.params, targs.as_deref()) {
+        let mut lookup = match self.mref_lookup(&q, m, &desc.params, targs.as_deref()) {
             Ok(l) => l,
             Err(e) => {
                 if self.cx.sources.options.ecj.active
@@ -2891,7 +2892,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let mut unchecked = false;
         let mut targeted_error = None;
+        let polymorphic = self
+            .polymorphic_reference(&lookup, &desc)
+            .filter(|_| !self.syms().ecj);
+        if let Some(instance) = &polymorphic {
+            if lookup.kind == Kind::Unbound {
+                self.polymorphic_arity_error(at, &lookup, instance);
+                return Expr::error(pos);
+            }
+            lookup.phase = Phase::Basic;
+        }
         let inst = match lookup.kind {
+            _ if let Some(instance) = polymorphic => instance,
             Kind::ArrayCtor => MethodType::new(
                 vec![Type::Primitive(PrimitiveType::Int)],
                 lookup.site.clone(),
@@ -3323,8 +3335,83 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn polymorphic_reference(&self, lookup: &Lookup, desc: &MethodType) -> Option<MethodType> {
+        let info = self.model().method(lookup.method?)?;
+        if !info.flags.contains(Flags::SIGNATURE_POLYMORPHIC) {
+            return None;
+        }
+        let ret = if info.ret == self.syms().object_type() {
+            desc.ret.clone()
+        } else {
+            info.ret.clone()
+        };
+        Some(MethodType::new(
+            desc.params.to_vec(),
+            ret,
+            desc.throws.to_vec(),
+        ))
+    }
+
+    fn polymorphic_arity_error(
+        &mut self,
+        at: merapi_span::Span,
+        lookup: &Lookup,
+        instance: &MethodType,
+    ) {
+        let Some(method) = lookup.method else {
+            return;
+        };
+        let types = self.types();
+        let list = |shown: &[Type]| match shown {
+            [] => "no arguments".to_string(),
+            shown => types.display_list(shown),
+        };
+        let args = [
+            self.model()
+                .method(method)
+                .map(|i| i.name.to_string())
+                .unwrap_or_default(),
+            String::new(),
+            types.kind_name(method.class).to_string(),
+            types.class_symbol(method.class),
+            list(&instance.params),
+            list(&lookup.args),
+            "actual and formal argument lists differ in length".to_string(),
+        ];
+        self.error(messages::CANT_APPLY_METHOD, at, &args);
+    }
+
+    fn polymorphic_instance(
+        &self,
+        lookup: &Lookup,
+        desc: &MethodType,
+        pos: TextSize,
+    ) -> Option<MethodType> {
+        let mut instance = self.polymorphic_reference(lookup, desc)?;
+        if lookup.kind == Kind::Unbound {
+            instance.params = desc.params.iter().skip(1).cloned().collect();
+        }
+        let key = (pos, POLYMORPHIC_RETURN, self.syms().object_type());
+        if let Some(ret) = self.cx.mref_captures.borrow().get(&key) {
+            instance.ret = ret.clone();
+        }
+        Some(instance)
+    }
+
+    fn erased_descriptor(&self, inst: &MethodType) -> Symbol {
+        let types = self.types();
+        let params: Vec<Type> = inst.params.iter().map(|p| types.erasure(p)).collect();
+        let ret = types.erasure(&inst.ret);
+        Symbol::intern(&merapi_model::types::method_descriptor(
+            &params,
+            &ret,
+            self.model(),
+        ))
+    }
+
     fn mref_cand(&self, method: MethodId, inst: &MethodType) -> Cand {
         let minfo = self.model().method(method).expect("method info");
+        let polymorphic = minfo.flags.contains(Flags::SIGNATURE_POLYMORPHIC);
         Cand {
             owner: method.class,
             name: minfo.name,
@@ -3333,7 +3420,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             varargs: minfo.flags.contains(Flags::VARARGS),
             flags: minfo.flags,
             ret: inst.ret.clone(),
-            descriptor: minfo.descriptor,
+            descriptor: if polymorphic {
+                self.erased_descriptor(inst)
+            } else {
+                minfo.descriptor
+            },
             thrown: inst.throws.clone(),
             infer: false,
             raw_site: None,
@@ -3981,11 +4072,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         &mut self,
         q: Qual,
         mut lookup: Lookup,
-        inst: MethodType,
+        mut inst: MethodType,
         info: &crate::lambda::TargetInfo,
         pos: TextSize,
         mref_annos: Vec<crate::annotate::TypeAnno>,
     ) -> Expr {
+        let polymorphic = self.polymorphic_instance(&lookup, &info.desc, pos);
+        let descriptor = polymorphic.as_ref().map(|i| self.erased_descriptor(i));
+        if let Some(instance) = polymorphic {
+            lookup.phase = Phase::Basic;
+            inst = instance;
+        }
         let func = self.functional_info(&info.target, &info.desc);
         let interface = self.resolve_object_method(&mut lookup);
         if self.needs_conversion(&lookup, interface, &info.desc) {
@@ -4038,7 +4135,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let member = MemberRef {
             owner,
             name: minfo.name,
-            descriptor: minfo.descriptor,
+            descriptor: descriptor.unwrap_or(minfo.descriptor),
             owner_is_interface,
         };
         let object_method = if interface.is_some() {
@@ -4272,6 +4369,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         if legacy {
             let declared: Vec<Type> = match lookup.kind {
                 Kind::ArrayCtor => vec![Type::Primitive(PrimitiveType::Int)],
+                _ if minfo.is_some_and(|m| m.flags.contains(Flags::SIGNATURE_POLYMORPHIC)) => {
+                    inst.params.to_vec()
+                }
                 _ => minfo.map(|m| m.params.to_vec()).unwrap_or_default(),
             };
             let check_intersection = varargs_conv || declared.len() == remaining.len();
@@ -4525,7 +4625,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.cx.sources.options.javac >= LEGACY_MREF_LAMBDA_BEFORE || !call.ty.is_reference() {
             return call;
         }
-        let returned = self.types().erasure(&minfo.ret);
+        let returned = if minfo.flags.contains(Flags::SIGNATURE_POLYMORPHIC) {
+            self.types().erasure(&inst.ret)
+        } else {
+            self.types().erasure(&minfo.ret)
+        };
         let ty = self.types().erasure(&call.ty);
         if self.types().is_subtype(&returned, &ty) {
             call
@@ -5196,6 +5300,28 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
             .mref_lookup(&self.qual, &self.node, &params, self.targs.as_deref())
             .map_err(|e| self.fail(e.fragment))?;
         let void = matches!(desc.ret, Type::Void);
+        if let Some(instance) = env.polymorphic_reference(&lookup, &desc) {
+            let ret = cx.as_inst_type(&desc.ret);
+            if instance.ret == desc.ret && cx.mode != DeferredMode::Speculative {
+                let key = (
+                    TextSize::from(self.pos()),
+                    POLYMORPHIC_RETURN,
+                    env.syms().object_type(),
+                );
+                let origin = env.origins(cx, &[ret]).remove(0);
+                let erased = env.types().erasure(&origin);
+                env.cx.mref_captures.borrow_mut().insert(key, erased);
+            }
+            if !env.syms().ecj {
+                if lookup.kind == Kind::Unbound {
+                    return Err(self.fail(""));
+                }
+                if instance.ret == desc.ret {
+                    self.ex_constraints(cx, &[], &desc);
+                    return Ok(());
+                }
+            }
+        }
         let inst = match lookup.kind {
             Kind::ArrayCtor | Kind::ArrayClone => None,
             _ => {
