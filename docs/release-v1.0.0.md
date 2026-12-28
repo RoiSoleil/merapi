@@ -47,7 +47,7 @@ Each project was built with `javac` and with Merapi, on the same JDK.
 | Compilation time with annotation processors or plug-ins, median | 1.79 times faster | 2.06 times faster |
 | Compilation time without them, median | 5.71 times faster | 6.04 times faster |
 
-Sources: [run of 2026-12-19](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105), Merapi `f40214e1`, and [run of 2026-12-27](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/52141068671), Merapi `ceb0c28ca`. Both runs were on Linux. This release has two later fixes, for very long string concatenations and for extremely nested code. The figures were not measured again.
+Sources: [run of 2026-12-19](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105), Merapi `f40214e1`, and [run of 2026-12-27](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/52141068671), Merapi `ceb0c28ca`. Both runs were on Linux. This release has three later fixes: for very long string concatenations, for extremely nested code, and for code beyond the limits of the class files, such as 100,000 local variables in a method. The figures were not measured again.
 
 - **Only the compilation is 4.3 times faster.** The full build is 1.36 times faster, because Maven also downloads dependencies and runs other plug-ins.
 - **The gain depends on the size of the project.** When Merapi needs at least one second, compilation is 2.74 times faster (median of 567 projects). With annotation processors or plug-ins, it is 2.06 times faster (381 projects).
