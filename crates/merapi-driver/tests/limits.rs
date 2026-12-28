@@ -131,7 +131,8 @@ fn ecj_mode_refuses_too_many_local_variables() {
     let source = format!("class C {{ void m() {{ {longs} }} }}");
     let (code, text, written) = compile(&jdk.home, "ecj", &source);
     let head: String = text.chars().take(400).collect();
-    assert_eq!(code, Some(255), "{head}");
+    let expected = if cfg!(windows) { -1 } else { 255 };
+    assert_eq!(code, Some(expected), "{head}");
     assert!(text.contains(LOCALS), "{head}");
     assert!(written.is_empty());
 }
@@ -292,7 +293,8 @@ fn captured_variables_count_as_constructor_parameters() {
         return;
     };
     let (code, text, written) = compile(&jdk.home, "ecj", &source(255));
-    assert_eq!(code, Some(255));
+    let expected = if cfg!(windows) { -1 } else { 255 };
+    assert_eq!(code, Some(expected));
     assert!(text.contains("emulated parameter val$c253 is exceeding"));
     assert!(!text.contains("constant pool reference"));
     assert!(written.is_empty());
