@@ -1541,6 +1541,7 @@ impl Attr<'_, '_> {
                 containers.push((container.ty, first.pos, first.node.clone()));
                 let names = target_set(self.cx, container.ty);
                 let c_decl = names.any(|t| decl_applicable(t, kind))
+                    || kind == DeclKind::RecordComponent
                     || (!separates(kind) && names.any(|t| t == "TYPE_USE"));
                 let c_type = separates(kind)
                     && names.any(|t| t == "TYPE_USE")

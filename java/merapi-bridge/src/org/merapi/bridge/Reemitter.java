@@ -43,6 +43,7 @@ final class Reemitter implements TaskListener {
         final Map<Tree, Long> classStarts = new IdentityHashMap<>();
         final Map<Tree, List<long[]>> annotations = new IdentityHashMap<>();
         final Map<Tree, Long> flags = new IdentityHashMap<>();
+        final Map<Tree, Long> components = new IdentityHashMap<>();
         boolean deep;
         String text;
         int[] lineStarts;
@@ -89,6 +90,60 @@ final class Reemitter implements TaskListener {
             }
             return super.scan(tree, unused);
         }
+    }
+
+    private static final class Content extends TreeScanner<Void, Void> {
+        long hash = 17;
+
+        void mix(long value) {
+            hash = (hash ^ value) * 0x100000001b3L;
+        }
+
+        @Override
+        public Void scan(Tree tree, Void unused) {
+            if (tree == null) {
+                mix(1);
+                return null;
+            }
+            mix(tree.getKind().ordinal() + 2);
+            if (tree instanceof JCTree.JCIdent ident) {
+                mix(ident.name.toString().hashCode());
+            } else if (tree instanceof JCTree.JCFieldAccess select) {
+                mix(select.name.toString().hashCode());
+            } else if (tree instanceof JCTree.JCLiteral literal) {
+                mix(java.util.Objects.hashCode(literal.value));
+            } else if (tree instanceof JCTree.JCPrimitiveTypeTree primitive) {
+                mix(primitive.typetag.ordinal());
+            } else if (tree instanceof JCTree.JCAnnotation annotation) {
+                scan(annotation.annotationType, null);
+                for (JCTree.JCExpression argument : annotation.args) {
+                    scan(argument instanceof JCTree.JCAssign assign && assign.lhs instanceof JCTree.JCIdent name
+                            && name.name.contentEquals("value") ? assign.rhs : argument, null);
+                }
+                return null;
+            }
+            super.scan(tree, null);
+            mix(3);
+            return null;
+        }
+    }
+
+    static long content(Tree tree) {
+        Content content = new Content();
+        content.scan(tree, null);
+        return content.hash;
+    }
+
+    private static long componentContent(Tree member) {
+        JCTree.JCVariableDecl field = (JCTree.JCVariableDecl) member;
+        Content content = new Content();
+        content.mix(field.name.toString().hashCode());
+        content.mix(LinePretty.isVarargs(field) ? 1 : 0);
+        content.scan(field.vartype, null);
+        for (JCTree.JCAnnotation annotation : LinePretty.componentAnnotations(field)) {
+            content.scan(annotation, null);
+        }
+        return content.hash;
     }
 
     private long deepShape(Tree tree) {
@@ -294,6 +349,9 @@ final class Reemitter implements TaskListener {
             }
             unit.entries.put(member, new Entry(shape(unit, member), positions.getStartPosition(cu, member),
                     positions.getEndPosition(cu, member)));
+            if (component(member)) {
+                unit.components.put(member, componentContent(member));
+            }
         }
     }
 
@@ -525,7 +583,8 @@ final class Reemitter implements TaskListener {
             if ((flags(member) & ENUM) != 0 || before.start() < 0 || before.end() <= before.start()) {
                 continue;
             }
-            if (shape(unit, member) != before.shape()) {
+            if (shape(unit, member) != before.shape()
+                    && !(component(member) && unit.components.get(member) == componentContent(member))) {
                 changed.add(member);
             }
         }

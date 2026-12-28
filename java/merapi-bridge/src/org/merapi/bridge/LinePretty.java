@@ -1,5 +1,6 @@
 package org.merapi.bridge;
 
+import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.tree.JCTree;
 import com.sun.tools.javac.tree.Pretty;
 import com.sun.tools.javac.tree.TreeInfo;
@@ -101,6 +102,43 @@ final class LinePretty extends Pretty {
 
     int line() {
         return line;
+    }
+
+    private static Symbol.RecordComponent component(JCTree.JCVariableDecl field) {
+        if (field.sym != null && field.sym.owner instanceof Symbol.ClassSymbol record) {
+            for (Symbol.RecordComponent component : record.getRecordComponents()) {
+                if (component.name == field.name) {
+                    return component;
+                }
+            }
+        }
+        return null;
+    }
+
+    static List<JCTree.JCAnnotation> componentAnnotations(JCTree.JCVariableDecl field) {
+        Symbol.RecordComponent component = component(field);
+        List<JCTree.JCAnnotation> declared = component == null ? List.nil() : component.getOriginalAnnos();
+        if (declared.isEmpty()) {
+            return field.mods.annotations;
+        }
+        java.util.List<Long> known = new java.util.ArrayList<>();
+        for (JCTree.JCAnnotation annotation : declared) {
+            known.add(Reemitter.content(annotation));
+        }
+        for (JCTree.JCAnnotation annotation : field.mods.annotations) {
+            if (!known.remove((Object) Reemitter.content(annotation))) {
+                declared = declared.append(annotation);
+            }
+        }
+        return declared;
+    }
+
+    static boolean isVarargs(JCTree.JCVariableDecl field) {
+        if ((field.mods.flags & VARARGS) != 0) {
+            return true;
+        }
+        Symbol.RecordComponent component = component(field);
+        return component != null && component.isVarargs();
     }
 
     private void reach(long position) throws IOException {
@@ -217,8 +255,8 @@ final class LinePretty extends Pretty {
             return;
         }
         try {
-            printAnnotations(tree.mods.annotations);
-            if ((tree.mods.flags & VARARGS) == 0) {
+            printAnnotations(componentAnnotations(tree));
+            if (!isVarargs(tree)) {
                 printExpr(tree.vartype);
                 print(" ");
             } else {
