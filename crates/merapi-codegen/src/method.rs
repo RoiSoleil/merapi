@@ -2919,6 +2919,16 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     #[inline]
+    fn qualifying_class(
+        &self,
+        receiver: &Expr,
+        field: &MemberRef,
+    ) -> Option<merapi_model::ClassId> {
+        let class = receiver.ty.class_id().filter(|&c| c != field.owner)?;
+        let inherited = self.model.is_subclass(class, field.owner).unwrap_or(false);
+        inherited.then_some(class)
+    }
+
     fn member_ref(&mut self, m: &MemberRef, field: bool) -> u16 {
         if let Some(&i) = self.member_refs.get(&(*m, field)) {
             return i;
@@ -3601,6 +3611,18 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                             let at = self.here();
                             self.record_annos(then, at);
                         }
+                    } else if let ExprKind::StaticField { field, .. } = &then.kind
+                        && field.owner_is_interface
+                        && let Some(owner) = self.qualifying_class(first, field)
+                    {
+                        let field = MemberRef {
+                            owner,
+                            owner_is_interface: false,
+                            ..*field
+                        };
+                        let i = self.member_ref(&field, true);
+                        let vt = self.vt(&then.ty);
+                        self.op_const(Opcode::Getstatic, i, 0, Some(vt));
                     } else {
                         self.gen_expr(then);
                     }

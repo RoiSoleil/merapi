@@ -1347,6 +1347,13 @@ impl Attr<'_, '_> {
         }
         let Some(c) = v.constant.clone() else {
             let at = self.attribute_span(expr.syntax());
+            if self.syms().ecj
+                && let crate::ir::ExprKind::Unbox { expr: boxed, .. } = &v.kind
+            {
+                let args = [self.ecj_short_type(&boxed.ty), self.ecj_short_type(&v.ty)];
+                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+                return None;
+            }
             self.error(messages::ATTRIBUTE_VALUE_MUST_BE_CONSTANT, at, &[]);
             return None;
         };

@@ -231,6 +231,7 @@ pub const MISSING_ENCLOSING_INSTANCE_FOR_SUPER: MessageKey = ecj(
     "W5044",
     "No enclosing instance of type {0} is accessible to invoke the super constructor. Must define a constructor and explicitly qualify its super constructor invocation with an instance of {0} (e.g. x.super() where x is an instance of {0}).",
 );
+pub const AMBIGUOUS_FIELD: MessageKey = ecj("W5045", "The field {0} is ambiguous");
 pub const ILLEGAL_QUALIFIED_PARAMETERIZED_ALLOCATION: MessageKey = ecj(
     "W4586",
     "Cannot allocate the member type {0} using a parameterized compound name; use its simple name and an enclosing instance of type {1}",

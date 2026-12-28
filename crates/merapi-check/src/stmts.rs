@@ -294,7 +294,8 @@ impl Attr<'_, '_> {
                                 | ExprKind::Field { .. }
                                 | ExprKind::StaticField { .. }
                                 | ExprKind::Error
-                        );
+                        ) || matches!(&v.kind, ExprKind::Seq { then, .. }
+                            if matches!(then.kind, ExprKind::StaticField { .. }));
                         if !is_var_ref || matches!(e, ast::Expr::ParenExpr(_)) {
                             self.error(messages::TRY_WITH_RESOURCES_EXPR_NEEDS_VAR, at, &[]);
                         } else if !v.is_error() && !self.types().is_subtype(&v.ty, &auto_closeable)

@@ -481,7 +481,90 @@ fn erroneous_param_names(cx: &ClassCx<'_>, id: MethodId) -> Option<Vec<Option<St
 }
 
 impl Attr<'_, '_> {
-    fn ambiguous_field(&mut self, a: FieldId, b: FieldId, name: &str, at: Span) {
+    fn ecj_ambiguous_field(&mut self, name: &str, node: &SyntaxNode) {
+        let whole = crate::unused::trimmed_range(node);
+        let text = node.text().to_string();
+        let (shown, range) = match crate::ecjcast::qualified_name(node) {
+            true => (text.chars().filter(|c| !c.is_whitespace()).collect(), whole),
+            false => {
+                let start = whole.end() - merapi_span::TextSize::of(name);
+                let range = merapi_span::TextRange::new(start, whole.end());
+                (name.to_string(), range)
+            }
+        };
+        let at = Span::new(self.cx.file, range);
+        self.error(crate::ecj_messages::AMBIGUOUS_FIELD, at, &[shown]);
+    }
+
+    fn ecj_cast_bounds(&self, bounds: impl Iterator<Item = ClassId>) -> Vec<ClassId> {
+        let types = self.types();
+        let mut kept: Vec<ClassId> = Vec::new();
+        for bound in bounds {
+            let related = kept.iter().position(|&prior| {
+                types.is_interface(prior)
+                    && (types.is_subclass(bound, prior) || types.is_subclass(prior, bound))
+            });
+            match related {
+                Some(i) if types.is_subclass(bound, kept[i]) => kept[i] = bound,
+                Some(_) => {}
+                None => kept.push(bound),
+            }
+        }
+        kept
+    }
+
+    fn site_field(&self, site: &Type, class: ClassId, name: &str) -> (FieldLookup, ClassId) {
+        let bounds = match self.upper_intersection(site) {
+            Some(_) => self.receiver_components(site),
+            None => return (self.lookup_field(class, name, class), class),
+        };
+        let mut hidden = None;
+        let mut best = FieldLookup::NotFound;
+        let mut through = class;
+        let bounds = bounds.iter().filter_map(Type::class_id);
+        let bounds = match site {
+            Type::Intersection(_) if self.syms().ecj => self.ecj_cast_bounds(bounds),
+            _ => bounds.collect(),
+        };
+        for bound in bounds {
+            let (mut found, inaccessible) = self.lookup_accessible_field(bound, name, bound);
+            hidden = hidden.or(inaccessible);
+            if let FieldLookup::Found(f) = found
+                && let Some(info) = self.model().field(f)
+                && info.flags.contains(Flags::PRIVATE)
+            {
+                hidden = hidden.or(Some(f));
+                found = FieldLookup::NotFound;
+            }
+            best = match (best, found) {
+                (FieldLookup::Found(a), FieldLookup::Found(b)) if a.class != b.class => {
+                    FieldLookup::Ambiguous(a, b)
+                }
+                (FieldLookup::Found(a), FieldLookup::Ambiguous(b, _)) => {
+                    FieldLookup::Ambiguous(a, b)
+                }
+                (FieldLookup::NotFound, other) => other,
+                (current, _) => current,
+            };
+            match best {
+                FieldLookup::Found(f) if !self.types().is_subclass(class, f.class) => {
+                    through = f.class;
+                }
+                FieldLookup::Ambiguous(..) => break,
+                _ => {}
+            }
+        }
+        match (best, hidden) {
+            (FieldLookup::NotFound, Some(f)) => (FieldLookup::Found(f), class),
+            _ => (best, through),
+        }
+    }
+
+    fn ambiguous_field(&mut self, a: FieldId, b: FieldId, name: &str, at: Span, node: &SyntaxNode) {
+        if self.syms().ecj {
+            self.ecj_ambiguous_field(name, node);
+            return;
+        }
         let first = self.types().class_symbol(a.class);
         let second = self.types().class_symbol(b.class);
         let var = format!("variable {name}");
@@ -1306,9 +1389,18 @@ impl Attr<'_, '_> {
         self.cx
             .sources
             .record_use(crate::unused::Used::Field(field), at.file, pos);
-        let owner_is_interface = self.types().is_interface(site);
+        let owner = match receiver.is_some()
+            && !is_super
+            && field.class != site
+            && self.types().is_interface(field.class)
+            && hides_field(model, site, field)
+        {
+            true => field.class,
+            false => site,
+        };
+        let owner_is_interface = self.types().is_interface(owner);
         let member = MemberRef {
-            owner: site,
+            owner,
             name,
             descriptor,
             owner_is_interface,
@@ -1586,15 +1678,18 @@ impl Attr<'_, '_> {
         let kind = self.simple_field_problem_kind(node);
         let model = self.model();
         let mut inaccessible: Option<(ClassId, FieldId)> = None;
-        let lookup = if self.class_header {
+        let mut lookup = if self.class_header {
             FieldLookup::NotFound
         } else {
             self.lookup_field_sym(self.cx.class, sym, self.cx.class)
         };
         let mut field_ambiguity: Option<(FieldId, FieldId)> = None;
         if let FieldLookup::Ambiguous(a, b) = lookup {
-            self.ambiguous_field(a, b, &name, at);
-            return Resolved::Error;
+            self.ambiguous_field(a, b, &name, at, node);
+            if self.syms().ecj {
+                return Resolved::Error;
+            }
+            lookup = FieldLookup::Found(a);
         }
         if let FieldLookup::Found(f) = lookup {
             let inherited_private = f.class != self.cx.class
@@ -1625,7 +1720,7 @@ impl Attr<'_, '_> {
             return r;
         }
         if let Some((a, b)) = field_ambiguity {
-            self.ambiguous_field(a, b, &name, at);
+            self.ambiguous_field(a, b, &name, at, node);
             return Resolved::Error;
         }
         let scope = self.cx.sources.scope(model, self.cx.scope.file_index);
@@ -1990,10 +2085,13 @@ impl Attr<'_, '_> {
             Resolved::Type(c) => {
                 self.start_missing_lookup(c, Some(name.as_ref()), at, None);
                 self.ecj_missing_field(c, &name, node);
-                let lookup = self.lookup_field(c, &name, c);
+                let mut lookup = self.lookup_field(c, &name, c);
                 if let FieldLookup::Ambiguous(a, b) = lookup {
-                    self.ambiguous_field(a, b, &name, at);
-                    return Resolved::Error;
+                    self.ambiguous_field(a, b, &name, at, node);
+                    if self.syms().ecj {
+                        return Resolved::Error;
+                    }
+                    lookup = FieldLookup::Found(a);
                 }
                 if let FieldLookup::Found(f) = lookup {
                     let accessible = model
@@ -2145,7 +2243,7 @@ impl Attr<'_, '_> {
                 for &c in &bounds {
                     let lookup = self.lookup_field(c, &name, c);
                     if let FieldLookup::Ambiguous(a, b) = lookup {
-                        self.ambiguous_field(a, b, &name, at);
+                        self.ambiguous_field(a, b, &name, at, node);
                         return Resolved::Error;
                     }
                     if let FieldLookup::Found(f) = lookup {
@@ -2259,10 +2357,13 @@ impl Attr<'_, '_> {
                         }
                         self.start_missing_lookup(class, Some(name.as_ref()), at, Some(e.pos));
                         self.ecj_missing_field(class, &name, node);
-                        let lookup = self.lookup_field(class, &name, class);
+                        let (mut lookup, through) = self.site_field(t, class, &name);
                         if let FieldLookup::Ambiguous(a, b) = lookup {
-                            self.ambiguous_field(a, b, &name, at);
-                            return Resolved::Error;
+                            self.ambiguous_field(a, b, &name, at, node);
+                            if self.syms().ecj {
+                                return Resolved::Error;
+                            }
+                            lookup = FieldLookup::Found(a);
                         }
                         if let FieldLookup::Found(f) = lookup {
                             let is_static = model
@@ -2287,16 +2388,14 @@ impl Attr<'_, '_> {
                             {
                                 self.check_field_init(f, false, false, tok, pos, at);
                             }
-                            if is_static
+                            let static_site = (is_static
                                 && ecj
                                 && !model.field(f).is_some_and(|i| i.missing_type_problem)
-                                && model
-                                    .field(f)
-                                    .is_some_and(|i| self.accessible(f.class, i.flags, class))
-                            {
-                                let name_at = Span::new(self.cx.file, tok.text_range());
-                                self.ecj_static_field(f.class, &e.ty, false, &name, name_at);
-                            }
+                                && (!crate::ecjcast::qualified_name(node)
+                                    || model.field(f).is_some_and(|i| {
+                                        self.accessible(f.class, i.flags, through)
+                                    })))
+                            .then(|| e.ty.clone());
                             let selected = self.diags.len();
                             let whole_at = crate::enter::span(
                                 self.cx.file,
@@ -2307,7 +2406,7 @@ impl Attr<'_, '_> {
                             let receiver_at =
                                 Span::new(self.cx.file, crate::unused::trimmed_range(site_node));
                             let mut fe = self.field_expr(
-                                class,
+                                through,
                                 f,
                                 Some(e),
                                 pos,
@@ -2318,6 +2417,9 @@ impl Attr<'_, '_> {
                                 false,
                                 Some(receiver_at),
                             );
+                            if let Some(site) = static_site {
+                                self.ecj_static_field(f.class, &site, false, &name, field_name_at);
+                            }
                             if !ecj && !model.field(f).is_some_and(|i| i.missing_type_problem) {
                                 let constant = fe.constant.is_some()
                                     || model
@@ -2337,6 +2439,21 @@ impl Attr<'_, '_> {
                                     let to = selected + kept.map_or(0, |i| i + 1);
                                     self.diags[to..].rotate_right(1);
                                 }
+                            }
+                            if through != class
+                                && let ExprKind::Seq { first, .. } = &mut fe.kind
+                            {
+                                let ecj = self.syms().ecj;
+                                let at = match site_node.kind() {
+                                    PAREN_EXPR if !ecj => {
+                                        crate::unused::trimmed_range(site_node).start()
+                                    }
+                                    _ => first.pos,
+                                };
+                                let value = std::mem::replace(&mut **first, Expr::error(at));
+                                let kind = ExprKind::CheckCast(Box::new(value));
+                                **first = Expr::new(kind, Type::class(through), at);
+                                first.literal = !ecj;
                             }
                             if qualified_this(site_node)
                                 && let ExprKind::Field { named, .. } = &mut fe.kind
@@ -2465,8 +2582,21 @@ impl Attr<'_, '_> {
         false
     }
 
+    fn declared_field_type(&self, e: &Expr) -> Option<Type> {
+        let (ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. }) = &e.kind else {
+            return None;
+        };
+        let found = self.lookup_field(field.owner, field.name.as_str(), field.owner);
+        let info = self.model().field(found.found()?)?;
+        (!self.syms().ecj).then(|| info.ty.clone())
+    }
+
     pub fn value_location(&self, e: &Expr, site_node: &SyntaxNode) -> String {
-        let var_name = match &e.kind {
+        let read = match &e.kind {
+            ExprKind::Seq { then, .. } if !self.syms().ecj => &**then,
+            _ => e,
+        };
+        let var_name = match &read.kind {
             ExprKind::Local(id) => Some(self.locals[id.index()].name.to_string()),
             ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
                 Some(field.name.to_string())
@@ -2476,7 +2606,10 @@ impl Attr<'_, '_> {
         let _ = site_node;
         if var_name.is_none()
             && !self.cx.sources.options.ecj.active
-            && matches!(e.ty, Type::TypeVar(_) | Type::Captured(_))
+            && matches!(
+                e.ty,
+                Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_)
+            )
         {
             return match self.upper_intersection(&e.ty) {
                 Some(_) => String::new(),
@@ -2487,7 +2620,11 @@ impl Attr<'_, '_> {
             };
         }
         match (var_name, e.ty.class_id()) {
-            (Some(n), _) => format!("variable {} of type {}", n, self.display(&e.ty)),
+            (Some(n), _) => {
+                let declared = self.declared_field_type(read);
+                let shown = self.display(declared.as_ref().unwrap_or(&e.ty));
+                format!("variable {n} of type {shown}")
+            }
             (None, Some(c)) => {
                 let location = self.types().location(c);
                 let parameterized = matches!(&e.ty, Type::Class(c) if !c.args.is_empty());
@@ -5372,6 +5509,14 @@ fn assign_lhs(tok: &SyntaxToken) -> bool {
 pub(crate) fn this_or_super(node: &SyntaxNode) -> bool {
     use merapi_syntax::SyntaxKind::{SUPER_EXPR, THIS_EXPR};
     matches!(node.kind(), THIS_EXPR | SUPER_EXPR)
+}
+
+fn hides_field(model: &merapi_model::Model, site: ClassId, field: FieldId) -> bool {
+    let Some(info) = model.field(field) else {
+        return false;
+    };
+    let found = model.find_field(site, info.name.as_str());
+    !matches!(found, Ok(FieldLookup::Found(f)) if f == field)
 }
 
 fn private_hidden_by_site(site: &Type) -> bool {

@@ -290,7 +290,7 @@ fn context(outer: &SyntaxNode) -> Context {
     }
 }
 
-fn qualified_name(node: &SyntaxNode) -> bool {
+pub(crate) fn qualified_name(node: &SyntaxNode) -> bool {
     match node.kind() {
         NAME_EXPR => true,
         FIELD_ACCESS => ast::FieldAccess::cast(node.clone())

@@ -9535,6 +9535,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             (s, t) if s.is_reference() && t.is_reference() && components.len() > 1 => {
                 let source = s.clone();
                 let mut v = v;
+                let first = self.types().erasure(&target);
+                if !self.syms().ecj
+                    && matches!(inner, ast::Expr::ParenExpr(_))
+                    && !matches!(v.kind, ExprKind::Lambda(_) | ExprKind::MethodRef(_))
+                    && !self
+                        .types()
+                        .is_subtype(&self.types().erasure(&v.ty), &first)
+                {
+                    let at = v.pos;
+                    v = Expr::new(ExprKind::CheckCast(Box::new(v)), first, at);
+                }
                 for c in components.iter().skip(1) {
                     let erased = self.types().erasure(c);
                     let source = match self.syms().ecj {
@@ -10202,6 +10213,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             at,
                             &[kind.to_string(), field.name.to_string(), owner],
                         );
+                        self.error_before_static_lint(at);
                         return None;
                     }
                 }
@@ -10247,6 +10259,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         at,
                         &["static final".to_string(), field.name.to_string(), owner],
                     );
+                    self.error_before_static_lint(at);
                     return None;
                 }
             }
@@ -10257,6 +10270,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         e.constant = None;
         Some(e)
+    }
+
+    fn error_before_static_lint(&mut self, at: Span) {
+        if self.syms().ecj {
+            return;
+        }
+        let lint = self.diags.iter().rposition(|d| {
+            d.lint == Some("static") && d.primary.as_ref().is_some_and(|l| l.span == at)
+        });
+        if let Some(lint) = lint {
+            self.diags[lint..].rotate_right(1);
+        }
     }
 
     pub(crate) fn field_flags(&self, field: &MemberRef) -> Option<(merapi_model::FieldId, Flags)> {
