@@ -11,6 +11,7 @@ mod body;
 mod bridges;
 mod capture;
 mod check;
+pub mod class_order;
 pub mod constfold;
 mod cycles;
 mod dangling;

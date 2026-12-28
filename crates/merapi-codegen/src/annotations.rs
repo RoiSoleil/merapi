@@ -44,7 +44,7 @@ impl<'m> Emitter<'m> {
         self.buf.push('L');
         self.buf.push_str(name.as_str());
         self.buf.push(';');
-        pool.utf8(&self.buf)
+        pool.descriptor(&self.buf)
     }
 
     fn type_descriptor_index(&mut self, pool: &mut ConstantPoolBuilder, t: &Type) -> u16 {
@@ -55,7 +55,7 @@ impl<'m> Emitter<'m> {
                 let erased = other.erasure(model);
                 self.buf.clear();
                 erased.write_descriptor(model, &mut self.buf);
-                pool.utf8(&self.buf)
+                pool.descriptor(&self.buf)
             }
         }
     }

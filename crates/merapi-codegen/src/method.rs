@@ -469,7 +469,7 @@ impl PendingCode {
                         start: e.start,
                         end: e.end,
                         name,
-                        descriptor: pool.utf8(&strings[e.descriptor as usize]),
+                        descriptor: pool.descriptor(&strings[e.descriptor as usize]),
                         index: e.index,
                     }
                 })

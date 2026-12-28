@@ -1,8 +1,10 @@
 use std::io;
 use std::path::PathBuf;
 
+use merapi_check::class_order::Names;
 use merapi_check::ir::ClassUnit;
 use merapi_check::messages as limits;
+use merapi_codegen::PLAIN_TEXT;
 use merapi_codegen::{ClassError, Failure, Limit};
 use merapi_diag::{Diagnostic, MessageKey, messages};
 use merapi_model::{ClassId, Model};
@@ -126,6 +128,80 @@ fn generation_order(model: &Model, units: &[ClassUnit]) -> Vec<Vec<usize>> {
         order
     };
     groups.into_iter().map(inner_first).collect()
+}
+
+pub fn renamed(bytes: Vec<u8>, names: &Names) -> Vec<u8> {
+    let short = |at: usize| u16::from_be_bytes([bytes[at], bytes[at + 1]]);
+    let count = short(8);
+    let mut out = Vec::with_capacity(bytes.len() + 64);
+    let mut copied = 0;
+    let mut at = 10;
+    let mut index = 1;
+    while index < count {
+        let size = match bytes[at] {
+            1 => {
+                let end = at + 3 + usize::from(short(at + 1));
+                let text = &bytes[at + 3..end];
+                let new = match text.strip_prefix(&[PLAIN_TEXT]) {
+                    Some(plain) => Some(plain.to_vec()),
+                    None => std::str::from_utf8(text)
+                        .ok()
+                        .and_then(|text| renamed_text(text, names))
+                        .map(String::into_bytes),
+                };
+                if let Some(new) = new {
+                    out.extend_from_slice(&bytes[copied..=at]);
+                    out.extend_from_slice(&(new.len() as u16).to_be_bytes());
+                    out.extend_from_slice(&new);
+                    copied = end;
+                }
+                end - at
+            }
+            7 | 8 | 16 | 19 | 20 => 3,
+            15 => 4,
+            5 | 6 => 9,
+            _ => 5,
+        };
+        index += if matches!(bytes[at], 5 | 6) { 2 } else { 1 };
+        at += size;
+    }
+    out.extend_from_slice(&bytes[copied..]);
+    out
+}
+
+fn renamed_text(text: &str, names: &Names) -> Option<String> {
+    if !text.contains('$') {
+        return None;
+    }
+    let known = |name: &str| names.get(&Symbol::intern(name));
+    if let Some(name) = known(text) {
+        return Some(name.as_str().to_string());
+    }
+    if !text.contains(';') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut at = 0;
+    while let Some(kind) = text.as_bytes().get(at) {
+        at += 1;
+        if !matches!(kind, b'L' | b'T' | b'.') {
+            continue;
+        }
+        let Some(length) = text[at..].find([';', '<', '.', ':']) else {
+            break;
+        };
+        let end = at + length;
+        if *kind == b'L'
+            && let Some(name) = known(&text[at..end])
+        {
+            out.push_str(&text[copied..at]);
+            out.push_str(name.as_str());
+            copied = end;
+        }
+        at = end;
+    }
+    (copied > 0).then(|| out + &text[copied..])
 }
 
 #[cfg(test)]

@@ -118,6 +118,8 @@ fn mutf8_utf16_len(units: &[u16]) -> usize {
         .sum()
 }
 
+pub const PLAIN_TEXT: u8 = 0xFF;
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct FxHasher(u64);
 
@@ -290,6 +292,8 @@ pub struct ConstantPoolBuilder {
     desc_slots: Vec<Option<(u16, u8)>>,
     overflow: bool,
     too_long: Option<Box<[u8]>>,
+    separate: bool,
+    class_strings: bool,
 }
 
 impl Default for ConstantPoolBuilder {
@@ -321,6 +325,8 @@ impl ConstantPoolBuilder {
             desc_slots: Vec::new(),
             overflow: false,
             too_long: None,
+            separate: false,
+            class_strings: false,
         }
     }
 
@@ -432,8 +438,51 @@ impl ConstantPoolBuilder {
         }
     }
 
+    pub fn separate_names(&mut self) {
+        self.separate = true;
+    }
+
+    pub fn class_strings(&mut self, on: bool) {
+        self.class_strings = on;
+    }
+
+    #[inline]
+    fn plain<'b>(&self, text: Cow<'b, [u8]>) -> Cow<'b, [u8]> {
+        match self.separate {
+            true => Self::marked(text),
+            false => text,
+        }
+    }
+
+    #[cold]
+    fn marked(text: Cow<'_, [u8]>) -> Cow<'_, [u8]> {
+        if text.len() >= 0xFFFF || !text.contains(&b'$') {
+            return text;
+        }
+        let mut marked = Vec::with_capacity(text.len() + 1);
+        marked.push(PLAIN_TEXT);
+        marked.extend_from_slice(&text);
+        Cow::Owned(marked)
+    }
+
+    #[inline]
+    fn plain_string<'b>(&self, text: Cow<'b, [u8]>) -> Cow<'b, [u8]> {
+        match self.class_strings && !text.starts_with(b"lambda$") {
+            true => text,
+            false => self.plain(text),
+        }
+    }
+
     #[inline]
     pub fn utf8(&mut self, s: &str) -> u16 {
+        match self.plain(mutf8(s)) {
+            Cow::Borrowed(bytes) => self.utf8_bytes(bytes),
+            Cow::Owned(bytes) => self.utf8_vec(bytes),
+        }
+    }
+
+    #[inline]
+    pub fn descriptor(&mut self, s: &str) -> u16 {
         match mutf8(s) {
             Cow::Borrowed(bytes) => self.utf8_bytes(bytes),
             Cow::Owned(bytes) => self.utf8_vec(bytes),
@@ -708,13 +757,15 @@ impl ConstantPoolBuilder {
 
     #[inline]
     pub fn string(&mut self, s: &str) -> u16 {
-        self.named(&mutf8(s), PoolEntry::String)
+        let text = self.plain_string(mutf8(s));
+        self.named(&text, PoolEntry::String)
     }
 
     #[inline]
     pub fn string_utf16(&mut self, units: &[u16]) -> u16 {
         let mut b = Vec::with_capacity(mutf8_utf16_len(units));
         encode_mutf8_utf16(units, &mut b);
+        let b = self.plain_string(Cow::Owned(b)).into_owned();
         self.named_vec(b, PoolEntry::String)
     }
 
@@ -722,12 +773,13 @@ impl ConstantPoolBuilder {
     pub fn utf8_utf16(&mut self, units: &[u16]) -> u16 {
         let mut b = Vec::with_capacity(mutf8_utf16_len(units));
         encode_mutf8_utf16(units, &mut b);
+        let b = self.plain(Cow::Owned(b)).into_owned();
         self.utf8_vec(b)
     }
 
     #[inline]
     pub fn name_and_type(&mut self, name: &str, descriptor: &str) -> u16 {
-        let (n, d) = (mutf8(name), mutf8(descriptor));
+        let (n, d) = (self.plain(mutf8(name)), mutf8(descriptor));
         if let Some(i) = self.find_nat(&n, &d) {
             return i;
         }
@@ -737,30 +789,33 @@ impl ConstantPoolBuilder {
 
     #[inline]
     pub fn field_ref(&mut self, owner: &str, name: &str, descriptor: &str) -> u16 {
+        let name = self.plain(mutf8(name));
         self.member(
             PoolEntry::Fieldref,
             &mutf8(owner),
-            &mutf8(name),
+            &name,
             &mutf8(descriptor),
         )
     }
 
     #[inline]
     pub fn method_ref(&mut self, owner: &str, name: &str, descriptor: &str) -> u16 {
+        let name = self.plain(mutf8(name));
         self.member(
             PoolEntry::Methodref,
             &mutf8(owner),
-            &mutf8(name),
+            &name,
             &mutf8(descriptor),
         )
     }
 
     #[inline]
     pub fn interface_method_ref(&mut self, owner: &str, name: &str, descriptor: &str) -> u16 {
+        let name = self.plain(mutf8(name));
         self.member(
             PoolEntry::InterfaceMethodref,
             &mutf8(owner),
-            &mutf8(name),
+            &name,
             &mutf8(descriptor),
         )
     }
@@ -772,10 +827,11 @@ impl ConstantPoolBuilder {
         name: &str,
         descriptor: &str,
     ) -> u16 {
+        let name = self.plain(mutf8(name));
         self.member_entry(
             PoolEntry::InterfaceMethodref,
             &mutf8(owner),
-            &mutf8(name),
+            &name,
             &mutf8(descriptor),
             true,
         )
@@ -793,20 +849,22 @@ impl ConstantPoolBuilder {
 
     #[inline]
     pub fn dynamic(&mut self, bootstrap_method: u16, name: &str, descriptor: &str) -> u16 {
+        let name = self.plain(mutf8(name));
         self.with_nat(
             PoolEntry::Dynamic,
             bootstrap_method,
-            &mutf8(name),
+            &name,
             &mutf8(descriptor),
         )
     }
 
     #[inline]
     pub fn invoke_dynamic(&mut self, bootstrap_method: u16, name: &str, descriptor: &str) -> u16 {
+        let name = self.plain(mutf8(name));
         self.with_nat(
             PoolEntry::InvokeDynamic,
             bootstrap_method,
-            &mutf8(name),
+            &name,
             &mutf8(descriptor),
         )
     }

@@ -4645,6 +4645,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 &merapi_model::types::method_descriptor(&param_types, &cand.ret, self.model()),
             );
         }
+        self.record_call(node, &cand, false, targs.is_some());
         let is_static = cand.is_static();
         let mut ret = self.types().upper_bound(&cand.ret);
         if name == "getClass"
@@ -8405,6 +8406,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         ctor_span.unwrap_or(at),
                         &[owner, params, missing],
                     );
+                }
+                if let Some(made) = arg_list.as_ref().and_then(|l| l.syntax().parent()) {
+                    self.record_call(&made, &cand, diamond, targs.is_some());
                 }
                 if self.cx.sources.options.ecj.active {
                     self.ecj_call_casts(

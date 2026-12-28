@@ -327,6 +327,7 @@ pub struct FileData {
     pub module: ModuleId,
     pub package: Symbol,
     pub classes: Vec<usize>,
+    pub(crate) deferred_classes: bool,
     scope: OnceLock<FileScope>,
     implicit_class: OnceLock<bool>,
 }
@@ -569,6 +570,7 @@ pub struct Sources {
     pub(crate) anon_type_supers: parking_lot::Mutex<FxHashMap<usize, Type>>,
     pub anon_first_sites: parking_lot::Mutex<FxHashMap<ClassId, (usize, u32)>>,
     pub anon_next: FxHashMap<usize, u32>,
+    pub(crate) resolved_calls: parking_lot::Mutex<crate::class_order::Calls>,
     pub binary_flat_names: std::sync::atomic::AtomicBool,
     implicit_classes: bool,
     pub syms: Symtab,
@@ -1426,6 +1428,14 @@ struct Pending {
     diag_at: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Place {
+    encl: usize,
+    encl_name: Symbol,
+    member: Option<usize>,
+    static_ctx: bool,
+}
+
 struct Discover<'a> {
     object: ClassId,
     file_index: usize,
@@ -1446,6 +1456,8 @@ struct Discover<'a> {
     ecj: bool,
     defers_lints: bool,
     raw: bool,
+    deferred: bool,
+    order: Option<crate::class_order::Order>,
 }
 
 pub(crate) fn type_kind_name(kind: merapi_syntax::SyntaxKind) -> &'static str {
@@ -1853,6 +1865,16 @@ impl Discover<'_> {
         let mut member_index = 0usize;
         for child in body.children() {
             if child.kind() == ENUM_CONSTANT {
+                if self.order.is_some() {
+                    let place = Place {
+                        encl: index,
+                        encl_name: Symbol::intern(&internal),
+                        member: None,
+                        static_ctx: true,
+                    };
+                    self.ordered(&child, place, None);
+                    continue;
+                }
                 self.creation(&child, index, &internal, None, true);
                 continue;
             }
@@ -1993,6 +2015,16 @@ impl Discover<'_> {
             if !class_decl_kind(kind) && !declares_class(&child.green()) {
                 return;
             }
+            if self.order.is_some() && !class_decl_kind(kind) {
+                let place = Place {
+                    encl,
+                    encl_name: Symbol::intern(encl_name),
+                    member,
+                    static_ctx,
+                };
+                self.ordered(&child, place, None);
+                return;
+            }
             if class_decl_kind(kind) {
                 let Some(name) = decl_name_of(&child) else {
                     return;
@@ -2058,6 +2090,12 @@ impl Discover<'_> {
         }
         if !self.ecj {
             parts.sort_by_key(|(attribution, ..)| *attribution);
+            self.deferred |= parts.iter().any(|(attribution, _, part)| {
+                matches!(
+                    attribution,
+                    Attribution::Deferred | Attribution::DiamondDeferred
+                ) && declares_class(&part.green())
+            });
         }
         let from = self.lowered.len();
         let mut visited: Vec<(Lowering, u32, Vec<usize>)> = Vec::with_capacity(parts.len());
@@ -2092,6 +2130,406 @@ impl Discover<'_> {
             self.lowered.truncate(from);
             let classes = visited.into_iter().flat_map(|(.., classes)| classes);
             self.lowered.extend(classes);
+        }
+    }
+}
+
+const SYNTHETIC_CLASSES: usize = 16;
+
+impl Sources {
+    pub(crate) fn renumber(
+        &self,
+        model: &Model,
+        file_index: usize,
+        calls: FxHashMap<TextRange, crate::class_order::Call>,
+    ) -> crate::class_order::Names {
+        let mut names = crate::class_order::Names::default();
+        let file = &self.files[file_index];
+        let name = |c: &SourceClass| model.class_name(c.id);
+        let mut reserved = FxHashSet::default();
+        for (i, c) in self.classes().iter().enumerate() {
+            let module = self.files[c.file].module;
+            let explicit = || {
+                !matches!(c.kind, NestKind::Local | NestKind::Anonymous) && !self.inside_local(i)
+            };
+            if module == file.module && (c.file != file_index || explicit()) {
+                reserved.insert((module, name(c)));
+            }
+        }
+        let mut diagnostics = Vec::new();
+        let mut discover = Discover {
+            object: model.object_class(),
+            file_index,
+            file: file.file,
+            classes: Vec::new(),
+            pending: Vec::new(),
+            base: 0,
+            seen: FxHashMap::default(),
+            reserved: &reserved,
+            module: file.module,
+            counters: FxHashMap::default(),
+            diagnostics: &mut diagnostics,
+            early: false,
+            value_classes: false,
+            late_super: false,
+            source: self.options.source,
+            lowered: Vec::new(),
+            ecj: false,
+            defers_lints: true,
+            raw: false,
+            deferred: false,
+            order: Some(crate::class_order::Order {
+                calls,
+                ..Default::default()
+            }),
+        };
+        for &top in &file.classes {
+            let class = &self.classes()[top];
+            let Some(node) = self.class_node(top).filter(|_| class.supported) else {
+                continue;
+            };
+            let internal = name(class).as_str().to_string();
+            let simple = class.simple_name.to_string();
+            discover.class(
+                &node,
+                NestKind::Top,
+                None,
+                internal,
+                simple,
+                true,
+                None,
+                false,
+            );
+        }
+        let mut found = Vec::new();
+        for (class, pending) in discover.classes.iter().zip(&discover.pending) {
+            let key = (file_index, class.node.range.start(), class.node.kind);
+            let Some(old) = self.by_node.get().and_then(|nodes| nodes.get(&key)) else {
+                return names;
+            };
+            let old = name(&self.classes()[*old]);
+            found.push((old, Symbol::intern(&pending.internal)));
+        }
+        let own = self.classes().iter().filter(|c| c.file == file_index);
+        if own.count() != found.len() {
+            return names;
+        }
+        let made: FxHashSet<Symbol> = found.iter().map(|(_, new)| *new).collect();
+        let entered: FxHashSet<Symbol> = found.iter().map(|(old, _)| *old).collect();
+        for &top in &file.classes {
+            let outer = name(&self.classes()[top]);
+            let key = (outer, Symbol::intern(""));
+            let next = discover.counters.get(&key).copied().unwrap_or(1);
+            let before = self.anon_next.get(&top).copied().unwrap_or(next);
+            let free = |from: u32, used: &FxHashSet<Symbol>| {
+                let numbered = (from..).map(|n| Symbol::intern(&format!("{outer}${n}")));
+                let free = numbered.filter(|name| {
+                    !used.contains(name) && !reserved.contains(&(file.module, *name))
+                });
+                free.take(SYNTHETIC_CLASSES).collect::<Vec<_>>()
+            };
+            if next != before {
+                found.extend(free(before, &entered).into_iter().zip(free(next, &made)));
+            }
+        }
+        names.extend(found.into_iter().filter(|(old, new)| old != new));
+        names
+    }
+}
+
+impl Discover<'_> {
+    fn declare(&mut self, node: &SyntaxNode, place: Place) {
+        let encl_name = place.encl_name.as_str();
+        let (kind, simple) = match class_decl_kind(node.kind()) {
+            true => match decl_name_of(node) {
+                Some(name) => (NestKind::Local, ast::token_name(&name).to_string()),
+                None => return,
+            },
+            false => (NestKind::Anonymous, String::new()),
+        };
+        let internal = self.local_name(encl_name, &simple);
+        let Some(order) = self.order.as_mut().filter(|order| !order.repeated) else {
+            return;
+        };
+        let results = std::mem::take(&mut order.results);
+        self.class(
+            node,
+            kind,
+            Some(place.encl),
+            internal,
+            simple,
+            place.static_ctx,
+            place.member,
+            false,
+        );
+        if let Some(order) = &mut self.order {
+            order.results = results;
+        }
+    }
+
+    fn ordered(&mut self, node: &SyntaxNode, place: Place, context: Option<usize>) {
+        guarded(|| self.ordered_inner(node, place, context));
+    }
+
+    fn ordered_inner(&mut self, node: &SyntaxNode, place: Place, context: Option<usize>) {
+        if class_decl_kind(node.kind()) {
+            return self.declare(node, place);
+        }
+        if !declares_class(&node.green()) {
+            return;
+        }
+        let Some(results) = self.order.as_ref().map(|order| order.results) else {
+            return;
+        };
+        let results_in = |discover: &mut Self, results| {
+            if let Some(order) = &mut discover.order {
+                order.results = results;
+            }
+        };
+        match node.kind() {
+            METHOD_CALL | NEW_EXPR | ENUM_CONSTANT => self.ordered_creation(node, place, context),
+            PAREN_EXPR => {
+                for child in node.children() {
+                    self.ordered(&child, place, context);
+                }
+            }
+            CONDITIONAL_EXPR => {
+                for (i, child) in node.children().enumerate() {
+                    self.ordered(&child, place, context.filter(|_| i > 0));
+                }
+            }
+            LAMBDA_EXPR => {
+                results_in(self, [context, None]);
+                for child in node.children() {
+                    let result = context.filter(|_| child.kind() != BLOCK);
+                    self.ordered(&child, place, result);
+                }
+                results_in(self, results);
+            }
+            SWITCH_EXPR => {
+                results_in(self, [results[0], context]);
+                for child in node.children() {
+                    self.ordered(&child, place, None);
+                }
+                results_in(self, results);
+            }
+            SWITCH_RULE => {
+                for child in node.children() {
+                    if child.kind() == EXPR_STMT {
+                        for value in child.children() {
+                            self.ordered(&value, place, results[1]);
+                        }
+                    } else {
+                        self.ordered(&child, place, None);
+                    }
+                }
+            }
+            RETURN_STMT | YIELD_STMT => {
+                let result = results[usize::from(node.kind() == YIELD_STMT)];
+                for child in node.children() {
+                    self.ordered(&child, place, result);
+                }
+            }
+            _ => {
+                for child in node.children() {
+                    self.ordered(&child, place, None);
+                }
+            }
+        }
+    }
+
+    fn ordered_creation(&mut self, node: &SyntaxNode, place: Place, context: Option<usize>) {
+        let diamond = node.kind() == NEW_EXPR && is_diamond(node);
+        let mut deferred = Vec::new();
+        let mut body = None;
+        let mut rest = Vec::new();
+        for child in node.children() {
+            match child.kind() {
+                ARG_LIST => {
+                    for (i, arg) in child.children().enumerate() {
+                        match is_deferred_arg(&arg) {
+                            true => deferred.push((i, arg)),
+                            false => self.ordered(&arg, place, None),
+                        }
+                    }
+                }
+                CLASS_BODY => body = Some(child),
+                _ => rest.push(child),
+            }
+            if node.kind() != METHOD_CALL {
+                for child in rest.drain(..) {
+                    self.ordered(&child, place, None);
+                }
+            }
+        }
+        for child in rest {
+            self.ordered(&child, place, None);
+        }
+        let call = self
+            .order
+            .as_ref()
+            .and_then(|order| order.calls.get(&node.text_range()).cloned())
+            .unwrap_or_default();
+        if !diamond {
+            if let Some(body) = &body {
+                self.declare(body, place);
+            }
+            self.ordered_arguments(&deferred, &call, place, context);
+            return;
+        }
+        self.ordered_arguments(&deferred, &call, place, context);
+        let Some(body) = body else {
+            return;
+        };
+        let repeated = self.order.as_ref().is_some_and(|order| order.repeated);
+        if repeated {
+            return;
+        }
+        match (context, &mut self.order) {
+            (Some(context), Some(order)) => {
+                let listener = crate::class_order::Listener::Class {
+                    body,
+                    arguments: deferred.into_iter().map(|(_, arg)| arg).collect(),
+                    place,
+                    early: self.early,
+                };
+                order.contexts[context]
+                    .listeners
+                    .push((order.formal.clone(), listener));
+            }
+            _ => {
+                let arguments: Vec<SyntaxNode> = deferred.into_iter().map(|(_, a)| a).collect();
+                self.declare_inferred(&body, &arguments, place);
+            }
+        }
+    }
+
+    fn declare_inferred(&mut self, body: &SyntaxNode, arguments: &[SyntaxNode], place: Place) {
+        self.declare(body, place);
+        if let Some(order) = &mut self.order {
+            order.repeated = true;
+        }
+        for argument in arguments {
+            self.ordered(argument, place, None);
+        }
+        if let Some(order) = &mut self.order {
+            order.repeated = false;
+        }
+    }
+
+    fn ordered_arguments(
+        &mut self,
+        arguments: &[(usize, SyntaxNode)],
+        call: &crate::class_order::Call,
+        place: Place,
+        outer: Option<usize>,
+    ) {
+        let Some(order) = self.order.as_mut().filter(|_| call.generic) else {
+            for (_, argument) in arguments {
+                self.ordered(argument, place, None);
+            }
+            return;
+        };
+        let context = order.contexts.len();
+        order.contexts.push(Default::default());
+        let formal = std::mem::take(&mut order.formal);
+        for (i, argument) in arguments {
+            let parameter = call.parameter(*i);
+            let stuck = parameter.map_or(&[][..], |p| p.stuck_on(argument));
+            let Some(order) = &mut self.order else {
+                return;
+            };
+            if stuck.is_empty() {
+                order.formal = parameter.map(|p| p.linked(argument)).unwrap_or_default();
+                self.ordered(argument, place, Some(context));
+            } else {
+                order.contexts[context]
+                    .stuck
+                    .push(crate::class_order::Stuck {
+                        argument: argument.clone(),
+                        variables: stuck.to_vec(),
+                        formal: parameter.map(|p| p.linked(argument)).unwrap_or_default(),
+                        place,
+                        early: self.early,
+                    });
+            }
+        }
+        if let Some(order) = &mut self.order {
+            order.formal = formal;
+        }
+        match outer.filter(|_| !call.returned.is_empty()) {
+            Some(outer) => {
+                if let Some(order) = &mut self.order {
+                    let stuck = std::mem::take(&mut order.contexts[context].stuck);
+                    let links = std::mem::take(&mut order.contexts[context].links);
+                    let listener = crate::class_order::Listener::Context(context);
+                    let formal = order.formal.clone();
+                    let outer = &mut order.contexts[outer];
+                    outer.links.push((formal.clone(), call.returned.clone()));
+                    outer.links.extend(links);
+                    outer.listeners.push((formal, listener));
+                    outer.stuck.extend(stuck);
+                }
+            }
+            None => {
+                self.unstick(context);
+                self.infer(context, None);
+            }
+        }
+    }
+
+    fn unstick(&mut self, context: usize) {
+        let mut solved = Vec::new();
+        while let Some(order) = &mut self.order {
+            let stuck = &mut order.contexts[context].stuck;
+            let Some(first) = stuck.first() else {
+                return;
+            };
+            solved.extend(first.variables.iter().copied());
+            order.contexts[context].solve(&mut solved);
+            let stuck = &mut order.contexts[context].stuck;
+            let ready =
+                |s: &crate::class_order::Stuck| s.variables.iter().all(|v| solved.contains(v));
+            let (now, later): (Vec<_>, Vec<_>) = std::mem::take(stuck).into_iter().partition(ready);
+            *stuck = later;
+            self.infer(context, Some(&solved));
+            for s in now {
+                let early = std::mem::replace(&mut self.early, s.early);
+                if let Some(order) = &mut self.order {
+                    order.formal = s.formal;
+                    order.formal.retain(|v| !solved.contains(v));
+                }
+                self.ordered(&s.argument, s.place, Some(context));
+                self.early = early;
+            }
+        }
+    }
+
+    fn infer(&mut self, context: usize, solved: Option<&[merapi_model::TypeVarId]>) {
+        let Some(order) = &mut self.order else {
+            return;
+        };
+        let known = |formal: &[merapi_model::TypeVarId]| {
+            solved.is_none_or(|solved| formal.iter().any(|v| solved.contains(v)))
+        };
+        let listeners = std::mem::take(&mut order.contexts[context].listeners);
+        let (now, later): (Vec<_>, Vec<_>) =
+            listeners.into_iter().partition(|(formal, _)| known(formal));
+        order.contexts[context].listeners = later;
+        for (_, listener) in now {
+            match listener {
+                crate::class_order::Listener::Context(inner) => self.infer(inner, None),
+                crate::class_order::Listener::Class {
+                    body,
+                    arguments,
+                    place,
+                    early,
+                } => {
+                    let early = std::mem::replace(&mut self.early, early);
+                    self.declare_inferred(&body, &arguments, place);
+                    self.early = early;
+                }
+            }
         }
     }
 }
@@ -2143,6 +2581,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         anon_local: Vec<(usize, u32)>,
         file_classes: Vec<usize>,
         package: String,
+        deferred: bool,
     }
     let discover_file = |file_index: usize,
                          unit: &ParsedFile,
@@ -2173,6 +2612,8 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             ecj: options.ecj.active,
             defers_lints: options.defers_lints(),
             raw: options.raw_diags,
+            deferred: false,
+            order: None,
         };
         let is_package_info = unit
             .path
@@ -2400,6 +2841,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 .unwrap_or(1);
             anon_local.push((top, next));
         }
+        let deferred = discover.deferred;
         let classes_local = std::mem::take(&mut discover.classes);
         let pending_local = std::mem::take(&mut discover.pending);
         FileEnter {
@@ -2409,6 +2851,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             anon_local,
             file_classes,
             package,
+            deferred,
         }
     };
     let no_reserved = FxHashSet::default();
@@ -2458,6 +2901,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             anon_local,
             mut file_classes,
             package,
+            deferred,
         } = result;
         let base = classes.len();
         let diag_base = diagnostics.len();
@@ -2507,6 +2951,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             module: unit.module,
             package: Symbol::intern(&package),
             classes: file_classes,
+            deferred_classes: deferred,
             scope: OnceLock::new(),
             implicit_class: OnceLock::new(),
         });
@@ -2551,6 +2996,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         anon_type_supers: parking_lot::Mutex::new(FxHashMap::default()),
         anon_first_sites: parking_lot::Mutex::new(FxHashMap::default()),
         anon_next,
+        resolved_calls: Default::default(),
         binary_flat_names: std::sync::atomic::AtomicBool::new(false),
         syms: {
             let mut syms = Symtab::new(model, options.raw_diags, options.javac);

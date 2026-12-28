@@ -125,7 +125,7 @@ impl ClassBuilder {
         descriptor: &str,
     ) -> &mut FieldBuilder {
         let name = self.pool.utf8(name);
-        let descriptor = self.pool.utf8(descriptor);
+        let descriptor = self.pool.descriptor(descriptor);
         self.fields.push(FieldBuilder {
             access_flags,
             name,
@@ -143,7 +143,7 @@ impl ClassBuilder {
         descriptor: &str,
     ) -> &mut MethodBuilder {
         let name = self.pool.utf8(name);
-        let descriptor = self.pool.utf8(descriptor);
+        let descriptor = self.pool.descriptor(descriptor);
         self.methods.push(MethodBuilder {
             access_flags,
             name,

@@ -15,7 +15,7 @@ use merapi_classfile::{InnerClass, ModuleRequire};
 use merapi_model::{Flags, Model, Type};
 use merapi_span::{SourceFile, Symbol, TextSize};
 
-pub use merapi_classfile::write::WriteError as ClassError;
+pub use merapi_classfile::write::{PLAIN_TEXT, WriteError as ClassError};
 
 use crate::method::{MethodGen, PendingCode, ResolveCache, SynthRefs};
 
@@ -30,6 +30,7 @@ pub struct CodegenOptions {
     pub string_concat_inline: bool,
     pub ecj: bool,
     pub javac: u32,
+    pub separate_names: bool,
 }
 
 const PARAMETER_FLAGS_SINCE: u32 = 21;
@@ -404,6 +405,9 @@ fn generate_class(
     }
     let mut cb = ClassBuilder::with_pool(ConstantPoolBuilder::new());
     cb.major_version = opts.major_version;
+    if opts.separate_names {
+        cb.pool.separate_names();
+    }
     cb.pool.bootstrap_arguments_first = opts.javac >= BOOTSTRAP_ARGUMENTS_FIRST_SINCE;
     cb.access_flags = access(class_flags, 0x7631);
     if unit.preview {
@@ -481,6 +485,8 @@ fn generate_class(
         let code = match &m.body {
             Some(body) => {
                 let ctor = matches!(m.kind, MethodKind::Constructor { .. });
+                let serial = m.name.as_str().starts_with("$deserializeLambda$");
+                cb.pool.class_strings(serial);
                 let mut g = MethodGen::new(
                     types,
                     unit,
@@ -576,6 +582,7 @@ fn generate_class(
     let probe = unit.assertions.as_ref().is_some_and(|a| a.probe);
     let mut clinit_code: Option<PendingCode> = None;
     if unit.uses_assert || probe || unit.initializers.iter().any(Initializer::is_static) {
+        cb.pool.class_strings(false);
         let mut g = MethodGen::new(
             types,
             unit,
@@ -666,7 +673,7 @@ fn generate_class(
             fb.attributes.push(Attr::Deprecated);
         }
         if let Some(sig) = f.signature {
-            let i = cb.pool.utf8(sig.as_str());
+            let i = cb.pool.descriptor(sig.as_str());
             cb.fields
                 .last_mut()
                 .expect("field just added")
@@ -686,7 +693,7 @@ fn generate_class(
         cb.add_field(0x1018, "$assertionsDisabled", "Z");
     }
     for (mi, m) in unit.methods.iter().enumerate() {
-        let signature = m.signature.map(|s| cb.pool.utf8(s.as_str()));
+        let signature = m.signature.map(|s| cb.pool.descriptor(s.as_str()));
         let generated = m.flags.contains(Flags::SYNTHETIC)
             && (m.name.as_str().starts_with("access$")
                 || m.name.as_str() == "<init>"
@@ -834,7 +841,7 @@ fn generate_class(
         }
     }
     if let Some(sig) = unit.signature {
-        let i = cb.pool.utf8(sig.as_str());
+        let i = cb.pool.descriptor(sig.as_str());
         cb.attributes.push(Attr::Signature(i));
     }
     if opts.source {
@@ -881,10 +888,10 @@ fn generate_class(
             .iter()
             .map(|c| {
                 let name = cb.pool.utf8(c.name.as_str());
-                let descriptor = cb.pool.utf8(c.descriptor.as_str());
+                let descriptor = cb.pool.descriptor(c.descriptor.as_str());
                 let mut attributes = Vec::new();
                 if c.generic_signature {
-                    let sig = cb.pool.utf8(&c.ty.signature(model));
+                    let sig = cb.pool.descriptor(&c.ty.signature(model));
                     attributes.push(Attr::Signature(sig));
                 }
                 if let Some(a) = unit.annotations.component(c.name) {
@@ -948,7 +955,7 @@ fn generate_class(
         extra.push(Attr::InnerClasses(inner));
     }
     if !loadable.is_empty() {
-        let descriptors = loadable.iter().map(|d| cb.pool.utf8(d)).collect();
+        let descriptors = loadable.iter().map(|d| cb.pool.descriptor(d)).collect();
         extra.push(Attr::LoadableDescriptors(descriptors));
     }
     let result = cb.finish_javac_order(w, &extra);

@@ -57,6 +57,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
         string_concat_inline: false,
         ecj: false,
         javac: 27,
+        separate_names: false,
     };
     let source_file = sources.get(file);
     let types = merapi_check::types::Types::new(&model, &db.syms);

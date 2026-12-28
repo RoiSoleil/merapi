@@ -3225,6 +3225,7 @@ fn attempt(
             string_concat_inline: options.string_concat_inline,
             ecj: options.ecj.is_some(),
             javac: jdk,
+            separate_names: false,
         };
         let probe_enclosing = options.ecj.is_none()
             && sources_db
@@ -3763,19 +3764,28 @@ fn attempt(
             model.note_written(path);
             written
         };
+        let renumbered = merapi_check::class_order::final_names(&model, &sources_db);
+        let separated = CodegenOptions {
+            separate_names: true,
+            ..opts
+        };
         let mut results: Vec<_> = todo
             .par_iter()
             .with_max_len(LARGEST_BLOCK)
             .map(|unit| {
                 let source = sources.get(unit.file);
+                let names = renumbered.get(&unit.file);
+                let opts = names.map_or(&opts, |_| &separated);
                 let bytes =
-                    merapi_codegen::generate(&types, unit, &source, &opts).map_err(|failure| {
+                    merapi_codegen::generate(&types, unit, &source, opts).map_err(|failure| {
                         crate::generation::errors(unit, failure, options.ecj.is_some())
                     });
+                let name = names.and_then(|n| n.get(&unit.name)).copied();
+                let name = name.unwrap_or(unit.name);
                 let path = match &output_dir {
                     Some(dir) => match output_modules.get(&unit.file) {
-                        Some(module) => dir.join(module).join(format!("{}.class", unit.name)),
-                        None => dir.join(format!("{}.class", unit.name)),
+                        Some(module) => dir.join(module).join(format!("{name}.class")),
+                        None => dir.join(format!("{name}.class")),
                     },
                     None => source
                         .path()
@@ -3783,10 +3793,14 @@ fn attempt(
                         .unwrap_or(Path::new("."))
                         .join(format!(
                             "{}.class",
-                            unit.name.as_str().rsplit('/').next().unwrap_or_default()
+                            name.as_str().rsplit('/').next().unwrap_or_default()
                         )),
                 };
                 let written = bytes.map(|bytes| {
+                    let bytes = match names {
+                        Some(names) => crate::generation::renamed(bytes, names),
+                        None => bytes,
+                    };
                     if no_output {
                         return Ok(None);
                     }
@@ -3795,7 +3809,7 @@ fn attempt(
                     }
                     write(&path, bytes).map(|()| None)
                 });
-                (unit.name, path, written)
+                (name, path, written)
             })
             .collect();
         if options.ecj.is_none() && results.iter().any(|(_, _, result)| result.is_err()) {

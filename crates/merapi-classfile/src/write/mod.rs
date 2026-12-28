@@ -17,7 +17,7 @@ pub use model::{
     TargetInfo, TypeAnnotation,
 };
 pub use order::ClassReference;
-pub use pool::{ConstantPoolBuilder, PoolEntry};
+pub use pool::{ConstantPoolBuilder, PLAIN_TEXT, PoolEntry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriteError {
