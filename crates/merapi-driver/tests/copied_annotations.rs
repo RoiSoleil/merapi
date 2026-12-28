@@ -71,6 +71,57 @@ public class Generating extends AbstractProcessor {
 }
 "#;
 
+const LIBRARY: &str = r#"
+package lib;
+import java.lang.annotation.*;
+import java.util.*;
+public class Lib {
+    @Retention(RetentionPolicy.RUNTIME) public @interface Seen { String s() default "d"; int[] n() default {}; Class<?>[] c() default {}; RetentionPolicy r() default RetentionPolicy.CLASS; Nested nested() default @Nested; long l() default 1; double d() default 0; char ch() default 'c'; boolean z() default false; }
+    @Retention(RetentionPolicy.RUNTIME) public @interface Nested { int value() default 1; }
+    @Retention(RetentionPolicy.CLASS) public @interface Hidden { }
+    @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) public @interface Mark { int value() default 0; }
+    public static class Base {
+        @Seen(s = "\u00e9\u0000", n = {1, 2}, c = {int.class, String[].class, void.class}, r = RetentionPolicy.SOURCE, nested = @Nested(3), l = 5, d = 2.5, ch = 'x', z = true) @Hidden
+        public String get(@Seen @Hidden int a, String b, @Nested(2) long c) { return null; }
+        public @Mark(1) List<@Mark(2) String> list(@Mark(3) List<@Mark(4) ?> p) { return null; }
+    }
+    public static class Generic<E> { @Deprecated public E same(@Seen E e) { return e; } }
+}
+"#;
+
+const BRIDGES: &str = r#"
+import java.lang.reflect.Method;
+import java.util.*;
+import lib.Lib;
+public class Main {
+    interface Wider { Object get(int a, String b, long c); Collection<String> list(List<?> p); }
+    interface Same { String same(String s); }
+    static class Bridged extends Lib.Base implements Wider { }
+    static class Specialized extends Lib.Generic<String> implements Same { }
+
+    public static void main(String[] args) {
+        class Local { @Lib.Seen(s = "local") public String same(@Lib.Nested(7) String s) { return s; } }
+        interface Loose { Object same(String s); }
+        class Derived extends Local implements Loose { }
+        for (Class<?> type : new Class<?>[] {Bridged.class, Specialized.class, Derived.class}) {
+            Method[] methods = type.getDeclaredMethods();
+            Arrays.sort(methods, Comparator.comparing(Method::toString));
+            for (Method method : methods) {
+                System.out.println(method + " " + method.isBridge() + Arrays.toString(method.getAnnotations())
+                        + Arrays.deepToString(method.getParameterAnnotations()) + method.getAnnotatedReturnType()
+                        + Arrays.toString(method.getAnnotatedParameterTypes()));
+            }
+        }
+    }
+}
+"#;
+
+const COMPILED_BRIDGES: &[&str] = &[
+    "public java.lang.Object Main$Bridged.get(int,java.lang.String,long) true[][[], [], []]java.lang.Object[int, java.lang.String, long]",
+    "public java.util.Collection Main$Bridged.list(java.util.List) true[][[]]java.util.Collection[java.util.List]",
+    "public java.lang.String Main$Specialized.same(java.lang.String) true[][[]]java.lang.String[java.lang.String]",
+];
+
 fn jdk() -> Option<Jdk> {
     let jdk = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21);
     assert!(
@@ -103,6 +154,16 @@ fn classes(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 fn compare(jdk: &Jdk, dir: &Path, class_path: &str, args: &[&str]) {
+    compare_modes(jdk, dir, class_path, args, <[String]>::to_vec);
+}
+
+fn compare_modes(
+    jdk: &Jdk,
+    dir: &Path,
+    class_path: &str,
+    args: &[&str],
+    ecj: impl Fn(&[String]) -> Vec<String>,
+) {
     let run = |mut command: Command, out: &str| {
         let _ = fs::remove_dir_all(dir.join(out));
         let output = command
@@ -136,9 +197,13 @@ fn compare(jdk: &Jdk, dir: &Path, class_path: &str, args: &[&str]) {
         if mode == "ecj" {
             merapi.arg("-21");
         }
+        let wanted = match mode {
+            "ecj" => ecj(&expected),
+            _ => expected.clone(),
+        };
         assert_eq!(
             run(merapi, "merapi"),
-            expected,
+            wanted,
             "{mode} {class_path} {args:?}"
         );
         if mode == "javac" {
@@ -195,5 +260,29 @@ fn processors_keep_the_annotations_of_record_components() {
         )
         .unwrap();
         compare(&jdk, dir, jar.to_str().unwrap(), &["-proc:full"]);
+    }
+}
+
+#[test]
+fn bridges_copy_the_annotations_of_compiled_methods() {
+    let Some(jdk) = jdk() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    fs::write(dir.join("Lib.java"), LIBRARY).unwrap();
+    fs::write(dir.join("Main.java"), BRIDGES).unwrap();
+    for release in ["8", "21"] {
+        let _ = fs::remove_dir_all(dir.join("library"));
+        javac(
+            &jdk,
+            dir,
+            &["--release", release, "-d", "library", "Lib.java"],
+        );
+        compare_modes(&jdk, dir, "library", &["-proc:none"], |javac| {
+            let copied = javac.iter().filter(|line| line.contains("Main$1Derived"));
+            let compiled = COMPILED_BRIDGES.iter().map(|line| line.to_string());
+            compiled.chain(copied.cloned()).collect()
+        });
     }
 }

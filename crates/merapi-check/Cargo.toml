@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+merapi-classfile = { path = "../merapi-classfile" }
 merapi-diag = { version = "0.1.0", path = "../merapi-diag" }
 merapi-model = { path = "../merapi-model" }
 merapi-types = { path = "../merapi-types" }

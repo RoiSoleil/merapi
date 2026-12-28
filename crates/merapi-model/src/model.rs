@@ -3807,7 +3807,7 @@ impl Model {
         self.class_entry(class).name
     }
 
-    fn class_file_bytes(&self, class: ClassId) -> Option<Vec<u8>> {
+    pub fn class_file_bytes(&self, class: ClassId) -> Option<Vec<u8>> {
         let name = self.class_name(class);
         match self.source(class) {
             ClassSource::ClassPath(i) => self.class_path[*i as usize].read(name.as_str()).ok()?,

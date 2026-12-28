@@ -32,6 +32,7 @@ pub mod generics;
 mod identity;
 mod import_lints;
 mod infer;
+mod inherited;
 pub mod init_return;
 pub mod ir;
 pub mod jstring;

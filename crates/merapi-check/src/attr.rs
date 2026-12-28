@@ -3682,6 +3682,59 @@ pub fn member_outers<'a>(
     out
 }
 
+fn share_local_annotations(sources: &Sources, units: &mut [ClassUnit]) {
+    for i in 0..units.len() {
+        for b in 0..units[i].annotations.bridges.len() {
+            let (name, descriptor, target) = units[i].annotations.bridges[b];
+            let local = target.owner != units[i].class
+                && sources.class_index(target.owner).is_some_and(|c| {
+                    !matches!(
+                        sources.classes()[c].kind,
+                        crate::enter::NestKind::Top | crate::enter::NestKind::Member
+                    )
+                });
+            if !local {
+                continue;
+            }
+            let owner = units.iter().find(|u| u.class == target.owner);
+            let found = owner.and_then(|u| {
+                let mut members = u.annotations.members.iter();
+                members.find(|m| {
+                    !m.field && m.name == target.name && m.descriptor == target.descriptor
+                })
+            });
+            if let Some(found) = found.cloned() {
+                let inherited = &mut units[i].annotations.inherited;
+                inherited.push((name, descriptor, found));
+            }
+        }
+    }
+}
+
+fn inherited_annotations<'a>(
+    model: &'a Model,
+    mt: Option<&'a merapi_types::Types<'a>>,
+    sources: &'a Sources,
+    owner: ClassId,
+    methods: &[MemberRef],
+) -> Option<crate::annotate::ClassAnnotations> {
+    if sources.class_index(owner).is_some() {
+        return source_annotations(model, mt, sources, owner);
+    }
+    if sources.options.ecj.active {
+        return None;
+    }
+    let methods: Vec<MemberRef> = methods
+        .iter()
+        .copied()
+        .filter(|m| m.owner == owner)
+        .collect();
+    Some(crate::annotate::ClassAnnotations {
+        members: crate::inherited::compiled_annotations(model, owner, &methods),
+        ..Default::default()
+    })
+}
+
 fn source_annotations<'a>(
     model: &'a Model,
     mt: Option<&'a merapi_types::Types<'a>>,
@@ -3715,6 +3768,7 @@ pub fn attribute<'a>(
     FOREACH_VARS.with(|v| v.borrow_mut().clear());
     let mut a = attribute_with(model, mt, sources, index, outers)?;
     a.find = crate::find::take();
+    share_local_annotations(sources, &mut a.units);
     if let Some(map) = sources.switch_map_unit(model, index) {
         if let Some(top) = a.units.first_mut() {
             top.nest.nest_members.insert(0, map.class);
@@ -4761,14 +4815,20 @@ pub fn attribute_with<'a>(
     }
     let mut annotations = annotations;
     let mut owners: Vec<(ClassId, Option<crate::annotate::ClassAnnotations>)> = Vec::new();
-    for (unit, target) in crate::bridges::bridges(model, &cx.types, sources, cx.class, start_pos) {
+    let bridges = crate::bridges::bridges(model, &cx.types, sources, cx.class, start_pos);
+    let inherited: Vec<MemberRef> = bridges
+        .iter()
+        .map(|(_, target)| *target)
+        .filter(|target| target.owner != cx.class)
+        .collect();
+    for (unit, target) in bridges {
         if target.owner != cx.class {
             let at = match owners.iter().position(|(c, _)| *c == target.owner) {
                 Some(i) => i,
                 None => {
                     owners.push((
                         target.owner,
-                        source_annotations(model, mt, sources, target.owner),
+                        inherited_annotations(model, mt, sources, target.owner, &inherited),
                     ));
                     owners.len() - 1
                 }

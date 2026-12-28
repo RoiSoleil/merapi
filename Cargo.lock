@@ -340,6 +340,7 @@ dependencies = [
 name = "merapi-check"
 version = "0.1.0"
 dependencies = [
+ "merapi-classfile",
  "merapi-diag",
  "merapi-jimage",
  "merapi-model",
