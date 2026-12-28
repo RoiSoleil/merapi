@@ -1274,6 +1274,10 @@ pub fn set_attach(attach: Option<Attach>) {
     ATTACH.with(|slot| *slot.borrow_mut() = attach);
 }
 
+pub fn attach() -> Option<Attach> {
+    ATTACH.with(|slot| slot.borrow().clone())
+}
+
 pub fn attached() -> bool {
     bridge_available() && ATTACH.with(|slot| slot.borrow().is_some())
 }

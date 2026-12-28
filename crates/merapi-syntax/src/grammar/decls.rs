@@ -860,7 +860,7 @@ fn enum_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
 }
 
 pub(crate) fn class_body(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
-    crate::parser::guarded(|| class_body_inner(p, ctx))
+    crate::parser::guarded(p, |p| p.in_class(|p| class_body_inner(p, ctx)))
 }
 
 fn class_body_inner(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
@@ -1100,7 +1100,7 @@ fn estimate_enumerator_or_member(p: &Parser<'_>, enum_name: Option<&str>) -> Est
 fn enum_body(p: &mut Parser<'_>, name: Option<&str>) {
     let saved = p.semi_list_started;
     p.semi_list_started = false;
-    enum_body_loop(p, name);
+    crate::parser::guarded(p, |p| p.in_class(|p| enum_body_loop(p, name)));
     p.semi_list_started = saved;
 }
 

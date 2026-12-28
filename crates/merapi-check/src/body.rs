@@ -1,18 +1,22 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use merapi_diag::Diagnostic;
 use merapi_model::{Flags, MethodInfo, Model, Type};
-use merapi_span::{Span, Symbol, TextRange, TextSize};
+use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
+use merapi_syntax::stack;
 
 use crate::attr::{Attr, ClassCx, LocalInfo, start};
 use crate::deferred::MemberLints;
-use crate::enter::{Sources, node_span};
+use crate::enter::{NestKind, Sources, node_span};
 use crate::ir::*;
 
 thread_local! {
     static EVALUATING: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
+    static WAITING: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
+    static MISSING: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+    static HEIGHT: Cell<usize> = const { Cell::new(0) };
 }
 
 fn constant_candidate(finfo: &merapi_model::FieldInfo, syms: &crate::types::Symtab) -> bool {
@@ -33,11 +37,12 @@ pub fn source_field_constant(
     if !constant_candidate(info.fields.get(field)?, &sources.syms) {
         return None;
     }
-    if let Some(v) = sources
+    if let Some((v, height)) = sources
         .field_constant_cell(index, field)
         .and_then(|cell| cell.get())
         && evaluated(model, sources, (index, field))
     {
+        HEIGHT.set(HEIGHT.get().max(*height));
         return v.clone();
     }
     let outers = if sources.inside_local(index) {
@@ -65,16 +70,24 @@ fn constant_at(cx: &ClassCx<'_>, field: usize, afresh: bool) -> Option<Const> {
     }
     let cell = cx.sources.field_constant_cell(cx.index, field)?;
     let key = (cx.index, field);
-    if let Some(v) = cell.get()
+    if let Some((v, height)) = cell.get()
         && !afresh
         && evaluated(cx.model, cx.sources, key)
     {
+        HEIGHT.set(HEIGHT.get().max(*height));
         return v.clone();
     }
-    if EVALUATING.with(|e| e.borrow().contains(&key)) {
+    if [&EVALUATING, &WAITING]
+        .iter()
+        .any(|keys| keys.with(|k| k.borrow().contains(&key)))
+    {
         return None;
     }
-    EVALUATING.with(|e| e.borrow_mut().push(key));
+    let links = EVALUATING.with(|e| e.borrow().len());
+    let nested = links > 0;
+    if nested && MISSING.get().is_some() {
+        return None;
+    }
     let source = cx.header.fields[field];
     let init = cx
         .members()
@@ -84,27 +97,81 @@ fn constant_at(cx: &ClassCx<'_>, field: usize, afresh: bool) -> Option<Const> {
             _ => None,
         })
         .and_then(|d| d.initializer());
-    let evaluate = |init: ast::Expr| {
+    let room = init
+        .as_ref()
+        .is_none_or(|init| stack::has_room_for(init.syntax(), cx.syms.ecj));
+    if !room || links == stack::LINKS_AT_ONCE {
+        if let Some((v, height)) = cell.get() {
+            HEIGHT.set(HEIGHT.get().max(*height));
+            return v.clone();
+        }
+        match nested {
+            true => MISSING.set(Some(key)),
+            false => cx.sources.refuse_constant(),
+        }
+        return None;
+    }
+    let evaluate = || {
         let mut attr = Attr::new(cx, finfo.flags.contains(Flags::STATIC));
         attr.constant_only = true;
-        let e = attr.initializer(&init, &finfo.ty);
+        let e = attr.initializer(init.as_ref()?, &finfo.ty);
         e.constant
     };
-    let value = init.and_then(|init| {
-        let (value, reads) = cx.model.logged_reads(|| evaluate(init));
-        if reads.is_some() {
-            cx.sources.constant_reads.insert(key, (), reads);
+    let outer = HEIGHT.replace(0);
+    let mut awaited = None;
+    let value = loop {
+        EVALUATING.with(|e| e.borrow_mut().push(key));
+        let (value, reads) = match init {
+            Some(_) => cx.model.logged_reads(evaluate),
+            None => (None, None),
+        };
+        EVALUATING.with(|e| {
+            let mut e = e.borrow_mut();
+            if let Some(p) = e.iter().rposition(|k| *k == key) {
+                e.remove(p);
+            }
+        });
+        if nested && MISSING.get().is_some() {
+            HEIGHT.set(outer);
+            return None;
         }
-        value
-    });
-    EVALUATING.with(|e| {
-        let mut e = e.borrow_mut();
-        if let Some(p) = e.iter().rposition(|k| *k == key) {
-            e.remove(p);
+        let Some(missing) = MISSING.take() else {
+            if reads.is_some() {
+                cx.sources.constant_reads.insert(key, (), reads);
+            }
+            break value;
+        };
+        if awaited.replace(missing) == Some(missing) {
+            cx.sources.refuse_constant();
+            break None;
         }
-    });
-    let _ = cell.set(value);
-    cell.get().cloned().flatten()
+        WAITING.with(|w| w.borrow_mut().push(key));
+        source_field_constant(cx.model, cx.sources, missing.0, missing.1);
+        WAITING.with(|w| w.borrow_mut().pop());
+        HEIGHT.set(0);
+    };
+    let height = HEIGHT.get() + 1;
+    if height > stack::MAX_LINKS {
+        cx.sources.refuse_constant();
+    }
+    HEIGHT.set(outer.max(height));
+    let _ = cell.set((value, height));
+    cell.get().and_then(|(value, _)| value.clone())
+}
+
+pub fn evaluate_deep_constants(model: &Model, sources: &Sources, files: &[FileId]) {
+    for file in sources.files.iter().filter(|f| files.contains(&f.file)) {
+        for &index in &file.classes {
+            let class = &sources.classes()[index];
+            if !matches!(class.kind, NestKind::Top | NestKind::Member) {
+                continue;
+            }
+            let declared = |field: &usize| sources.field_constant_cell(index, *field).is_some();
+            for field in (0..).take_while(declared) {
+                source_field_constant(model, sources, index, field);
+            }
+        }
+    }
 }
 
 impl Attr<'_, '_> {

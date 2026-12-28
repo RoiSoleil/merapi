@@ -144,7 +144,7 @@ pub(crate) fn report_restricted(p: &mut Parser<'_>, restricted: Option<Restricte
 }
 
 pub(crate) fn parse_type_unchecked(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    crate::parser::guarded(|| parse_type_inner(p))
+    crate::parser::guarded(p, parse_type_inner)
 }
 
 fn parse_type_inner(p: &mut Parser<'_>) -> Option<CompletedMarker> {
@@ -338,6 +338,10 @@ pub(crate) fn diamond_type_arguments(p: &mut Parser<'_>) -> CompletedMarker {
 }
 
 fn type_arguments_impl(p: &mut Parser<'_>, allow_void: bool, diamond: bool) -> CompletedMarker {
+    crate::parser::guarded(p, |p| type_arguments_inner(p, allow_void, diamond))
+}
+
+fn type_arguments_inner(p: &mut Parser<'_>, allow_void: bool, diamond: bool) -> CompletedMarker {
     let m = p.start();
     let cast_head = std::mem::take(&mut p.ecj_cast_head);
     p.bump(LT);
@@ -645,7 +649,11 @@ fn javac_skip_annotation(p: &Parser<'_>, lookahead: usize) -> usize {
     lookahead
 }
 
-pub(crate) fn scan_type_arguments(p: &Parser<'_>, mut n: usize) -> Option<usize> {
+pub(crate) fn scan_type_arguments(p: &Parser<'_>, n: usize) -> Option<usize> {
+    crate::parser::grown(|| scan_type_arguments_inner(p, n))
+}
+
+fn scan_type_arguments_inner(p: &Parser<'_>, mut n: usize) -> Option<usize> {
     n += 1;
     if p.nth_at(n, GT) {
         return Some(n + 1);

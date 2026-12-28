@@ -9,6 +9,7 @@ use merapi_jimage::Platform;
 use merapi_model::{Model, ModelOptions};
 use merapi_span::{FileId, SourceMap};
 use merapi_syntax::ParseOptions;
+use merapi_syntax::stack;
 use rayon::prelude::*;
 
 use crate::options::{CompileState, Options};
@@ -362,10 +363,40 @@ fn ecj_restricted_type_names(diagnostics: &mut [Diagnostic], compliance: u32, so
     }
 }
 
+const LARGEST_BLOCK: usize = 64;
+
+#[derive(Default)]
+struct Deepest(std::sync::Mutex<std::collections::BTreeSet<(usize, FileId)>>);
+
+impl Deepest {
+    fn note(&self, file: FileId, parse: &merapi_syntax::Parse) {
+        let load = if parse.is_too_deep() {
+            usize::MAX
+        } else {
+            parse.load()
+        };
+        if load > stack::SHALLOW {
+            let mut deep = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            deep.insert((load, file));
+        }
+    }
+
+    fn get(&self) -> Option<(usize, FileId)> {
+        let deep = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        deep.last().copied()
+    }
+
+    fn files(&self) -> Vec<FileId> {
+        let deep = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        deep.iter().map(|&(_, file)| file).collect()
+    }
+}
+
 fn parse_file(
     sources: &SourceMap,
     file: FileId,
     lang: merapi_check::features::Lang,
+    deepest: &Deepest,
 ) -> (FileId, ParsedFile, Vec<Diagnostic>) {
     let source = sources.get(file);
     let source_level = lang.source;
@@ -383,6 +414,7 @@ fn parse_file(
         ..ParseOptions::for_path(source.path())
     };
     let parse = merapi_syntax::parse_with(source.text(), options);
+    deepest.note(file, &parse);
     let mut diagnostics = parse.diagnostics(file);
     if lang.string_templates() && !lang.preview {
         diagnostics.retain(|d| {
@@ -406,6 +438,7 @@ fn parse_file(
     if lang.ecj {
         let mut reparse = |repairs: &[merapi_syntax::Repair]| {
             let parse = merapi_syntax::parse_repaired(source.text(), options, repairs);
+            deepest.note(file, &parse);
             let mut diagnostics = parse.diagnostics(file);
             let implicit_class = parse.implicit_class_start();
             let (repaired, _, _) = parse.into_parts();
@@ -1261,6 +1294,7 @@ fn attempt(
     let mut entered: Option<FxHashSet<FileId>> = None;
     type ParsedLints = (Vec<Diagnostic>, Vec<(merapi_span::TextSize, Diagnostic)>);
     let mut lint_cache: FxHashMap<FileId, ParsedLints> = FxHashMap::default();
+    let deepest = Deepest::default();
     macro_rules! restart_with_host {
         () => {{
             reporter.times.mark("probe");
@@ -1278,7 +1312,30 @@ fn attempt(
             continue;
         }};
     }
-    loop {
+    let accepted = std::cell::Cell::new(stack::WORKER);
+    let deeper = std::cell::Cell::new(None);
+    macro_rules! ensure_stack {
+        () => {
+            if let Some(found) = deepest.get()
+                && stack::sizes(found.0)[0] > accepted.get()
+            {
+                deeper.set(Some(found));
+                return ExitCode::Ok;
+            }
+        };
+    }
+    macro_rules! ensure_constants {
+        ($sources:expr) => {
+            let deep = &$sources.deep_constant;
+            if deep.load(std::sync::atomic::Ordering::Relaxed) {
+                let first = files.first().map(|&file| sources.get(file));
+                let path = first.map_or_else(String::new, |f| merapi_diag::display_path(f.path()));
+                let reason = "a constant needs too many others";
+                return out_of_stack(options, &path, reason, &mut reporter);
+            }
+        };
+    }
+    let mut run = || loop {
         if std::mem::take(&mut run_host) {
             if merapi_jvm::is_embedded() && !merapi_jvm::attached() {
                 return ExitCode::Delegate;
@@ -1302,7 +1359,7 @@ fn attempt(
             let parsed = largest_first(
                 &unparsed,
                 |file| sources.get(*file).text().len(),
-                |&file| parse_file(sources, file, lang),
+                |&file| parse_file(sources, file, lang, &deepest),
             );
             for (file, unit, diagnostics) in parsed {
                 parsed_cache.insert(file, (unit, diagnostics));
@@ -1358,7 +1415,7 @@ fn attempt(
                         if let Some(&times) = entered_times.get(&original) {
                             entered_times.insert(id, times);
                         }
-                        let (_, unit, diagnostics) = parse_file(sources, id, lang);
+                        let (_, unit, diagnostics) = parse_file(sources, id, lang, &deepest);
                         if diagnostics
                             .iter()
                             .any(|d| d.severity == merapi_diag::Severity::Error)
@@ -1423,13 +1480,16 @@ fn attempt(
             .filter(|f| !parsed_cache.contains_key(f))
             .collect();
         let size = |file: &FileId| sources.get(*file).text().len();
-        let fresh = largest_first(&missing, size, |&file| parse_file(sources, file, lang));
+        let fresh = largest_first(&missing, size, |&file| {
+            parse_file(sources, file, lang, &deepest)
+        });
         for (file, unit, mut diagnostics) in fresh {
             if let Some(config) = &options.ecj {
                 ecj_restricted_type_names(&mut diagnostics, config.compliance_level(), lang.source);
             }
             parsed_cache.insert(file, (unit, diagnostics));
         }
+        ensure_stack!();
         if text_blocks || dangling {
             let unlinted: Vec<FileId> = files
                 .iter()
@@ -1679,7 +1739,7 @@ fn attempt(
                 Some((id, (unit, diagnostics))) => (id, unit.clone(), diagnostics.clone()),
                 None => {
                     let (id, _) = load_source(sources, charset, lang.ecj, path)?;
-                    let (_, unit, diagnostics) = parse_file(sources, id, lang);
+                    let (_, unit, diagnostics) = parse_file(sources, id, lang, &deepest);
                     (id, unit, diagnostics)
                 }
             };
@@ -1699,6 +1759,7 @@ fn attempt(
             implicit_rewritten.insert(key, id);
             parsed_cache.entry(id).or_insert((unit, diagnostics));
         }
+        ensure_stack!();
         if let Some(parsed) = &setup.unparsable {
             let (unit, diagnostics) = &**parsed;
             reporter.add_tree(unit.file, &unit.green);
@@ -2168,6 +2229,8 @@ fn attempt(
         reporter.emit(&entered.diagnostics);
         reporter.times.mark("enter");
         let mut header_diags = sources_db.complete_all(&model);
+        merapi_check::evaluate_deep_constants(&model, &sources_db, &deepest.files());
+        ensure_constants!(sources_db);
         let is_entered = |d: &Diagnostic| {
             d.key == merapi_check::lint_messages::SUN_PROPRIETARY
                 || lint_javac <= 25
@@ -2298,6 +2361,7 @@ fn attempt(
             .map(|slot| slot.into_inner().flatten())
             .collect();
         reporter.times.mark("attribute");
+        ensure_constants!(sources_db);
         let mut added = FxHashSet::default();
         let mut all_enter = true;
         for (name, path) in model.requested_sources() {
@@ -2597,14 +2661,17 @@ fn attempt(
         let mut todo = Vec::new();
         let mut attributed: Vec<_> = attributed.into_iter().flatten().collect();
         if options.ecj.is_some() {
-            attributed.par_iter_mut().for_each(|(_, a)| {
-                let errors: Vec<Diagnostic> = a
-                    .units
-                    .iter()
-                    .flat_map(|u| merapi_check::transtypes::ecj_cast_errors(&types, u))
-                    .collect();
-                a.diagnostics.extend(errors);
-            });
+            attributed
+                .par_iter_mut()
+                .with_max_len(LARGEST_BLOCK)
+                .for_each(|(_, a)| {
+                    let errors: Vec<Diagnostic> = a
+                        .units
+                        .iter()
+                        .flat_map(|u| merapi_check::transtypes::ecj_cast_errors(&types, u))
+                        .collect();
+                    a.diagnostics.extend(errors);
+                });
         }
         for (_, a) in &attributed {
             reporter.emit(&a.annotate_diagnostics);
@@ -2826,6 +2893,7 @@ fn attempt(
             });
         let flows: Vec<Option<(Vec<Diagnostic>, Vec<Diagnostic>)>> = attributed
             .par_iter()
+            .with_max_len(LARGEST_BLOCK)
             .zip(&wanted)
             .map(|((i, a), &wanted)| {
                 wanted.then(|| {
@@ -2884,6 +2952,7 @@ fn attempt(
             {
                 attributed
                     .par_iter()
+                    .with_max_len(LARGEST_BLOCK)
                     .map(|(_, a)| {
                         merapi_check::ecjflow::analyse(
                             &sources_db,
@@ -2992,6 +3061,7 @@ fn attempt(
         });
         let mut ecj_warnings: Vec<Vec<Diagnostic>> = attributed
             .par_iter()
+            .with_max_len(LARGEST_BLOCK)
             .map(|(_, a)| match &use_index {
                 Some((index, tainted)) if ecj_unused_private => {
                     merapi_check::unused::unused_declarations(
@@ -3014,6 +3084,7 @@ fn attempt(
                 let uses = merapi_check::ecj_analyses::Uses::new(&sources_db, ecj_analyses);
                 attributed
                     .par_iter()
+                    .with_max_len(LARGEST_BLOCK)
                     .map(|(_, a)| {
                         merapi_check::ecj_analyses::analyse(
                             &sources_db,
@@ -3533,6 +3604,7 @@ fn attempt(
         reporter.times.mark("report");
         let erasure_errors: Vec<Vec<merapi_diag::Diagnostic>> = todo
             .par_iter_mut()
+            .with_max_len(LARGEST_BLOCK)
             .map(|unit| {
                 let diags = merapi_check::translate_class(&types, unit, jdk);
                 merapi_check::transpatterns::trans_patterns(&types, unit, major_version, jdk);
@@ -3568,36 +3640,43 @@ fn attempt(
             });
             nests[slot].push(unit);
         }
-        nests.par_iter_mut().for_each(|units| {
-            merapi_check::lower_nest(&model, units, major_version, jdk, options.ecj.is_some())
-        });
-        let debug = debug_info(options);
-        let dedupe = options.ecj.is_none() && !debug.lines && !debug.vars;
-        nests.par_iter_mut().for_each(|units| {
-            let mut owned = Vec::new();
-            for unit in units.iter_mut() {
-                owned.extend(merapi_check::lambda_to_method::lambda_to_method(
-                    &types,
-                    unit,
-                    major_version,
-                    jdk,
-                    options.ecj.is_some(),
-                    dedupe,
-                ));
-            }
-            for (class, name, descriptor) in owned {
-                if let Some((_, method @ None)) = units
-                    .iter_mut()
-                    .find(|u| u.class == class)
-                    .and_then(|u| u.nest.enclosing_method.as_mut())
-                {
-                    *method = Some((name, descriptor));
-                }
-            }
-            merapi_check::order_switch_maps(&model, units, jdk);
-        });
         nests
             .par_iter_mut()
+            .with_max_len(LARGEST_BLOCK)
+            .for_each(|units| {
+                merapi_check::lower_nest(&model, units, major_version, jdk, options.ecj.is_some())
+            });
+        let debug = debug_info(options);
+        let dedupe = options.ecj.is_none() && !debug.lines && !debug.vars;
+        nests
+            .par_iter_mut()
+            .with_max_len(LARGEST_BLOCK)
+            .for_each(|units| {
+                let mut owned = Vec::new();
+                for unit in units.iter_mut() {
+                    owned.extend(merapi_check::lambda_to_method::lambda_to_method(
+                        &types,
+                        unit,
+                        major_version,
+                        jdk,
+                        options.ecj.is_some(),
+                        dedupe,
+                    ));
+                }
+                for (class, name, descriptor) in owned {
+                    if let Some((_, method @ None)) = units
+                        .iter_mut()
+                        .find(|u| u.class == class)
+                        .and_then(|u| u.nest.enclosing_method.as_mut())
+                    {
+                        *method = Some((name, descriptor));
+                    }
+                }
+                merapi_check::order_switch_maps(&model, units, jdk);
+            });
+        nests
+            .par_iter_mut()
+            .with_max_len(LARGEST_BLOCK)
             .for_each(|units| merapi_check::private_access(&model, units, major_version, jdk));
         merapi_check::init_return::place_returns(
             &mut nests,
@@ -3686,6 +3765,7 @@ fn attempt(
         };
         let mut results: Vec<_> = todo
             .par_iter()
+            .with_max_len(LARGEST_BLOCK)
             .map(|unit| {
                 let source = sources.get(unit.file);
                 let bytes = merapi_codegen::generate(&types, unit, &source, &opts);
@@ -3811,17 +3891,154 @@ fn attempt(
             std::mem::forget(entered);
             std::mem::forget(sources_db);
             std::mem::forget(model);
-            std::mem::forget(parsed_cache);
+            std::mem::forget(std::mem::take(&mut parsed_cache));
         } else {
             drop(mtypes);
             let mut model = model;
             if let Some(model) = std::sync::Arc::get_mut(&mut model) {
                 model.close_class_path();
             }
+            let parsed_cache = std::mem::take(&mut parsed_cache);
             let garbage = (todo, entered, sources_db, model, parsed_cache);
             let _ = tear_down(garbage);
         }
         return code;
+    };
+    let mut pool = None;
+    loop {
+        let code = match &pool {
+            Some(pool) => on_pool(pool, &mut run),
+            None => run(),
+        };
+        let Some((load, file)) = deeper.take() else {
+            return code;
+        };
+        match deep_pool(load) {
+            DeepPool::Large(large) => pool = Some(large),
+            DeepPool::Current => {}
+            DeepPool::TooDeep => {
+                let path = merapi_diag::display_path(sources.get(file).path());
+                let reason = format!("{path} is nested too deeply");
+                return out_of_stack(options, &path, &reason, &mut reporter);
+            }
+        }
+        accepted.set(stack::sizes(load)[0]);
+    }
+}
+
+enum DeepPool {
+    Large(rayon::ThreadPool),
+    Current,
+    TooDeep,
+}
+
+fn room_for(threads: usize, size: usize) -> bool {
+    let gate = std::sync::Arc::new(std::sync::Mutex::new(()));
+    let closed = gate.lock();
+    let sizes = std::iter::repeat_n(size, threads).chain([crate::WORKER_STACK_SIZE]);
+    let waiting: Vec<_> = sizes
+        .map(|size| {
+            let gate = gate.clone();
+            let thread = std::thread::Builder::new().stack_size(size);
+            thread.spawn(move || drop(gate.lock()))
+        })
+        .collect();
+    drop(closed);
+    let joined: Vec<bool> = waiting
+        .into_iter()
+        .map(|thread| thread.is_ok_and(|thread| thread.join().is_ok()))
+        .collect();
+    joined.iter().all(|room| *room)
+}
+
+fn deep_pool(load: usize) -> DeepPool {
+    if load == usize::MAX {
+        return DeepPool::TooDeep;
+    }
+    let sizes = stack::sizes(load);
+    let mut threads = rayon::current_num_threads();
+    while threads > 0 {
+        for size in sizes {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+            if room_for(threads, size)
+                && let Ok(pool) = pool.stack_size(size).build()
+            {
+                return DeepPool::Large(pool);
+            }
+        }
+        threads /= 2;
+    }
+    if sizes[1] <= crate::WORKER_STACK_SIZE {
+        DeepPool::Current
+    } else {
+        DeepPool::TooDeep
+    }
+}
+
+struct Lent<'a>(&'a mut dyn FnMut() -> ExitCode);
+
+unsafe impl Send for Lent<'_> {}
+
+impl Lent<'_> {
+    fn call(self) -> ExitCode {
+        (self.0)()
+    }
+}
+
+fn on_pool(pool: &rayon::ThreadPool, run: &mut dyn FnMut() -> ExitCode) -> ExitCode {
+    let home = JAVA_HOME_OVERRIDE.with(|home| home.borrow().clone());
+    let task = JAVAX_TOOLS_TASK.with(|task| task.get());
+    let skip = SKIP_TEARDOWN_CELL.with(|skip| skip.get());
+    let dir = WORKING_DIR.with(|dir| dir.borrow().clone());
+    let collecting = crate::COLLECTING.with(|collecting| collecting.get());
+    let attach = merapi_jvm::attach();
+    let run = Lent(run);
+    pool.install(move || {
+        JAVA_HOME_OVERRIDE.with(|slot| *slot.borrow_mut() = home);
+        JAVAX_TOOLS_TASK.with(|slot| slot.set(task));
+        SKIP_TEARDOWN_CELL.with(|slot| slot.set(skip));
+        WORKING_DIR.with(|slot| *slot.borrow_mut() = dir);
+        crate::COLLECTING.with(|slot| slot.set(collecting));
+        merapi_jvm::set_attach(attach);
+        let code = run.call();
+        merapi_jvm::set_attach(None);
+        code
+    })
+}
+
+fn out_of_stack(
+    options: &Options,
+    path: &str,
+    reason: &str,
+    reporter: &mut crate::report::Reporter<'_, '_, '_>,
+) -> ExitCode {
+    let reason = format!("java.lang.StackOverflowError: {reason}");
+    let task = JAVAX_TOOLS_TASK.with(|t| t.get());
+    let text = if options.ecj.is_some() {
+        format!(
+            "----------\n1. ERROR in {path} (at line 0)\n\t\n\t^\n\
+             Internal compiler error: {reason}\n----------\n1 problem (1 error)\n"
+        )
+    } else if task {
+        format!(
+            "An exception has occurred in the compiler ({}). Please file a bug against the Java \
+             compiler via the Java bug reporting page (https://bugreport.java.com) after checking \
+             the Bug Database (https://bugs.java.com) for duplicates. Include your program, the \
+             following diagnostic, and the parameters passed to the Java compiler in your report. \
+             Thank you.\n{reason}\n",
+            crate::version_text(merapi_diag::Mode::Merapi).trim_end()
+        )
+    } else {
+        format!(
+            "\n\nThe system is out of resources.\n\
+             Consult the following stack trace for details.\n{reason}\n"
+        )
+    };
+    let _ = write!(reporter.out.stderr, "{text}");
+    if task {
+        ExitCode::Abnormal
+    } else {
+        ExitCode::System
     }
 }
 

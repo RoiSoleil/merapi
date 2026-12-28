@@ -511,3 +511,44 @@ fn ecj_finds_the_processors_of_the_class_path() {
     same(&run(None, &["-proc:none"]), &none);
     assert!(!text(&none.stderr).contains("E count"));
 }
+
+#[test]
+fn the_daemon_survives_code_that_is_nested_too_deeply() {
+    let Some(jdk) = jdk() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let daemons = Daemons::new(root.path());
+    let nested = |depth: usize| {
+        format!(
+            "package p; public class A {{ static int f(int i) {{ return i; }} int x = {}1{}; }}",
+            "f(".repeat(depth),
+            ")".repeat(depth)
+        )
+    };
+    let dir = project(root.path(), "w", &nested(200_000));
+    std::fs::write(dir.join("src/p/B.java"), nested(11_000).replace('A', "B")).unwrap();
+    let run = |daemons: Option<&Daemons>, name: &str| {
+        merapi(&dir, &jdk, daemons)
+            .args(["--mode=javac", "-proc:none", "-d", "out"])
+            .arg(format!("src/p/{name}.java"))
+            .output()
+            .unwrap()
+    };
+    let refused = run(None, "A");
+    assert_eq!(refused.status.code(), Some(3), "{}", text(&refused.stderr));
+    same(&refused, &run(Some(&daemons), "A"));
+    let pids = daemons.pids();
+    assert_eq!(pids.len(), 1);
+    for _ in 0..2 {
+        let compiled = run(Some(&daemons), "B");
+        assert_eq!(
+            compiled.status.code(),
+            Some(0),
+            "{}",
+            text(&compiled.stderr)
+        );
+        same(&refused, &run(Some(&daemons), "A"));
+    }
+    assert_eq!(daemons.pids(), pids);
+}

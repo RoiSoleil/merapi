@@ -60,7 +60,7 @@ pub(crate) fn at_void_class(p: &Parser<'_>) -> bool {
 }
 
 pub(crate) fn expr(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
-    crate::parser::guarded(|| expr_inner(p, ctx))
+    crate::parser::guarded(p, |p| expr_inner(p, ctx))
 }
 
 fn with_expr_completion<R>(p: &mut Parser<'_>, f: impl FnOnce(&mut Parser<'_>) -> R) -> R {
@@ -313,7 +313,7 @@ pub(crate) fn conditional(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarke
         p.bump(QUESTION);
         with_expr_completion(p, |p| expr(p, ctx));
         p.expect(COLON);
-        with_expr_completion(p, |p| conditional(p, ctx));
+        with_expr_completion(p, |p| crate::parser::guarded(p, |p| conditional(p, ctx)));
         return Some(m.complete_op(p, CONDITIONAL_EXPR, op));
     }
     if next == IDENT && p.ecj && ecj_replaced_question(p) {
@@ -329,7 +329,7 @@ fn ecj_replaced_conditional(p: &mut Parser<'_>, lhs: CompletedMarker, ctx: Ctx) 
     replaced_token(p, "?");
     with_expr_completion(p, |p| expr(p, ctx));
     p.expect(COLON);
-    with_expr_completion(p, |p| conditional(p, ctx));
+    with_expr_completion(p, |p| crate::parser::guarded(p, |p| conditional(p, ctx)));
     m.complete_op(p, CONDITIONAL_EXPR, op)
 }
 
@@ -533,6 +533,10 @@ pub(crate) fn pattern_modifiers(p: &mut Parser<'_>) -> PatternMods {
 }
 
 pub(crate) fn pattern(p: &mut Parser<'_>) {
+    crate::parser::guarded(p, pattern_inner)
+}
+
+fn pattern_inner(p: &mut Parser<'_>) {
     let m = p.start();
     let mods = pattern_modifiers(p);
     pattern_rest(p, m, mods);
@@ -636,7 +640,7 @@ fn is_decimal(text: &str) -> bool {
 }
 
 fn unary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
-    crate::parser::guarded(|| unary_inner(p, ctx))
+    crate::parser::guarded(p, |p| unary_inner(p, ctx))
 }
 
 fn unary_inner(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
@@ -1850,7 +1854,7 @@ pub(crate) fn arg_list(p: &mut Parser<'_>) -> bool {
 
 pub(crate) fn variable_initializer(p: &mut Parser<'_>) {
     if p.at(L_BRACE) {
-        array_initializer(p);
+        crate::parser::guarded(p, array_initializer);
     } else {
         let saved = p.arg_completion;
         if !p.in_array_initializer {
@@ -2111,6 +2115,10 @@ fn skip_ecj_to_close(p: &mut Parser<'_>) {
 }
 
 pub(crate) fn element_value(p: &mut Parser<'_>) {
+    crate::parser::guarded(p, element_value_inner)
+}
+
+fn element_value_inner(p: &mut Parser<'_>) {
     match p.current() {
         AT => {
             annotation(p);

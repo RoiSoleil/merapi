@@ -317,6 +317,8 @@ impl CheckOptions {
     }
 }
 
+type ConstantCell = OnceLock<(Option<Const>, usize)>;
+
 pub struct FileData {
     pub file: FileId,
     pub path: PathBuf,
@@ -501,7 +503,7 @@ pub struct SourceClass {
     supers: OnceLock<Supers>,
     inherited: std::sync::atomic::AtomicBool,
     header: OnceLock<Header>,
-    constants: OnceLock<Vec<OnceLock<Option<Const>>>>,
+    constants: OnceLock<Vec<ConstantCell>>,
     class_vars: OnceLock<Vec<(Symbol, TypeVarId)>>,
     syntax_path: OnceLock<Option<Vec<TextRange>>>,
     deprecation: Flags,
@@ -543,6 +545,7 @@ pub struct Sources {
     pub(crate) local_children: OnceLock<Vec<Vec<usize>>>,
     pub(crate) completion: OnceLock<crate::todo::Completion>,
     pub constant_reads: merapi_model::ReadCache<(usize, usize), ()>,
+    pub deep_constant: std::sync::atomic::AtomicBool,
     pub(crate) ambiguous_overloads: OnceLock<FxHashMap<MethodId, Vec<MethodId>>>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
@@ -2537,6 +2540,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
         constant_reads: Default::default(),
+        deep_constant: Default::default(),
         ambiguous_overloads: OnceLock::new(),
         bridges: crate::bridges::BridgeCache::default(),
         ecj_cache: crate::ecj_verify::EcjCache::default(),
@@ -8886,11 +8890,12 @@ impl Sources {
         }
     }
 
-    pub fn field_constant_cell(
-        &self,
-        index: usize,
-        field: usize,
-    ) -> Option<&OnceLock<Option<Const>>> {
+    pub(crate) fn refuse_constant(&self) {
+        let deep = &self.deep_constant;
+        deep.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn field_constant_cell(&self, index: usize, field: usize) -> Option<&ConstantCell> {
         let class = &self.classes()[index];
         let header = class.header.get()?;
         let cells = class

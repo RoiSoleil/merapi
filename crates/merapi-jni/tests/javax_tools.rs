@@ -681,3 +681,73 @@ fn annotated_rounds_do_not_leak_between_compilations() {
     );
     dir.close().unwrap();
 }
+
+#[test]
+fn the_calling_jvm_survives_deep_code() {
+    let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
+        return;
+    };
+    let library = library().unwrap_or_else(build_library);
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    for (name, depth) in [("Deep", 11_000), ("Deeper", 200_000)] {
+        write(
+            &format!("{name}.java"),
+            &format!(
+                "class {name} {{ static int f(int i) {{ return i; }} int x = {}1{}; }}\n",
+                "f(".repeat(depth),
+                ")".repeat(depth)
+            ),
+        );
+    }
+    write("Fine.java", "class Fine { }\n");
+    write(
+        "Main.java",
+        r#"import java.io.*;
+import java.util.*;
+import javax.tools.*;
+
+public class Main {
+    public static void main(String[] args) throws Exception {
+        JavaCompiler compiler = null;
+        for (JavaCompiler c : ServiceLoader.load(JavaCompiler.class)) {
+            if (c.getClass().getName().startsWith("org.merapi.")) {
+                compiler = c;
+            }
+        }
+        StandardJavaFileManager files = compiler.getStandardFileManager(null, null, null);
+        for (String name : new String[] { "Deeper", "Fine", "Deep", "Deeper", "Fine" }) {
+            StringWriter out = new StringWriter();
+            DiagnosticCollector<JavaFileObject> listener = new DiagnosticCollector<>();
+            boolean ok = compiler.getTask(out, files, listener, List.of("-proc:none", "-d", "out"), null,
+                    files.getJavaFileObjects(name + ".java")).call();
+            String text = out.toString();
+            System.out.println(name + " " + ok + " " + listener.getDiagnostics().size() + " "
+                    + text.startsWith("An exception has occurred in the compiler (") + " "
+                    + text.contains("java.lang.StackOverflowError"));
+        }
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int code = compiler.run(null, null, err, "-proc:none", "-d", "out", "Deeper.java");
+        System.out.println(code + " " + err.toString().contains("The system is out of resources."));
+        Thread.sleep(500);
+        System.out.println("alive");
+    }
+}
+"#,
+    );
+    let output = Command::new(jdk.home.join("bin").join("java"))
+        .current_dir(dir.path())
+        .arg(format!("-Dmerapi.library={}", library.display()))
+        .arg("-cp")
+        .arg(merapi_jni::API_JAR)
+        .arg("Main.java")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+        "Deeper false 0 true true\nFine true 0 false false\nDeep true 0 false false\n\
+         Deeper false 0 true true\nFine true 0 false false\n3 true\nalive\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

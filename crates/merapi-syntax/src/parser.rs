@@ -34,8 +34,22 @@ impl TokenSet {
 
 const RED_ZONE: usize = 128 * 1024;
 const STACK_SEGMENT: usize = 8 * 1024 * 1024;
+const MAX_SEGMENTS: usize = 64;
 
-pub(crate) fn guarded<R>(f: impl FnOnce() -> R) -> R {
+pub(crate) fn guarded<R>(p: &mut Parser<'_>, f: impl FnOnce(&mut Parser<'_>) -> R) -> R {
+    if stacker::remaining_stack().is_some_and(|left| left >= RED_ZONE) {
+        return f(p);
+    }
+    p.segments += 1;
+    if p.segments > MAX_SEGMENTS {
+        p.give_up();
+    }
+    let result = stacker::grow(STACK_SEGMENT, || f(p));
+    p.segments -= 1;
+    result
+}
+
+pub(crate) fn grown<R>(f: impl FnOnce() -> R) -> R {
     stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, f)
 }
 
@@ -188,6 +202,9 @@ pub(crate) struct Parser<'t> {
     pub(crate) eof_reported: bool,
     pub(crate) eof_frames: Vec<EofFrame>,
     pub(crate) eof_inserted: bool,
+    segments: usize,
+    class_nesting: u32,
+    pub(crate) gave_up: bool,
     pub(crate) bare_stmt_depth: u32,
     pub(crate) local_type_depth: u32,
     pub(crate) no_rparen_depth: u32,
@@ -500,6 +517,9 @@ impl<'t> Parser<'t> {
             eof_reported: false,
             eof_frames,
             eof_inserted: false,
+            segments: 0,
+            class_nesting: 0,
+            gave_up: false,
             bare_stmt_depth: 0,
             local_type_depth: 0,
             no_rparen_depth: 0,
@@ -565,6 +585,20 @@ impl<'t> Parser<'t> {
             error_end: None,
             last_completed: None,
         }
+    }
+
+    fn give_up(&mut self) {
+        self.gave_up = true;
+        self.pos = self.input.len();
+    }
+
+    pub(crate) fn in_class(&mut self, f: impl FnOnce(&mut Self)) {
+        self.class_nesting += 1;
+        if self.class_nesting > crate::stack::MAX_CLASS_DEPTH {
+            self.give_up();
+        }
+        f(self);
+        self.class_nesting -= 1;
     }
 
     pub(crate) fn nth(&self, n: usize) -> SyntaxKind {
@@ -654,7 +688,7 @@ impl<'t> Parser<'t> {
 
     pub(crate) fn bump(&mut self, kind: SyntaxKind) {
         debug_assert!(
-            self.at(kind),
+            self.at(kind) || self.gave_up,
             "expected {:?}, found {:?}",
             kind,
             self.current()
@@ -1138,7 +1172,9 @@ impl<'t> Parser<'t> {
     }
 
     pub(crate) fn restore(&mut self, s: ParserSnapshot) {
-        self.pos = s.pos;
+        if !self.gave_up {
+            self.pos = s.pos;
+        }
         self.events.truncate(s.events);
         self.errors.truncate(s.errors);
         self.last_error = s.last_error;
@@ -1535,13 +1571,30 @@ impl<'t> Parser<'t> {
     }
 }
 
-pub(crate) fn build_tree(lexed: &Lexed<'_>, mut events: Vec<Event>) -> (rowan::GreenNode, usize) {
-    let mut builder = Builder {
+pub(crate) fn build_tree(
+    lexed: &Lexed<'_>,
+    events: Vec<Event>,
+) -> (rowan::GreenNode, usize, usize) {
+    if events.len() > crate::stack::MAX_DEPTH / 2 {
+        build::<true>(lexed, events)
+    } else {
+        build::<false>(lexed, events)
+    }
+}
+
+fn build<const LIMITED: bool>(
+    lexed: &Lexed<'_>,
+    mut events: Vec<Event>,
+) -> (rowan::GreenNode, usize, usize) {
+    let mut builder = Builder::<LIMITED> {
         lexed,
         pos: 0,
         inner: GreenSink::new(),
         depth: 0,
         max_depth: 0,
+        open: Vec::new(),
+        halves: 0,
+        max_halves: 0,
     };
     let mut forward_parents: Vec<SyntaxKind> = FORWARD_PARENTS_POOL
         .with(|slot| slot.borrow_mut().take())
@@ -1925,15 +1978,18 @@ impl GreenSink {
     }
 }
 
-struct Builder<'a, 'b> {
+struct Builder<'a, 'b, const LIMITED: bool> {
     lexed: &'a Lexed<'b>,
     pos: usize,
     inner: GreenSink,
     depth: usize,
     max_depth: usize,
+    open: Vec<usize>,
+    halves: usize,
+    max_halves: usize,
 }
 
-impl Builder<'_, '_> {
+impl<const LIMITED: bool> Builder<'_, '_, LIMITED> {
     fn eat_trivias(&mut self) {
         let lexed = self.lexed;
         let mut pos = self.pos;
@@ -1973,6 +2029,17 @@ impl Builder<'_, '_> {
     }
 
     fn start_node(&mut self, kind: SyntaxKind) {
+        if LIMITED {
+            let halves = crate::stack::halves(kind);
+            self.open.push(halves);
+            self.halves += halves;
+            self.max_halves = self.max_halves.max(self.halves);
+        }
+        if LIMITED && self.depth >= crate::stack::MAX_DEPTH {
+            self.depth += 1;
+            self.max_depth = self.max_depth.max(self.depth);
+            return;
+        }
         if self.depth == 0 {
             self.inner.start_node(kind);
             self.depth += 1;
@@ -2005,11 +2072,21 @@ impl Builder<'_, '_> {
             self.eat_trivias();
         }
         self.depth -= 1;
-        self.inner.finish_node();
+        if LIMITED {
+            self.halves -= self.open.pop().unwrap_or(0);
+        }
+        if !LIMITED || self.depth < crate::stack::MAX_DEPTH {
+            self.inner.finish_node();
+        }
     }
 
-    fn finish(self) -> (rowan::GreenNode, usize) {
-        (self.inner.finish(), self.max_depth)
+    fn finish(self) -> (rowan::GreenNode, usize, usize) {
+        let load = if LIMITED {
+            self.max_halves.div_ceil(2)
+        } else {
+            self.max_depth
+        };
+        (self.inner.finish(), self.max_depth, load)
     }
 }
 

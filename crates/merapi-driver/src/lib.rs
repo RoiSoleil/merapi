@@ -27,7 +27,7 @@ use merapi_span::SourceMap;
 use crate::encoding::Charset;
 use crate::options::{Action, DiagnosticsFormat, Options};
 
-pub const MAIN_STACK_SIZE: usize = 512 * 1024 * 1024;
+pub const MAIN_STACK_SIZE: usize = merapi_syntax::stack::WORKER;
 pub const WORKER_STACK_SIZE: usize = MAIN_STACK_SIZE;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const COMMIT: &str = env!("MERAPI_COMMIT");
@@ -530,7 +530,7 @@ fn print_information(action: &Action, mode: Mode, out: &mut dyn Write) {
 }
 
 thread_local! {
-    static COLLECTING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    pub(crate) static COLLECTING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     static COLLECTED: std::cell::RefCell<Vec<merapi_diag::Collected>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -826,8 +826,8 @@ pub fn main_with_std(program: &str, args: Vec<String>) -> i32 {
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
     let stderr_is_terminal = stderr.is_terminal();
-    let mut stdout = LineSeparated::platform(stdout.lock());
-    let mut stderr = LineSeparated::platform(stderr.lock());
+    let mut stdout = LineSeparated::platform(stdout);
+    let mut stderr = LineSeparated::platform(stderr);
     let mut output = Output {
         stdout: &mut stdout,
         stderr: &mut stderr,

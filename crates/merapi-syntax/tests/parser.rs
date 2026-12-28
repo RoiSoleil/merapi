@@ -1333,3 +1333,30 @@ fn text_blocks_without_a_line_break_are_reported_once() {
         vec![(24, code), (51, code), (55, messages::EXPECTED.code)]
     );
 }
+
+#[test]
+fn trees_that_are_too_deep_are_not_built() {
+    use merapi_syntax::stack::MAX_DEPTH;
+    let blocks = |n: usize| in_method(&format!("{}{}", "{".repeat(n), "}".repeat(n)));
+    let deepest = parse(&blocks(MAX_DEPTH - 10));
+    assert!(!deepest.is_too_deep() && deepest.errors().is_empty());
+    for text in [
+        blocks(MAX_DEPTH),
+        blocks(10 * MAX_DEPTH),
+        in_method(&format!("int x = 1{};", " + 1".repeat(MAX_DEPTH))),
+        format!("{}{}", "class A { ".repeat(1001), "}".repeat(1001)),
+        format!("{}{}", "enum A { ; ".repeat(1001), "}".repeat(1001)),
+    ] {
+        let parse = parse(&text);
+        assert!(parse.is_too_deep());
+        assert!(parse.syntax_node().first_child().is_none());
+    }
+    assert!(
+        !parse(&format!(
+            "{}{}",
+            "class A { ".repeat(1000),
+            "}".repeat(1000)
+        ))
+        .is_too_deep()
+    );
+}

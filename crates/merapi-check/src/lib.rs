@@ -85,6 +85,7 @@ pub mod walk;
 pub use access::private_access;
 pub use attr::{Attributed, attribute};
 pub use attrib_order::sort_attribution;
+pub use body::evaluate_deep_constants;
 pub use dangling::dangling_doc_comments;
 pub use deferred::{DanglingLints, is_deferred};
 pub use enter::class_decl_kind as is_type_decl;

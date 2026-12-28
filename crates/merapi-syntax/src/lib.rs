@@ -5,6 +5,7 @@ pub mod literals;
 pub mod messages;
 mod parser;
 mod repair;
+pub mod stack;
 mod syntax_kind;
 pub mod unicode;
 
@@ -38,6 +39,7 @@ pub struct Parse {
     green: rowan::GreenNode,
     errors: Vec<SyntaxError>,
     depth: usize,
+    load: usize,
     implicit_class: Option<TextSize>,
 }
 
@@ -45,7 +47,8 @@ const DEEP_TREE: usize = 1000;
 
 pub fn drop_deep_tree(green: rowan::GreenNode, depth: usize) {
     if depth > DEEP_TREE {
-        stacker::grow(depth * 2048 + 1024 * 1024, move || drop(green));
+        let bytes = depth * 2048 + 1024 * 1024;
+        stacker::maybe_grow(bytes, bytes, move || drop(green));
     } else {
         drop(green);
     }
@@ -57,7 +60,7 @@ fn empty_green() -> rowan::GreenNode {
 
 impl Drop for Parse {
     fn drop(&mut self) {
-        if self.depth > DEEP_TREE {
+        if self.depth > DEEP_TREE && !self.is_too_deep() {
             let green = std::mem::replace(&mut self.green, empty_green());
             drop_deep_tree(green, self.depth);
         }
@@ -65,6 +68,24 @@ impl Drop for Parse {
 }
 
 impl Parse {
+    fn too_deep(depth: usize) -> Parse {
+        Parse {
+            green: empty_green(),
+            errors: Vec::new(),
+            depth,
+            load: depth,
+            implicit_class: None,
+        }
+    }
+
+    pub fn load(&self) -> usize {
+        self.load
+    }
+
+    pub fn is_too_deep(&self) -> bool {
+        self.depth > stack::MAX_DEPTH
+    }
+
     pub fn green(&self) -> &rowan::GreenNode {
         &self.green
     }
@@ -180,6 +201,9 @@ fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
         p.javac = options.javac;
         p.modified_locals = options.modified_locals;
         grammar::compilation_unit(&mut p);
+        if p.gave_up {
+            return Parse::too_deep(stack::MAX_DEPTH + 1);
+        }
         let events = std::mem::take(&mut p.events);
         (events, std::mem::take(&mut p.errors), p.implicit_class)
     };
@@ -232,8 +256,15 @@ fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
         })
         .collect();
     drop(input);
-    let (green, depth) = parser::build_tree(&lexed, events);
+    let (green, depth, mut load) = parser::build_tree(&lexed, events);
+    if options.ecj {
+        load = depth + depth / 4;
+    }
     lexed.recycle();
+    if depth > stack::MAX_DEPTH {
+        drop_deep_tree(green, stack::MAX_DEPTH);
+        return Parse::too_deep(depth);
+    }
     ordered.extend(parse_errors.into_iter().map(|(order, e)| (order, 1, e)));
     ordered.sort_by_key(|(order, source, _)| (*order, *source));
     let errors = ordered.into_iter().map(|(_, _, e)| e).collect();
@@ -241,6 +272,7 @@ fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
         green,
         errors,
         depth,
+        load,
         implicit_class,
     }
 }

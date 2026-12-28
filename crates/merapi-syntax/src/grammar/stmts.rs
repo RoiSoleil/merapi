@@ -305,7 +305,7 @@ pub(crate) fn block_statement(p: &mut Parser<'_>) -> Option<SyntaxKind> {
     p.local_type_depth += 1;
     let saved = p.arg_completion;
     p.arg_completion = "Expression";
-    let done = crate::parser::guarded(|| block_statement_inner(p));
+    let done = crate::parser::guarded(p, block_statement_inner);
     p.arg_completion = saved;
     p.local_type_depth -= 1;
     done
