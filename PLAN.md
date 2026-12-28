@@ -165,6 +165,9 @@ In both modes:
 - `interface I { void m(List<String> a) throws Exception; }`, `interface J { void m(List a); }`, `<T extends I & J> void f(T t) { t.m(null); }`: the exception is not reported.
 - `interface H { default void m() throws Exception { } }`, `interface I extends H { default void m() { } }`, `interface J extends H { }`, `<T extends J & I> void f(T t) { t.m(); }`: "unreported exception". `javac` and ECJ accept it, and Merapi accepts it with `T extends I & J`.
 - `HasName<T>::getName` with `interface HasName<T extends HasName<T>>` and a method type parameter `T extends HasName`: the bound is not checked.
+- A few deeply nested conditionals on pattern variables still get another type than with `javac`, so another value, without an error. With `Integer nul`, `static long nl(LongSupplier s)`, `<T> T id(T t)` and `<T> T f2(Function<Object, T> f)`, `Object r = id(v instanceof Long u ? Optional.of(f2(y -> v instanceof Long l ? nl(l::longValue) : nul)).get() : 2.0);` gives the `Long` 5 for `v = 5L`, where `javac` 21 and 27 give the `Double` 5.0. The other programs found come from a generator. Merapi `8fd78e336`.
+- A chain of 200 `else` conditionals on pattern variables, with method references as arguments, takes about 5 times more instructions since `8fd78e336` (337 million to 1547 million). Nested conditionals on pattern variables in the arguments of generic calls take an exponential time, as before and as with `javac`: about 4 times more instructions for 2 more levels, measured up to 12.
+- With `MERAPI_DAEMON=1`, the number of daemons is limited for each configuration (`MERAPI_DAEMON_MAX`: the number of CPUs, at most 4, by default), not in total. See the [daemon](docs/jvm-bridge.md#9-cli-daemon).
 
 In `javac` mode:
 
@@ -173,6 +176,13 @@ In `javac` mode:
 - Some class files differ without effect on the run: an unused `MethodRef` constant, shorter stack frames, a `try` with empty bodies, an unused `$SwitchMap$` class with JDK 17, the owner of a method of a parent interface. In the 168 projects measured first on 2026-12-27 with `cf6c2fd82`, 6 of 20487 class files differed.
 - A constructor with more than 255 words of parameters, `this` and the captured variables included, is refused with "too many parameters": a local class that captures 254 variables in an instance method, or an enum constructor with 253 parameters. `Gen.genMethod` does not count these synthetic parameters, so `javac` writes a class that the JVM rejects. When this class is never used, the program of `javac` runs; Merapi refuses to compile it.
 - Merapi accepts methods a little larger than `javac` when they have long jumps: a `switch` of 2686 cases of the form `case N: x += M; System.out.println(x); break;`, against 2529. When a jump exceeds 32767 bytes, `Gen.genMethod` generates the whole method again with wide jumps (`Code.fatcode`). Merapi `e7ab36e8d`, `javac` 27.
+- With `-source 8 -target 8` and no `--release`, a class of the class path that also exists in some internal packages of the JDK, such as `org.w3c.dom.xpath`, is taken from the JDK. `javac` takes the one of the class path, and so does Merapi with `--release 8`.
+- `List<Integer> m(int q) { return q > 1 ? switch (q) { default -> new ArrayList<>() { }; } : null; }`: an anonymous class with a diamond, result of a `switch` which is a branch of a conditional, is refused with "not implemented yet", in both modes.
+- The name of a serializable lambda can differ from the one of `javac`. An object with such a lambda, written by classes of `javac` and read by classes of Merapi, or the reverse, can fail to load.
+- With JDK 21, `javac` omits some casts to an inferred type in a lambda, and Merapi writes them, as `javac` 27 does: a `Map<String, String>` which holds an `Integer` through a raw type gives a `ClassCastException` where the program of `javac` 21 goes on.
+- The type annotations on the parameters of the constructor of a local class that captures variables are not found by reflection: `getAnnotatedParameterTypes` gives `@Mark List` with `javac` and `List` with Merapi.
+
+In `ecj` mode, the anonymous classes have numbers in the order of the text, and ECJ can give others.
 
 In `ecj` mode, another method than ECJ, without an error, when the call has explicit type arguments:
 
