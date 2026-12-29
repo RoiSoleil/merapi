@@ -7180,6 +7180,15 @@ impl Sources {
                         };
                         let descriptor =
                             merapi_model::types::method_descriptor(&params, &ret, &lcx);
+                        if mflags & Flags::NATIVE.0 != 0
+                            && descriptor.starts_with("([Ljava/lang/Object;)")
+                            && matches!(
+                                model.class_name(id).as_str(),
+                                "java/lang/invoke/MethodHandle" | "java/lang/invoke/VarHandle"
+                            )
+                        {
+                            mflags |= Flags::SIGNATURE_POLYMORPHIC.0;
+                        }
                         if let Some(tps) = m.type_parameters() {
                             for tok in duplicate_type_params(&tps) {
                                 diagnostics.push(
