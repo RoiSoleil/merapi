@@ -355,6 +355,7 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
             if !p.no_yield_statements
                 && p.at_ckw(YIELD_KW)
                 && is_yield_statement(p)
+                && !(p.ecj && p.block_depth == 1 && p.opens_body())
             {
                 let m = p.start();
                 p.bump_remap(YIELD_KW);

@@ -13757,7 +13757,7 @@ impl TypeScope<'_> {
         self.report_indirect_missing(ct, &resolved.0);
         let name = token.as_ref().map(|t| t.as_str());
         let restricted = match name {
-            Some("yield") => self.sources.options.source >= 14,
+            Some("yield") => self.sources.options.source >= 14 && !self.sources.options.ecj.active,
             Some("var") => self.sources.options.source >= 10,
             _ => false,
         };

@@ -757,6 +757,10 @@ impl<'t> Parser<'t> {
         }
     }
 
+    pub(crate) fn opens_body(&self) -> bool {
+        self.pos > 1 && self.prev_kind() == L_BRACE && self.input.kind(self.pos - 2) != ARROW
+    }
+
     pub(crate) fn prev_kind(&self) -> SyntaxKind {
         if self.pos == 0 {
             EOF
