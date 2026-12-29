@@ -3024,6 +3024,7 @@ impl Types<'_> {
                                         && f1.is_reference()
                                         && f2.is_primitive())
                                 || self.is_subtype_in(f1, f2, false, &ics)
+                                || self.ecj && !ic.free(f2) && self.is_checked_subtype(f1, f2)
                         }
                     };
                     if !ok {
@@ -4288,11 +4289,25 @@ impl Types<'_> {
         if m1_more && m2_more {
             let mt1 = self.method_type(site, m1);
             let mt2 = self.method_type(site, m2);
-            if !self.override_equivalent(&mt1, &mt2) {
-                return ambiguity();
-            }
             let f1 = self.method_flags(m1);
             let f2 = self.method_flags(m2);
+            if self.ecj
+                && m1.class != m2.class
+                && !f1.contains(Flags::ABSTRACT)
+                && !f2.contains(Flags::ABSTRACT)
+            {
+                let mut both = [(m1, mt1.params.to_vec()), (m2, mt2.params.to_vec())];
+                if i2 < i1 {
+                    both.swap(0, 1);
+                }
+                if let Some(winner) = self.ecj_inherited_winner(&both) {
+                    return Best::Found(winner);
+                }
+            }
+            let one_abstract = f1.contains(Flags::ABSTRACT) != f2.contains(Flags::ABSTRACT);
+            if !(self.ecj && one_abstract) && !self.override_equivalent(&mt1, &mt2) {
+                return ambiguity();
+            }
             if f1.contains(Flags::BRIDGE) != f2.contains(Flags::BRIDGE) {
                 return Best::Found(if f1.contains(Flags::BRIDGE) { m2 } else { m1 });
             }
@@ -4736,7 +4751,12 @@ impl Types<'_> {
             Ri::ApplicabilityCheck,
             &mut note,
         );
-        r.is_ok() && !note.has_unchecked()
+        r.is_ok() && (self.ecj || !note.has_unchecked())
+    }
+
+    fn is_checked_subtype(&self, t: &Type, s: &Type) -> bool {
+        let mut warn = Warner::new();
+        self.is_subtype_unchecked(t, s, &mut warn) && !warn.has_non_silent_unchecked()
     }
 
     fn subst_member_tvars(&self, sig: &CallSig<'_>, params: &[Type]) -> Vec<Type> {

@@ -4368,9 +4368,13 @@ impl Attr<'_, '_> {
             }
             std::borrow::Cow::Owned(t)
         }
+        let is_subtype = |a: &Type, b: &Type| {
+            types.is_subtype(&lower(a, ecj), b)
+                || ecj && types.is_subtype_unchecked(a, b) == Conversion::Ok
+        };
         let subtype =
             |a: &Cand, b: &Cand, i: usize| match (a.vararg_param_ref(i), b.vararg_param_ref(i)) {
-                (Some(a), Some(b)) => types.is_subtype(&lower(a, ecj), b),
+                (Some(a), Some(b)) => is_subtype(a, b),
                 _ => true,
             };
         if phase < 3 {
@@ -4379,7 +4383,7 @@ impl Attr<'_, '_> {
                     .params
                     .iter()
                     .zip(m2.params.iter())
-                    .all(|(a, b)| types.is_subtype(&lower(a, ecj), b));
+                    .all(|(a, b)| is_subtype(a, b));
         }
         let ok = (0..k).all(|i| subtype(m1, m2, i));
         if ecj && !m2.infer {
@@ -4629,11 +4633,9 @@ impl Attr<'_, '_> {
         let ctv = &msig.tvars;
         let sub_params: Box<[Type]>;
         let pgen: bool;
-        let has_sub: bool;
         if itv.is_empty() {
             sub_params = isig.params.clone();
             pgen = false;
-            has_sub = false;
         } else if ctv.is_empty() {
             let from = isig.tvar_types();
             let to: Vec<Type> = itv
@@ -4646,14 +4648,9 @@ impl Attr<'_, '_> {
                 .map(|p| mt.subst(p, &from, &to))
                 .collect();
             pgen = true;
-            has_sub = sub_params
-                .iter()
-                .zip(isig.params.iter())
-                .any(|(a, b)| !mt.is_same_type(a, b));
         } else if ctv.len() != itv.len() {
             sub_params = isig.params.clone();
             pgen = false;
-            has_sub = false;
         } else {
             let from = isig.tvar_types();
             let to = msig.tvar_types();
@@ -4694,14 +4691,9 @@ impl Attr<'_, '_> {
                     .map(|p| mt.subst(p, &from, &to))
                     .collect();
                 pgen = true;
-                has_sub = sub_params
-                    .iter()
-                    .zip(isig.params.iter())
-                    .any(|(a, b)| !mt.is_same_type(a, b));
             } else {
                 sub_params = isig.params.clone();
                 pgen = false;
-                has_sub = false;
             }
         }
         let params_equal = msig.params.len() == sub_params.len()
@@ -4711,7 +4703,8 @@ impl Attr<'_, '_> {
                 .zip(sub_params.iter())
                 .all(|(a, b)| mt.is_same_type(a, b));
         if !params_equal {
-            if has_sub {
+            if !self.types().type_params(inherited.class).is_empty() && isig.params != iinfo.params
+            {
                 let erasures_equal = msig.params.len() == sub_params.len()
                     && msig
                         .params
@@ -5036,6 +5029,20 @@ impl Attr<'_, '_> {
                     }
                     if ba && !ab {
                         return Pick::Found(m2);
+                    }
+                    let concrete = |c: &Cand| !c.flags.contains(Flags::ABSTRACT);
+                    if let Some(mt) = types.mt
+                        && a.owner != b.owner
+                        && concrete(a)
+                        && concrete(b)
+                    {
+                        let mut both = [(am, a.params.to_vec()), (bm, b.params.to_vec())];
+                        if m2 < m1 {
+                            both.swap(0, 1);
+                        }
+                        if let Some(winner) = mt.ecj_inherited_winner(&both) {
+                            return Pick::Found(if winner == am { m1 } else { m2 });
+                        }
                     }
                 }
                 let site_parameterized = matches!(
