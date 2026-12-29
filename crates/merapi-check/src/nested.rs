@@ -2832,9 +2832,14 @@ impl<'a> Attr<'a, '_> {
         if self.syms().ecj {
             return !inner;
         }
-        let parameterized = matches!(&q.ty, Type::Class(c) if !c.args.is_empty());
-        if parameterized {
+        if let Type::Class(c) = &q.ty
+            && !c.args.is_empty()
+        {
             let at = self.enclosed_type_span(ct);
+            let written = c.args.iter().filter(|t| !matches!(t, Type::Wildcard(_)));
+            for argument in written {
+                self.check_accessible_type(argument, Some(at), false);
+            }
             if !inner {
                 self.error(messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE, at, &[]);
             } else if ct.type_arguments().is_none()

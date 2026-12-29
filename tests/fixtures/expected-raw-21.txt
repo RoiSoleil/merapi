@@ -374,6 +374,7 @@ basic/pruned-constant-refs
 basic/pruned-constant-refs-release8
 basic/qualified-diamond-poly-argument
 basic/qualified-member-type-access
+basic/qualified-new-captured-argument
 basic/qualified-super-assignment-of-conditional
 basic/qualified-super-boxed-incdec
 basic/qualified-super-field
@@ -1198,6 +1199,7 @@ errors/public-class-name
 errors/qualified-diamond
 errors/qualified-name-inaccessible-field-and-member-type
 errors/qualified-name-inaccessible-member-type
+errors/qualified-new-inaccessible-argument
 errors/qualified-new-inaccessible-member
 errors/qualified-new-of-static-class
 errors/qualified-super
