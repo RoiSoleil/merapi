@@ -1,0 +1,2 @@
+[@Main.A(1), @Main.B()]
+[@Main.As({@Main.A(1), @Main.A(2)})]

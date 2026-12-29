@@ -3682,7 +3682,12 @@ fn collect_annotations(
                 let rt = recv.syntax().children().find_map(ast::Type::cast);
                 let at = rt.as_ref().map(|t| start(t.syntax())).unwrap_or(pos);
                 let mut ts = ra.types;
-                ts.extend(ra.decl.into_iter().map(|c| (c, true)));
+                let (both, declared) = (ts.len(), ra.decl);
+                for c in declared {
+                    if !ts[..both].iter().any(|(t, _)| t.ty == c.ty) {
+                        ts.push((c, true));
+                    }
+                }
                 receiver_types.extend(cx.type_compounds(
                     attr,
                     ts,

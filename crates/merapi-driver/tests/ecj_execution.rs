@@ -116,3 +116,8 @@ fn accessors_that_fail_in_field_initializers_give_match_exceptions() {
 fn lambdas_are_deserialized_by_their_instantiated_type() {
     runs("lambda_deserialization", &["ecj"]);
 }
+
+#[test]
+fn annotations_of_the_receiver_are_written_once() {
+    runs("receiver_annotations", &["ecj", "javac"]);
+}
