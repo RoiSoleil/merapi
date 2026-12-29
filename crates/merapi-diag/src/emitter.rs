@@ -320,6 +320,12 @@ impl Emitter {
         render::ecj::unplaced(problem.severity, text.trim_end_matches('\n'), index)
     }
 
+    pub fn message(&self, diagnostic: &Diagnostic) -> String {
+        let template = diagnostic.key.template(self.mode);
+        let message = crate::catalog::format_message(template, &diagnostic.args);
+        self.render_names(message, diagnostic, "")
+    }
+
     pub fn summary(&self) -> String {
         if self.listener {
             return String::new();

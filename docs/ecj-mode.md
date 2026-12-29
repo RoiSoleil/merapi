@@ -35,13 +35,18 @@
   - It drops warnings that have no ECJ counterpart.
   - It prints problems per compilation unit sorted by source start (`CompilationResult.getAllProblems`), capped by `maxProblemPerUnit`.
 - `-d none` generates class files without writing them.
+- `ecj::session` follows `Main.Logger` for `-log` (text and XML), `-verbose`, `-repeat` and `-progress`. The problem categories of the XML log come from `ProblemReporter.getProblemCategory` through `tables.sh`.
 - `-nowarn:[folders]` drops the optional problems of the files below these folders, but not the task tags (`ProblemHandler.handle`, `Main.shouldIgnoreOptionalProblems`).
 
 Deliberate divergences:
 
 - the placeholder `compiler.version` of an unbuilt bundle is replaced by Merapi's version;
 - code nested more than 131072 syntax nodes deep, or 1000 classes deep, and a constant that needs more than 30000 others are refused with an `Internal compiler error`, as ECJ does when its stack overflows, but without the source line and the trace;
-- `-Xemacs`, `-verbose`, `-log`, `-repeat`, `-time` and `-progress` are accepted and ignored, except that a log file which cannot be created is an error;
+- `-Xemacs` and `-time` are accepted and ignored;
+- a log file in a directory that cannot be written is ignored without a message, where ECJ stops with "cannot open .log file";
+- `-d ""` writes in the current directory, where ECJ tries the root of the file system and reports each class;
+- `-verbose` lists the types that the sources name, in the order of ECJ with a single thread; ECJ also lists the types that it reads to look up methods and to compare types;
+- in an XML log (`-log file.xml`), the arguments of a problem are those of its message, where ECJ gives qualified names; the class files of a unit are in the order of the source;
 - the annotation processors run in the `javac` of the JDK: a processor that throws, a missing one or a malformed service file fails the compilation as in ECJ, with the message of `javac`; `-XprintRounds` and `-XprintProcessorInfo` print the text of `javac` on the standard error; Lombok on the class path works without the `-javaagent` that ECJ needs;
 - processors that are only discovered (`-cp`, `--module-path` or `CLASSPATH`) never stop a compilation that ECJ accepts because of the JDK. With a JDK older than 21, Merapi cannot run them: it names their jars and compiles without them. A Lombok that fails in `init`, because it is too old for the JDK, is ignored and the other processors run (`OptionalLombok`): without its agent, Lombok does nothing in ECJ. These two messages are plain lines on the standard error, like the messages of ECJ on the class path: they are not problems, so `-failOnWarning` does not count them, and `-proc:none` removes them. With `-processor`, `-processorpath`, `--processor-module-path` or `-proc:only`, both cases are errors. Any other processor that fails stops the compilation, as in ECJ;
 - beyond `maxProblemPerUnit` problems in a unit, the ones that are kept can differ when many optional warnings are enabled;

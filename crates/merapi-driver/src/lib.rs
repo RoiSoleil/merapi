@@ -495,7 +495,22 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
                 }
             }
         }
-        None => compile(&options, charset, &early.sources, &mut emitter, early.out),
+        None => match options.ecj.clone() {
+            Some(config) => {
+                let mut code = ExitCode::Ok;
+                for index in 0..config.repetitions {
+                    ecj::session::repetition(&config, index, early.out);
+                    if index > 0 {
+                        early.sources = SourceMap::new();
+                        emitter = Emitter::new(mode, format);
+                    }
+                    code = compile(&options, charset, &early.sources, &mut emitter, early.out);
+                }
+                ecj::session::end(&config, early.out);
+                code
+            }
+            None => compile(&options, charset, &early.sources, &mut emitter, early.out),
+        },
     };
     let no_exit = options.ecj.as_ref().is_some_and(|config| config.no_exit);
     let code = if no_exit { ExitCode::Ok } else { code };

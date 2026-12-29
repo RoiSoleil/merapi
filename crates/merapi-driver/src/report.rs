@@ -346,6 +346,7 @@ pub struct Reporter<'e, 'o, 'w> {
     late_exit: Option<ExitCode>,
     pub times: crate::times::Times,
     ecj: Option<crate::ecj::report::EcjReport>,
+    pub session: crate::ecj::session::Session,
     expect_keys: Option<Vec<String>>,
     seen_keys: FxHashSet<String>,
     pub(crate) trial: Option<&'e crate::processing::Trial>,
@@ -400,6 +401,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             late_exit: None,
             times: crate::times::Times::new(options.times),
             ecj: options.ecj.clone().map(crate::ecj::report::EcjReport::new),
+            session: crate::ecj::session::Session::default(),
             expect_keys: options.expect_keys.clone(),
             seen_keys: FxHashSet::default(),
             trial: None,
@@ -1123,6 +1125,37 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
 }
 
 impl Reporter<'_, '_, '_> {
+    fn finish_session(
+        &mut self,
+        config: &crate::ecj::Config,
+        mut shown: String,
+        problems: &[crate::ecj::session::Problem],
+        extra: &[crate::ecj::session::Problem],
+    ) {
+        if config.logs_xml() && shown.ends_with('\n') {
+            shown.pop();
+        }
+        let _ = write!(self.out.stderr, "{shown}");
+        crate::ecj::session::log_text(config, &shown);
+        if !config.reports_session() {
+            return;
+        }
+        let mut files: Vec<FileId> = self.trees.keys().copied().collect();
+        files.sort();
+        let files: Vec<_> = files
+            .into_iter()
+            .map(|file| {
+                let root = merapi_syntax::SyntaxNode::new_root(self.trees[&file].clone());
+                let output = self.session.outputs.get(&file).cloned();
+                let output = output.unwrap_or_else(|| config.destination.clone());
+                let output = output.filter(|output| output != "none");
+                (file, crate::ecj::session::package(&root), output)
+            })
+            .collect();
+        self.session
+            .finish(config, self.sources, problems, extra, &files, self.out);
+    }
+
     fn finish_ecj(&mut self) -> ExitCode {
         let Some(mut ecj) = self.ecj.take() else {
             return ExitCode::Ok;
@@ -1144,24 +1177,30 @@ impl Reporter<'_, '_, '_> {
             .collect();
         ecj.set_module_info_files(module_info_files);
         ecj.set_originals(self.rewritten.clone());
+        let mut shown = String::new();
+        let logged = ecj.config().log.is_some();
+        let mut problems = Vec::new();
         for d in ecj.drain(&self.trees, |file| {
             self.sources.get(file).path().to_path_buf()
         }) {
             if d.key == merapi_check::ecj_messages::TASK {
                 self.emitter.count_task(d.severity);
             }
-            let text = self.emitter.emit(&d, self.sources);
-            let _ = write!(self.out.stderr, "{text}");
+            shown += &self.emitter.emit(&d, self.sources);
+            if logged {
+                let message = self.emitter.message(&d);
+                problems.push((d, message));
+            }
         }
         let messages = std::mem::take(&mut self.processor_messages);
         if self.emitter.error_count() == 0
             && !messages.iter().any(|d| d.severity == Severity::Error)
         {
             for d in std::mem::take(&mut self.host_refusals) {
-                let text = self.emitter.emit(&d, self.sources);
-                let _ = write!(self.out.stderr, "{text}");
+                shown += &self.emitter.emit(&d, self.sources);
             }
         }
+        let mut extra = Vec::new();
         let mut first = true;
         for d in messages {
             if ecj.ignores_message(&d) {
@@ -1174,20 +1213,21 @@ impl Reporter<'_, '_, '_> {
                 continue;
             }
             let d = crate::processing::placed_like_ecj(d, self.sources);
-            let text = self.emitter.emit_extra(&d, self.sources, first);
-            let _ = write!(self.out.stderr, "{text}");
+            shown += &self.emitter.emit_extra(&d, self.sources, first);
+            if logged {
+                let message = self.emitter.message(&d);
+                extra.push((d, message));
+            }
             first = false;
         }
-        let _ = write!(self.out.stderr, "{}", self.emitter.summary());
+        shown += &self.emitter.summary();
         let fail_on_warning =
             ecj.config().fail_on_warning && self.emitter.problem_warning_count() > 0;
         if fail_on_warning {
-            let _ = writeln!(
-                self.out.stderr,
-                "{}",
-                crate::ecj::bind("compile.failOnWarning", &[])
-            );
+            shown += &crate::ecj::bind("compile.failOnWarning", &[]);
+            shown.push('\n');
         }
+        self.finish_session(ecj.config(), shown, &problems, &extra);
         self.times.report(self.out.stderr, "finish");
         if self.emitter.error_count() > 0 || fail_on_warning {
             ExitCode::Error

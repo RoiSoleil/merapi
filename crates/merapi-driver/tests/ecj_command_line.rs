@@ -61,6 +61,10 @@ impl Work {
         fs::read(self.dir.path().join(format!("classes/{name}.class"))).unwrap()
     }
 
+    fn read(&self, name: &str) -> String {
+        self.shown(&fs::read_to_string(self.dir.path().join(name)).unwrap())
+    }
+
     fn shown(&self, text: &str) -> String {
         let canonical = fs::canonicalize(self.dir.path()).unwrap();
         let canonical = canonical.to_string_lossy();
@@ -402,4 +406,105 @@ fn external_annotations_match_ecj() {
         }
         assert_eq!(found, expected, "{args}\n{errors}");
     }
+}
+
+fn unnumbered(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.starts_with('#'))
+        .fold(String::new(), |out, line| out + line + "\n")
+}
+
+#[test]
+fn verbose_compilations_match_ecj() {
+    let Some(work) = Work::new() else {
+        return;
+    };
+    work.write(
+        "src/p/A.java",
+        "package p; public class A implements java.io.Serializable { B b; }",
+    );
+    work.write(
+        "src/p/B.java",
+        "package p; class B { java.util.Set<String> s; }",
+    );
+    work.write(
+        "X.java",
+        "import java.util.List;\n@SuppressWarnings(\"unused\") class X extends p.A { void f(List<Integer> l) { System.out.println(\"a\"); } }\n",
+    );
+    work.write("Y.java", "interface Y extends Runnable { Zork z(); }\n");
+    let (shown, errors) = work.ecj("-8 -proc:none -nowarn -verbose -cp src -d out X.java");
+    assert_eq!(errors, "");
+    let expected = [
+        "[parsing    ROOT/X.java - #1/1]",
+        "[parsing    ROOT/src/p/A.java - #2/2]",
+        "[reading    java/lang/Object.class]",
+        "[reading    java/io/Serializable.class]",
+        "[reading    java/lang/SuppressWarnings.class]",
+        "[reading    java/lang/String.class]",
+        "[analyzing  ROOT/X.java - #1/2]",
+        "[reading    java/util/List.class]",
+        "[reading    java/lang/Integer.class]",
+        "[reading    java/lang/System.class]",
+        "[reading    java/io/PrintStream.class]",
+        "[writing    X.class - #1]",
+        "[completed  ROOT/X.java - #1/2]",
+        "[analyzing  ROOT/src/p/A.java - #2/2]",
+        "[parsing    ROOT/src/p/B.java - #3/3]",
+        "[writing    p/A.class - #2]",
+        "[completed  ROOT/src/p/A.java - #2/3]",
+        "[analyzing  ROOT/src/p/B.java - #3/3]",
+        "[reading    java/util/Set.class]",
+        "[writing    p/B.class - #3]",
+        "[completed  ROOT/src/p/B.java - #3/3]",
+        "[3 units compiled]",
+        "[3 .class files generated]",
+    ];
+    assert_eq!(shown.lines().collect::<Vec<_>>(), expected);
+    let (shown, _) = work.ecj("-8 -proc:none -nowarn -verbose -cp src -d out Y.java");
+    let shown: Vec<_> = shown.lines().collect();
+    let count = shown.len();
+    assert_eq!(
+        shown[count - 2..],
+        ["[completed  ROOT/Y.java - #1/1]", "[1 unit compiled]"]
+    );
+}
+
+#[test]
+fn logs_match_ecj() {
+    let Some(work) = Work::new() else {
+        return;
+    };
+    work.write(
+        "p/X.java",
+        "package p; class X { void g(Zork z) { } // TODO \u{1f600} <b>\n\tvoid f() { int i; } }\n",
+    );
+    let args = "-8 -proc:none -proceedOnError -repeat 2 -progress -warn:+tasks(TODO) -cp .|none -d out p/X.java";
+    let (shown, errors) = work.ecj(&format!("{args} -log a.txt"));
+    let count = "[1 .class file generated]\n";
+    let repeated = |i: usize| format!("[repetition {i}/2]\n");
+    let expected = format!("Compiling\n{}{count}{}{count}\n", repeated(1), repeated(2));
+    assert_eq!(shown, expected);
+    let (pending, problems) = errors.split_at(errors.find("--").unwrap());
+    assert_eq!(pending, "incorrect classpath: none\n");
+    let problems = &problems[..problems.len() / 2];
+    assert_eq!(errors, format!("{pending}{problems}{problems}"));
+    let log = work.read("a.txt");
+    let expected = format!(
+        "{pending}Compiling\n{}{problems}{count}{}{problems}{count}",
+        repeated(1),
+        repeated(2)
+    );
+    assert_eq!(unnumbered(&log), expected);
+    let (_, shortened) = work.ecj(&format!("{args} -log a.xml"));
+    assert_eq!(shortened, format!("{pending}{0}{0}", problems.trim_end()));
+    let log = work.read("a.xml");
+    let end = log.split_once("\t</classpaths>\n").unwrap().1;
+    let expected = include_str!("ecj_command_line/log.xml").replace("\r\n", "\n");
+    assert_eq!(end, expected);
+    assert!(
+        log.contains("\t\t<argument value=\"-warn:+tasks(TODO)\"/>\n"),
+        "{log}"
+    );
+    let option = "\t\t<option key=\"org.eclipse.jdt.core.compiler.taskTags\" value=\"TODO\"/>\n";
+    assert!(log.contains(option), "{log}");
 }

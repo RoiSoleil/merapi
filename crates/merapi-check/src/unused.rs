@@ -37,6 +37,49 @@ pub struct Use {
     pub pos: TextSize,
 }
 
+pub fn class_uses(sources: &Sources, model: &Model) -> Vec<(FileId, TextSize, ClassId)> {
+    fn class_of(ty: &merapi_model::Type) -> Option<ClassId> {
+        match ty {
+            merapi_model::Type::Array(component) => class_of(component),
+            ty => ty.class_id(),
+        }
+    }
+    let mut uses: Vec<Use> = sources.uses.lock().iter().copied().collect();
+    uses.sort_by_cached_key(|u| {
+        let (rank, class, member) = match u.what {
+            Used::Class(class) => (0, Some(class), 0),
+            Used::Field(field) => (1, Some(field.class), field.index),
+            Used::Method(method) => (2, Some(method.class), method.index),
+            _ => (3, None, 0),
+        };
+        let class = class.map_or("", |class| model.class_name(class).as_str());
+        (u.file, u.pos, rank, class, member)
+    });
+    let mut out = Vec::new();
+    for u in uses {
+        let info = |class| model.complete(class).ok();
+        let classes = match u.what {
+            Used::Class(class) => vec![class],
+            Used::Field(field) => {
+                let info = info(field.class);
+                let field = info.and_then(|i| i.fields.get(field.index as usize));
+                field.and_then(|f| class_of(&f.ty)).into_iter().collect()
+            }
+            Used::Method(method) => {
+                let info = info(method.class);
+                let method = info.and_then(|i| i.methods.get(method.index as usize));
+                let types = method
+                    .into_iter()
+                    .flat_map(|m| m.params.iter().chain([&m.ret]));
+                types.filter_map(class_of).collect()
+            }
+            _ => Vec::new(),
+        };
+        out.extend(classes.into_iter().map(|class| (u.file, u.pos, class)));
+    }
+    out
+}
+
 pub struct UseIndex {
     sites: FxHashMap<Used, Vec<(FileId, TextSize)>>,
     order: FxHashMap<FileId, usize>,

@@ -2144,7 +2144,9 @@ fn attempt(
                 raw_diags: reporter.emitter.raw(),
                 javac: jdk,
                 lints: reporter.lint.enabled,
-                record_uses: ecj_unused_private || ecj_analyses.needs_uses(),
+                record_uses: ecj_unused_private
+                    || ecj_analyses.needs_uses()
+                    || options.ecj.as_ref().is_some_and(|c| c.verbose),
                 ecj: options
                     .ecj
                     .as_ref()
@@ -3801,6 +3803,10 @@ fn attempt(
             (ecj.no_output() && !ecj.has_module_source_path())
                 || (ecj.has_module_source_path() && ecj.destination.is_none())
         });
+        if options.ecj.as_ref().is_some_and(|c| c.verbose) {
+            let events = crate::ecj::session::events(&sources_db, &model);
+            reporter.session.events = Some(events);
+        }
         let created_dirs: std::sync::Mutex<FxHashSet<PathBuf>> =
             std::sync::Mutex::new(FxHashSet::default());
         let write = |path: &Path, bytes: Vec<u8>| {
@@ -3844,6 +3850,10 @@ fn attempt(
             }
             _ => FxHashMap::default(),
         };
+        for (&file, &destination) in &destinations {
+            let destination = Some(destination.to_string());
+            reporter.session.outputs.insert(file, destination);
+        }
         let mut results: Vec<_> = todo
             .par_iter()
             .with_max_len(LARGEST_BLOCK)
@@ -3939,6 +3949,15 @@ fn attempt(
             }
             match result {
                 Ok(Ok(_)) => {
+                    let file = todo[i].file;
+                    let destination = destinations.get(&file);
+                    if options.ecj.is_some() && !destination.map_or(no_output, |d| *d == "none") {
+                        reporter.session.written.push(crate::ecj::session::Written {
+                            file,
+                            name: name.as_str().to_string(),
+                            path: path.clone(),
+                        });
+                    }
                     if clash
                         && let Ok(real) = std::fs::canonicalize(&path)
                         && !written_paths.insert(real)
@@ -3960,18 +3979,19 @@ fn attempt(
                     };
                     let root = path.ancestors().nth(file.components().count());
                     let blocked = root.and_then(|root| blocked_output(root, &file));
-                    let _ = writeln!(
-                        reporter.out.stderr,
-                        "{}",
-                        crate::ecj::bind(
-                            "output.noClassFileCreated",
-                            &[
-                                &root.map_or_else(String::new, |r| r.display().to_string()),
-                                &file.display().to_string(),
-                                &blocked.unwrap_or_else(|| java_io_message(&path, &e)),
-                            ]
-                        )
+                    let message = crate::ecj::bind(
+                        "output.noClassFileCreated",
+                        &[
+                            &root.map_or_else(String::new, |r| r.display().to_string()),
+                            &file.display().to_string(),
+                            &blocked.unwrap_or_else(|| java_io_message(&path, &e)),
+                        ],
                     );
+                    let _ = writeln!(reporter.out.stderr, "{message}");
+                    if let Some(config) = &options.ecj {
+                        crate::ecj::session::log_text(config, &format!("{message}\n"));
+                    }
+                    reporter.session.unwritten.push((todo[i].file, message));
                 }
                 Ok(Err(e)) => reporter.emit(&[Diagnostic::error(messages::CANT_WRITE)
                     .arg(merapi_diag::display_path(&path))

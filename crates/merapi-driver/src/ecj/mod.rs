@@ -1,6 +1,7 @@
 pub mod cli;
 mod manifest;
 pub mod report;
+pub mod session;
 pub mod syntax;
 #[rustfmt::skip]
 mod tables;
@@ -19,6 +20,7 @@ pub struct Problem {
     pub template: &'static str,
     pub option: Option<&'static str>,
     pub token: Option<&'static str>,
+    pub category: i32,
 }
 
 pub const ERROR: &str = "error";
@@ -402,8 +404,10 @@ pub fn prepare(args: Vec<String>, out: &mut crate::Output<'_>) -> Prepared {
             if config.show_version {
                 let _ = write!(out.stdout, "{}", version_text());
             }
+            session::start(&config);
             for message in &config.warnings {
                 let _ = writeln!(out.stdout, "{message}");
+                session::log_text(&config, &format!("{message}\n"));
             }
             let system_fails = config.system.as_deref().is_some_and(|home| {
                 home != "none" && system_fails_set_paths(std::path::Path::new(home))
@@ -411,9 +415,11 @@ pub fn prepare(args: Vec<String>, out: &mut crate::Output<'_>) -> Prepared {
             if !system_fails {
                 if let Some(message) = &config.multiple_encodings {
                     let _ = writeln!(out.stdout, "{message}");
+                    session::log_text(&config, &format!("{message}\n"));
                 }
                 for message in &config.pending_errors {
                     let _ = writeln!(out.stderr, "{message}");
+                    session::log_text(&config, &format!("{message}\n"));
                 }
             }
             Prepared::Compile(javac_args(&config, &merapi_flags), Box::new(config))

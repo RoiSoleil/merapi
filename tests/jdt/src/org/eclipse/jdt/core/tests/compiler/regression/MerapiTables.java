@@ -13,6 +13,7 @@ import org.eclipse.jdt.core.compiler.IProblem;
 import org.eclipse.jdt.internal.compiler.impl.CompilerOptions;
 import org.eclipse.jdt.internal.compiler.problem.DefaultProblemFactory;
 import org.eclipse.jdt.internal.compiler.problem.ProblemReporter;
+import org.eclipse.jdt.internal.compiler.problem.ProblemSeverities;
 import org.eclipse.jdt.internal.compiler.util.HashtableOfInt;
 
 public final class MerapiTables {
@@ -45,7 +46,8 @@ public final class MerapiTables {
 			String option = irritant == 0 ? null : CompilerOptions.optionKeyFromIrritant(irritant);
 			String token = irritant == 0 ? null : CompilerOptions.warningTokenFromIrritant(irritant);
 			out.println("    Problem { id: " + id + ", name: " + quote(entry.getValue()) + ", template: " + quote(template)
-					+ ", option: " + optional(option) + ", token: " + optional(token) + " },");
+					+ ", option: " + optional(option) + ", token: " + optional(token)
+					+ ", category: " + ProblemReporter.getProblemCategory(ProblemSeverities.Warning, id) + " },");
 		}
 		out.println("];");
 		out.println();

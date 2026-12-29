@@ -1,0 +1,64 @@
+	<error message="incorrect classpath: none"/>
+	<sources>
+		<source output="out" package="p" path="ROOT/p/X.java">
+			<problems errors="1" infos="0" problems="2" warnings="1">
+				<problem categoryID="40" charEnd="31" charStart="28" id="UndefinedType" line="1" problemID="16777218" severity="ERROR">
+					<message value="Zork cannot be resolved to a type"/>
+					<source_context sourceEnd="31" sourceStart="28" value="package p; class X { void g(Zork z) { } // TODO 😀 &lt;b&gt;"/>
+					<arguments>
+						<argument value="Zork"/>
+					</arguments>
+				</problem>
+				<problem categoryID="120" charEnd="71" charStart="71" id="LocalVariableIsNeverUsed" line="2" optionKey="org.eclipse.jdt.core.compiler.problem.unusedLocal" problemID="536870973" severity="WARNING">
+					<message value="The value of the local variable i is not used"/>
+					<source_context sourceEnd="15" sourceStart="15" value="void f() { int i; } }"/>
+					<arguments>
+						<argument value="i"/>
+					</arguments>
+				</problem>
+			</problems>
+			<tasks tasks="1">
+				<task charEnd="53" charStart="43" line="1">
+					<message value="TODO 😀 &lt;b&gt;"/>
+					<source_context sourceEnd="53" sourceStart="43" value="package p; class X { void g(Zork z) { } // TODO 😀 &lt;b&gt;"/>
+				</task>
+			</tasks>
+			<classfile path="ROOT/out/p/X.class"/>
+		</source>
+	</sources>
+	<stats>
+		<problem_summary errors="1" infos="0" problems="3" tasks="1" warnings="1"/>
+		<number_of_classfiles value="1"/>
+	</stats>
+	<sources>
+		<source output="out" package="p" path="ROOT/p/X.java">
+			<problems errors="1" infos="0" problems="2" warnings="1">
+				<problem categoryID="40" charEnd="31" charStart="28" id="UndefinedType" line="1" problemID="16777218" severity="ERROR">
+					<message value="Zork cannot be resolved to a type"/>
+					<source_context sourceEnd="31" sourceStart="28" value="package p; class X { void g(Zork z) { } // TODO 😀 &lt;b&gt;"/>
+					<arguments>
+						<argument value="Zork"/>
+					</arguments>
+				</problem>
+				<problem categoryID="120" charEnd="71" charStart="71" id="LocalVariableIsNeverUsed" line="2" optionKey="org.eclipse.jdt.core.compiler.problem.unusedLocal" problemID="536870973" severity="WARNING">
+					<message value="The value of the local variable i is not used"/>
+					<source_context sourceEnd="15" sourceStart="15" value="void f() { int i; } }"/>
+					<arguments>
+						<argument value="i"/>
+					</arguments>
+				</problem>
+			</problems>
+			<tasks tasks="1">
+				<task charEnd="53" charStart="43" line="1">
+					<message value="TODO 😀 &lt;b&gt;"/>
+					<source_context sourceEnd="53" sourceStart="43" value="package p; class X { void g(Zork z) { } // TODO 😀 &lt;b&gt;"/>
+				</task>
+			</tasks>
+			<classfile path="ROOT/out/p/X.class"/>
+		</source>
+	</sources>
+	<stats>
+		<problem_summary errors="1" infos="0" problems="3" tasks="1" warnings="1"/>
+		<number_of_classfiles value="1"/>
+	</stats>
+</compiler>

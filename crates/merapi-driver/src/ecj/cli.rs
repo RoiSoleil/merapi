@@ -151,6 +151,7 @@ pub struct Config {
     pub timing: bool,
     pub show_version: bool,
     pub log: Option<String>,
+    pub arguments: Vec<String>,
     pub max_problems: Option<usize>,
     pub repetitions: usize,
     pub class_names: Vec<String>,
@@ -200,6 +201,7 @@ impl Config {
             timing: false,
             show_version: false,
             log: None,
+            arguments: Vec::new(),
             max_problems: None,
             repetitions: 1,
             class_names: Vec::new(),
@@ -1346,6 +1348,7 @@ fn configure_with(
         config.action = Action::Usage("misc.usage");
         return Ok(config);
     }
+    config.arguments = args;
     validate_options(
         &mut config,
         did_specify_compliance,
