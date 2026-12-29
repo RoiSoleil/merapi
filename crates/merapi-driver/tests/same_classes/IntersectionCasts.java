@@ -1,0 +1,5 @@
+import java.io.Serializable; import java.util.function.*;
+public class IntersectionCasts { <T> void take(UnaryOperator<T> t) { } void tak2(UnaryOperator<String> t) { } void tak3(UnaryOperator t) { } interface D1 { void t(); } interface E1 { } void tak4(D1 d) { } interface D2<T> { void t(); }
+ void a() { take((Serializable & UnaryOperator<String>) t -> "x" + t); } void b() { tak2((Serializable & UnaryOperator<String>) t -> "x" + t); } void c() { tak3((Serializable & UnaryOperator<String>) t -> "x" + t); } void d() { tak4((E1 & D1) () -> {}); } void e() { UnaryOperator<String> u = (Serializable & UnaryOperator<String>) t -> "x" + t; } void f() { D2<String> d = (E1 & D2<String>) () -> { }; }
+ void g(String s) { Supplier<Integer> a = (Supplier<Integer> & Serializable) s::length; Object b = (E1 & Serializable & Supplier<Integer>) s::length; Supplier<Integer> c = (E1 & Serializable & Supplier<Integer>) () -> 1; Function<String,String> d = (E1 & UnaryOperator<String>) String::trim; Object e = (UnaryOperator<String> & E1) (x -> x); }
+ public static void main(String[] a) { } }

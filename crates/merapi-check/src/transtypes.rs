@@ -671,7 +671,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             ExprKind::CheckCast(inner) => {
                 let target = self.erase(&e.ty);
                 let v = boxed_take(inner);
-                let v = if target.is_primitive() {
+                let mut v = if target.is_primitive() {
                     self.expr(v, Some(&target))
                 } else if e.literal {
                     let view = self.erase(&v.ty);
@@ -683,6 +683,20 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 } else {
                     self.inner(v, None)
                 };
+                if let Type::Intersection(i) = &e.ty
+                    && !types.syms.ecj
+                {
+                    let expected = pt.and_then(Type::class_id);
+                    for c in i.explicit_components() {
+                        let component = self.erase(c);
+                        if component != target
+                            && (expected.is_none() || expected != component.class_id())
+                            && !self.assignable(&v.ty, &component)
+                        {
+                            v = Expr::new(ExprKind::CheckCast(Box::new(v)), component, e.pos);
+                        }
+                    }
+                }
                 e.literal = !self.needs_checkcast(&v.ty, &target);
                 **inner = v;
                 e.ty = target;

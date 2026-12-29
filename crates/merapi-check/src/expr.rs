@@ -9379,7 +9379,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             let typed_like_target = matches!(v.kind, ExprKind::Seq { .. })
                 && self.cx.sources.options.javac >= crate::mref::LEGACY_MREF_LAMBDA_BEFORE;
-            if !typed_like_target {
+            if self.syms().ecj && !typed_like_target {
                 for c in components.iter().skip(1) {
                     let erased = self.types().erasure(c);
                     v = Expr::new(ExprKind::CheckCast(Box::new(v)), erased, pos);
@@ -9567,12 +9567,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let at = v.pos;
                     v = Expr::new(ExprKind::CheckCast(Box::new(v)), first, at);
                 }
-                for c in components.iter().skip(1) {
+                for c in components.iter().skip(1).filter(|_| self.syms().ecj) {
                     let erased = self.types().erasure(c);
-                    let source = match self.syms().ecj {
-                        true => source.clone(),
-                        false => self.types().erasure(&v.ty),
-                    };
                     if !self.types().is_subtype(&source, &erased) {
                         v = Expr::new(ExprKind::CheckCast(Box::new(v)), erased, pos);
                     }

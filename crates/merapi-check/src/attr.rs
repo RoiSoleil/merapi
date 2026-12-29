@@ -3473,7 +3473,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Some(p) => (e, p),
                     None => {
                         let boxed = syms.boxed(*b);
-                        (Expr::new(ExprKind::CheckCast(Box::new(e)), boxed, pos), *b)
+                        let mut cast = Expr::new(ExprKind::CheckCast(Box::new(e)), boxed, pos);
+                        cast.literal = !syms.ecj;
+                        (cast, *b)
                     }
                 };
                 let mut unboxed = Expr::new(

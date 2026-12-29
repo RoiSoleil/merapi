@@ -91,3 +91,9 @@ fn arguments_of_nested_calls_have_the_casts_of_javac() {
     same_classes("NestedCallCasts");
     same_classes("LambdaCallCasts");
 }
+
+#[test]
+fn explicit_casts_keep_the_checks_of_javac() {
+    same_classes("ExplicitCasts");
+    same_classes("IntersectionCasts");
+}
