@@ -204,7 +204,26 @@ fn model_value(c: &ConstValue) -> Option<Value> {
     })
 }
 
-pub fn needs_header(model: &Model, unit: &ClassUnit, native: Option<ClassId>) -> bool {
+pub fn needs_header(
+    model: &Model,
+    unit: &ClassUnit,
+    units: &[&ClassUnit],
+    native: Option<ClassId>,
+    check_all: bool,
+) -> bool {
+    if !check_all {
+        return has_native(model, unit, native);
+    }
+    if unit.flags.contains(Flags::SYNTHETIC) || local(model, unit.class) {
+        return false;
+    }
+    let outermost = |class| merapi_check::outermost_class(model, class);
+    units
+        .iter()
+        .any(|u| outermost(u.class) == outermost(unit.class) && has_native(model, u, native))
+}
+
+fn has_native(model: &Model, unit: &ClassUnit, native: Option<ClassId>) -> bool {
     if unit.flags.contains(Flags::SYNTHETIC) || local(model, unit.class) {
         return false;
     }

@@ -80,9 +80,11 @@ fn native_headers_match_javac() {
     let source = work.path().join("src/p/Nat.java");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, SOURCE).unwrap();
-    let run = |command: &mut Command, out: &str| -> PathBuf {
+    let run = |command: &mut Command, out: &str, options: &[&str]| -> PathBuf {
+        let _ = std::fs::remove_dir_all(work.path().join(out));
         let h = work.path().join(out).join("h");
         let status = command
+            .args(options)
             .arg("-d")
             .arg(work.path().join(out).join("classes"))
             .arg("-h")
@@ -93,16 +95,19 @@ fn native_headers_match_javac() {
         assert!(status.success(), "{command:?}");
         h
     };
-    let expected = run(&mut Command::new(jdk.javac()), "javac");
-    let actual = run(
-        Command::new(env!("CARGO_BIN_EXE_merapi"))
-            .arg("--mode=javac")
-            .env("JAVA_HOME", &jdk.home),
-        "merapi",
-    );
-    let expected = headers(&expected);
-    assert_eq!(expected.len(), 3, "{:?}", expected.keys());
-    assert_eq!(expected, headers(&actual));
+    for (options, count) in [(&[][..], 3), (&["-XDjavah:full"], 4)] {
+        let expected = run(&mut Command::new(jdk.javac()), "javac", options);
+        let actual = run(
+            Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .arg("--mode=javac")
+                .env("JAVA_HOME", &jdk.home),
+            "merapi",
+            options,
+        );
+        let expected = headers(&expected);
+        assert_eq!(expected.len(), count, "{:?}", expected.keys());
+        assert_eq!(expected, headers(&actual));
+    }
 }
 
 #[test]

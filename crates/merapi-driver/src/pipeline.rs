@@ -3756,11 +3756,12 @@ fn attempt(
         reporter.times.mark("lower");
         if let Some(dir) = header_dir(options) {
             let native = model.find("java/lang/annotation/Native");
+            let check_all = options.flags.iter().any(|f| f == "-XDjavah:full");
             let all: Vec<&merapi_check::ir::ClassUnit> = todo.iter().collect();
             let mut written_names: FxHashMap<PathBuf, String> = FxHashMap::default();
             let mut collided = FxHashSet::default();
             for unit in &todo {
-                if !crate::headers::needs_header(&model, unit, native) {
+                if !crate::headers::needs_header(&model, unit, &all, native, check_all) {
                     continue;
                 }
                 let dir = match output_modules.get(&unit.file) {
