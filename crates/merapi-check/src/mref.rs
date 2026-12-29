@@ -4388,7 +4388,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let intersection = check_intersection
                     && mt.is_some_and(|mt| {
                         matches!(p, Type::Intersection(_))
-                            || (matches!(p, Type::TypeVar(_))
+                            || (matches!(p, Type::TypeVar(_) | Type::Captured(_))
                                 && matches!(mt.upper_bound(p), Type::Intersection(_)))
                     });
                 *p = match sam_params.get(sam_index + i) {
@@ -4427,7 +4427,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let Some((rec, _, ty)) = &prefix {
             receiver = Some(Expr::new(ExprKind::Local(*rec), ty.clone(), pos));
         }
-        let call = self.mref_call(&q, &lookup, &inst, receiver, arg_exprs, pos);
+        let mut called = inst.clone();
+        if legacy
+            && let Some(method) = minfo
+            && !method.flags.contains(Flags::SIGNATURE_POLYMORPHIC)
+        {
+            let declared = method.params.iter().take(last);
+            let erased = declared.map(|p| p.erasure(model));
+            called.params = erased
+                .chain(inst.params.iter().skip(last).cloned())
+                .collect();
+        }
+        let call = self.mref_call(&q, &lookup, &called, receiver, arg_exprs, pos);
         let body_stmt = if matches!(desc.ret, Type::Void) {
             StmtKind::Expr(call)
         } else {
