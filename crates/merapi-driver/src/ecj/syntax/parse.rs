@@ -66,6 +66,16 @@ enum Outcome {
     Lexical(Problem),
 }
 
+fn lexical(src: &Source, start: u32, end: u32) -> Option<Problem> {
+    let fault = src.fault(start, end)?;
+    Some(Problem {
+        key: fault.key,
+        args: Vec::new(),
+        start: fault.range.start().into(),
+        end: fault.range.end().into(),
+    })
+}
+
 pub fn broken_at(src: &Source, start: u32, end: u32) -> Option<u32> {
     match pass(src, t::TWIDDLE, start, end, false) {
         Pass {
@@ -131,15 +141,10 @@ fn pass(src: &Source, first: Token, start: u32, limit: u32, diet: bool) -> Pass 
             }
             modifiers.push(modifier(token));
             let Ok(next) = read else {
-                let Some(fault) = src.fault(scanner.start, scanner.end) else {
-                    break Outcome::Syntax;
+                break match lexical(src, scanner.start, scanner.end) {
+                    Some(problem) => Outcome::Lexical(problem),
+                    None => Outcome::Syntax,
                 };
-                break Outcome::Lexical(Problem {
-                    key: fault.key,
-                    args: Vec::new(),
-                    start: fault.range.start().into(),
-                    end: fault.range.end().into(),
-                });
             };
             token = next;
             if act < ACCEPT_ACTION {
@@ -373,6 +378,10 @@ fn recovered(src: &Source, max: usize, syntax: bool, found: &mut Found) -> Vec<B
         body
     };
     if syntax {
+        let fault = recovery.fault;
+        found
+            .problems
+            .extend(fault.and_then(|(start, end)| lexical(src, start, end)));
         found.regions = recovery.regions();
     }
     for member in recovery.members() {
@@ -411,6 +420,12 @@ fn recovered(src: &Source, max: usize, syntax: bool, found: &mut Found) -> Vec<B
                     broken.push((if m.annotation { t::QUESTION } else { t::DIVIDE }, whole));
                     if m.constructor {
                         add(m.body_start, m.body_end, "end of constructor");
+                    } else {
+                        let body = interval(m.body_start, m.body_end);
+                        let read = pass(src, t::TWIDDLE, body.start, body.end, false);
+                        if let Outcome::Lexical(problem) = read.outcome {
+                            found.problems.push(problem);
+                        }
                     }
                     continue;
                 }

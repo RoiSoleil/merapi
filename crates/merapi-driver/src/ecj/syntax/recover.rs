@@ -189,6 +189,7 @@ pub struct Recovery<'s> {
     elements: Vec<Element>,
     element: usize,
     restart: bool,
+    pub fault: Option<(u32, u32)>,
     check_point: i32,
     last_ignored: Token,
     next_ignored: Token,
@@ -247,6 +248,7 @@ impl<'s> Recovery<'s> {
             elements: Vec::new(),
             element: 0,
             restart: false,
+            fault: None,
             check_point: 0,
             last_ignored: INVALID,
             next_ignored: INVALID,
@@ -473,6 +475,8 @@ impl<'s> Recovery<'s> {
         match self.scanner.next(&Running(self.tables, &self.stack)) {
             Ok(token) => self.token = token,
             Err(()) => {
+                let place = (self.scanner.start, self.scanner.end);
+                self.fault.get_or_insert(place);
                 self.check_point = self.scanner.end as i32;
                 self.token = t::NONE;
                 self.restart = true;
