@@ -4624,7 +4624,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             *cand.to_mut() = inherited;
             cand.to_mut().ret = ret;
         }
-        if let Some(c) = cand.via {
+        if let Some(mut c) = cand.via {
+            if !self.syms().ecj
+                && let Site::Value(v) = &site
+                && let Some(erased) = self.types().erasure(&v.ty).class_id()
+            {
+                let inherited = self.types().is_subclass(erased, cand.owner);
+                c = if inherited { erased } else { cand.owner };
+            }
             site_class = c;
             if let Site::Value(v) = site {
                 let vpos = match ast::MethodCall::cast(node.clone()).and_then(|c| c.receiver()) {

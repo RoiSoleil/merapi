@@ -97,3 +97,8 @@ fn explicit_casts_keep_the_checks_of_javac() {
     same_classes("ExplicitCasts");
     same_classes("IntersectionCasts");
 }
+
+#[test]
+fn receivers_with_several_bounds_are_cast_to_the_declaring_class() {
+    same_classes("BoundedReceivers");
+}
