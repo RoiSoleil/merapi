@@ -3956,6 +3956,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     _ => true,
                 }
             }
+            Type::Captured(c) if depth < 32 => self.is_intersection_or_union(c.upper(), depth + 1),
             _ => false,
         }
     }

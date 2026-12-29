@@ -91,3 +91,8 @@ fn fields_of_a_bound_are_read_through_the_bound() {
 fn lambdas_have_the_visible_type_of_an_intersection() {
     runs("intersection_lambda", &["ecj"]);
 }
+
+#[test]
+fn references_with_a_captured_intersection_parameter_run() {
+    runs("captured_reference", &["ecj", "javac"]);
+}
