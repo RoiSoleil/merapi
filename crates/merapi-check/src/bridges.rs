@@ -1273,23 +1273,18 @@ fn translation_order(model: &Model, sources: &crate::enter::Sources) -> FxHashMa
                 return None;
             }
             match c.kind {
-                NestKind::Anonymous => sources
-                    .anon_super(index)
-                    .and_then(|s| sources.class_index(s)),
-                NestKind::Local | NestKind::Member if sources.inside_anonymous(index) => sources
-                    .superclass_before_attribution(model, index)
-                    .and_then(|s| sources.class_index(s)),
+                NestKind::Anonymous => sources.anon_super(index),
+                NestKind::Local | NestKind::Member if sources.inside_anonymous(index) => {
+                    sources.superclass_before_attribution(model, index)
+                }
                 NestKind::Local => sources
                     .supers(model, index)
                     .superclass
                     .clone()
-                    .and_then(|t| t.class_id())
-                    .and_then(|s| sources.class_index(s)),
-                NestKind::Top | NestKind::Member => {
-                    let s = model.complete(c.id).ok()?.superclass_id()?;
-                    sources.class_index(s)
-                }
+                    .and_then(|t| t.class_id()),
+                NestKind::Top | NestKind::Member => model.complete(c.id).ok()?.superclass_id(),
             }
+            .and_then(|s| nearest_source(model, sources, s))
         })
         .collect();
     cut_cycles(&mut superclass);
@@ -1310,6 +1305,20 @@ fn translation_order(model: &Model, sources: &crate::enter::Sources) -> FxHashMa
         }
     }
     t.order
+}
+
+fn nearest_source(model: &Model, sources: &crate::enter::Sources, class: ClassId) -> Option<usize> {
+    let mut seen = FxHashSet::default();
+    let mut class = class;
+    loop {
+        if let Some(index) = sources.class_index(class) {
+            return Some(index);
+        }
+        if !seen.insert(class) {
+            return None;
+        }
+        class = model.complete(class).ok()?.superclass_id()?;
+    }
 }
 
 fn cut_cycles(superclass: &mut [Option<usize>]) {
