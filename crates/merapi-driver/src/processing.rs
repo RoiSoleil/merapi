@@ -378,7 +378,7 @@ impl<'s> Files<'s> {
         if let Some(&id) = self.canonical.as_ref().and_then(|map| map.get(&key)) {
             return Some(id);
         }
-        let bytes = std::fs::read(crate::pipeline::absolute(path)).ok()?;
+        let bytes = merapi_model::read_source(&crate::pipeline::absolute(path)).ok()?;
         let text = self.charset.decode_lossy(&bytes);
         let id = self.sources.add(path.to_path_buf(), text);
         self.known.insert(path.to_path_buf(), id);

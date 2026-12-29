@@ -119,7 +119,7 @@ struct ModuleEntry {
     info: OnceLock<Result<Option<ModuleInfo>>>,
     reads: OnceLock<Box<[ModuleId]>>,
     entry: Option<u32>,
-    source_dirs: Vec<Arc<Directory>>,
+    source_dirs: Vec<Entry>,
     patch: Vec<u32>,
     output: Option<Arc<Directory>>,
     system: bool,
@@ -322,8 +322,10 @@ pub struct Model {
     owner_refs: RwLock<OwnerRefs>,
     definitions: AtomicU32,
     object: OnceLock<ClassId>,
-    source_dirs: Vec<Arc<Directory>>,
+    source_dirs: Vec<Entry>,
     prefer_source: bool,
+    explicit_source_path: bool,
+    multi_release: Option<u32>,
     known_file_names: FxHashSet<String>,
     requested_sources: RwLock<FxHashMap<Symbol, Vec<PathBuf>>>,
     search: Vec<Search>,
@@ -695,6 +697,8 @@ impl Model {
             object: OnceLock::new(),
             source_dirs: Vec::new(),
             prefer_source: false,
+            explicit_source_path: false,
+            multi_release: options.multi_release,
             known_file_names: FxHashSet::default(),
             requested_sources: RwLock::new(FxHashMap::default()),
             search,
@@ -772,29 +776,33 @@ impl Model {
         hidden
     }
 
-    pub fn set_source_path(&mut self, source_path: Option<Vec<PathBuf>>, prefer_source: bool) {
+    pub fn set_source_path(
+        &mut self,
+        source_path: Option<Vec<PathBuf>>,
+        prefer_source: bool,
+        archives: bool,
+    ) {
         if !self.search.is_empty() {
             let sources = self.search.iter().filter_map(|e| match &e.sources {
-                Some(SearchSources::Directory(dir)) => Some(dir.clone()),
+                Some(SearchSources::Directory(dir)) => Some(Entry::Directory(dir.clone())),
                 _ => None,
             });
             self.source_dirs = sources.collect();
             return;
         }
+        self.explicit_source_path = source_path.is_some();
         self.source_dirs = match source_path {
             Some(dirs) => dirs
                 .into_iter()
-                .filter(|d| d.is_dir())
-                .map(Directory::new)
+                .filter(|d| d.is_dir() || d.is_file())
+                .map(|dir| Entry::source_root(dir, self.multi_release.filter(|_| archives)))
                 .collect(),
             None => self
                 .class_path
                 .iter()
                 .take(self.unnamed_entries)
-                .filter_map(|e| match e {
-                    Entry::Directory(d) => Some(d.clone()),
-                    Entry::Jar(_) => None,
-                })
+                .filter(|e| e.has_sources() && (archives || matches!(e, Entry::Directory(_))))
+                .cloned()
                 .collect(),
         };
         self.prefer_source = prefer_source;
@@ -808,7 +816,7 @@ impl Model {
                 Entry::Directory(d) => Some(d),
                 Entry::Jar(_) => None,
             })
-            .chain(&self.source_dirs)
+            .chain(directories(&self.source_dirs))
             .filter_map(|d| std::fs::canonicalize(d.path()).ok())
             .map(|p| {
                 let mut dir = p.to_string_lossy().replace('\\', "/");
@@ -855,27 +863,45 @@ impl Model {
         if self.source_dirs.is_empty() || internal.is_empty() {
             return None;
         }
-        crate::classpath::find_file(&self.source_dirs, &format!("{internal}.java"))
+        crate::classpath::find_source(&self.source_dirs, internal)
     }
 
-    fn source_wins(&self, source: &std::path::Path, class: Option<&Entry>, name: &str) -> bool {
-        let Some(entry) = class else {
+    fn ecj_source_wins(&self, source: &std::path::Path, class: Option<u32>, name: &str) -> bool {
+        let Some(class) = class else {
+            return true;
+        };
+        let entry = &self.class_path[class as usize];
+        let modified = std::fs::metadata(source).and_then(|m| m.modified()).ok();
+        matches!(entry, Entry::Directory(_))
+            && modified.is_some_and(|s| entry.class_modified(name).is_some_and(|c| s > c))
+    }
+
+    fn source_wins(&self, class: Option<usize>, name: &str) -> bool {
+        let Some(class) = class else {
             return true;
         };
         if self.prefer_source {
             return true;
         }
-        let Entry::Directory(root) = entry else {
+        let entry = &self.class_path[class];
+        let Some(root) = self.source_dirs.iter().find(|r| r.source(name).is_some()) else {
             return false;
         };
-        let root = root.path();
-        let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-        match (
-            modified(source),
-            modified(&root.join(format!("{name}.class"))),
-        ) {
+        match (root.source_modified(name), entry.class_modified(name)) {
+            (Some(s), Some(c)) if s == c => self.source_listed_first(root, class, name),
             (Some(s), Some(c)) => s > c,
             _ => false,
+        }
+    }
+
+    fn source_listed_first(&self, root: &Entry, class: usize, name: &str) -> bool {
+        if self.explicit_source_path {
+            return false;
+        }
+        match self.class_path.iter().position(|e| e.same_root(root)) {
+            Some(i) if i == class => root.lists_source_first(name),
+            Some(i) => i < class,
+            None => false,
         }
     }
 
@@ -883,17 +909,17 @@ impl Model {
         let Ok(path) = std::path::absolute(path) else {
             return;
         };
-        let class_path = self.class_path.iter().filter_map(|e| match e {
-            Entry::Directory(d) => Some(d),
-            Entry::Jar(_) => None,
-        });
         let modules = self.modules.get().into_iter().flat_map(|table| {
             table
                 .entries
                 .iter()
-                .flat_map(|m| m.source_dirs.iter().chain(m.output.iter()))
+                .flat_map(|m| directories(&m.source_dirs).chain(m.output.iter()))
         });
-        for dir in class_path.chain(&self.source_dirs).chain(modules) {
+        let sources = match self.explicit_source_path || !self.search.is_empty() {
+            true => directories(&self.source_dirs),
+            false => directories(&[]),
+        };
+        for dir in directories(&self.class_path).chain(sources).chain(modules) {
             dir.wrote(&path);
         }
     }
@@ -1704,7 +1730,7 @@ impl Model {
                     .source_dirs
                     .iter()
                     .cloned()
-                    .map(Directory::new)
+                    .map(|dir| Entry::source_root(dir, self.multi_release))
                     .collect();
                 entry.output = source.output.clone().map(Directory::new);
                 entry.entry = self
@@ -1713,8 +1739,8 @@ impl Model {
                     .find(|(n, _)| *n == name)
                     .map(|&(_, e)| e);
                 let mut packages: Vec<String> = source.packages.clone();
-                for dir in &source.source_dirs {
-                    crate::classpath::collect_packages(dir, dir, "java", &mut packages);
+                for root in &entry.source_dirs {
+                    root.collect_source_packages(&mut packages);
                 }
                 if let Some(e) = entry.entry {
                     let exported = |p: &String| {
@@ -1776,7 +1802,9 @@ impl Model {
                     packages.extend(self.class_path[e as usize].packages());
                 }
                 for dir in &patch.dirs {
-                    entry.source_dirs.push(Directory::new(dir.clone()));
+                    entry
+                        .source_dirs
+                        .push(Entry::Directory(Directory::new(dir.clone())));
                     crate::classpath::collect_packages(dir, dir, "java", &mut packages);
                 }
                 packages.sort();
@@ -2247,11 +2275,15 @@ impl Model {
 
     pub fn package_has_resources(&self, module: ModuleId, package: &str) -> bool {
         let entry = self.module_entry(module);
+        let package = package.replace('.', "/");
         entry
             .source_dirs
             .iter()
-            .chain(entry.output.iter())
-            .any(|dir| dir.has_files(&package.replace('.', "/")))
+            .any(|root| root.has_files(&package))
+            || entry
+                .output
+                .as_ref()
+                .is_some_and(|dir| dir.has_files(&package))
     }
 
     pub fn note_recovered(&self, from: ModuleId, owner: ModuleId) {
@@ -3455,14 +3487,14 @@ impl Model {
                 out.extend(self.class_path[e as usize].classes(name));
             }
             for dir in &module.source_dirs {
-                out.extend(dir.classes(name, ".java"));
+                out.extend(dir.sources(name));
             }
             if module.kind == ModuleKind::Unnamed {
                 for cp in &self.class_path[..self.unnamed_entries] {
                     out.extend(cp.classes(name));
                 }
                 for dir in &self.source_dirs {
-                    out.extend(dir.classes(name, ".java"));
+                    out.extend(dir.sources(name));
                 }
             }
             let mut seen = FxHashSet::default();
@@ -3526,12 +3558,11 @@ impl Model {
     }
 
     pub fn find_binary_class(&self, from: ModuleId, internal_name: &str) -> Option<ClassId> {
-        let file = format!("{internal_name}.java");
         let package = self.lookup_package_sym(from, Symbol::intern(split_package(internal_name)));
         let module = self.module_entry(self.package_module(package));
-        if crate::classpath::find_file(&module.source_dirs, &file).is_some()
+        if crate::classpath::find_source(&module.source_dirs, internal_name).is_some()
             || (self.search.is_empty()
-                && crate::classpath::find_file(&self.source_dirs, &file).is_some())
+                && crate::classpath::find_source(&self.source_dirs, internal_name).is_some())
             || (!self.search.is_empty() && self.search(internal_name).1.is_some())
         {
             return None;
@@ -4292,7 +4323,7 @@ impl Model {
             None => None,
         };
         if let Some(source) = source
-            && self.source_wins(&source, class.map(|i| &self.class_path[i as usize]), name)
+            && self.ecj_source_wins(&source, class, name)
         {
             return Some((ClassSource::Missing, Some(source)));
         }
@@ -4378,8 +4409,7 @@ impl Model {
             return (ClassSource::ClassPath(e), None);
         }
         if !module.source_dirs.is_empty()
-            && let Some(source) =
-                crate::classpath::find_file(&module.source_dirs, &format!("{name}.java"))
+            && let Some(source) = crate::classpath::find_source(&module.source_dirs, name)
         {
             return (ClassSource::Missing, Some(source));
         }
@@ -4424,7 +4454,7 @@ impl Model {
             let entries = &self.class_path[..self.unnamed_entries];
             let found = entries.iter().position(|e| e.contains(name));
             if let Some(source) = self.find_source(name)
-                && self.source_wins(&source, found.map(|i| &self.class_path[i]), name)
+                && self.source_wins(found, name)
             {
                 return (ClassSource::Missing, Some(source));
             }
@@ -5021,6 +5051,13 @@ fn entry_class_file(entry: &Entry, name: &str) -> PathBuf {
         Entry::Directory(dir) => joined_class_file(dir.path(), name),
         Entry::Jar(_) => PathBuf::from(format!("{}(/{name}.class)", entry.path().display())),
     }
+}
+
+fn directories(entries: &[Entry]) -> impl Iterator<Item = &Arc<Directory>> {
+    entries.iter().filter_map(|entry| match entry {
+        Entry::Directory(dir) => Some(dir),
+        Entry::Jar(_) => None,
+    })
 }
 
 fn joined_class_file(base: &Path, name: &str) -> PathBuf {

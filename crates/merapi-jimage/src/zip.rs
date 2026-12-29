@@ -398,6 +398,14 @@ pub struct Zip {
     entries_hint: usize,
 }
 
+const EXTENDED_TIMESTAMP: u16 = 0x5455;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZipTime {
+    Unix(i64),
+    Dos { date: u16, time: u16 },
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Entry<'a> {
     pub(crate) name: &'a [u8],
@@ -709,6 +717,28 @@ impl Zip {
             .get(name_start..name_end)
             .ok_or_else(|| self.corrupt("truncated zip central directory"))?;
         Ok(Entry { name })
+    }
+
+    pub fn modified(&self, central_offset: u32) -> Option<ZipTime> {
+        let at = central_offset as usize;
+        let entry = self.entry_at(at).ok()?;
+        let map = self.central();
+        let mut cursor = at + CENTRAL_HEADER_SIZE + entry.name.len();
+        let end = cursor + le16(map, at + 30)? as usize;
+        while cursor + 4 <= end {
+            let size = le16(map, cursor + 2)? as usize;
+            if le16(map, cursor)? == EXTENDED_TIMESTAMP
+                && size >= 5
+                && map.get(cursor + 4)? & 1 != 0
+            {
+                return Some(ZipTime::Unix(i64::from(le32(map, cursor + 5)? as i32)));
+            }
+            cursor += 4 + size;
+        }
+        Some(ZipTime::Dos {
+            date: le16(map, at + 14)?,
+            time: le16(map, at + 12)?,
+        })
     }
 
     pub fn scan_names<'a>(&'a self, mut visit: impl FnMut(u32, &'a [u8])) -> Result<()> {

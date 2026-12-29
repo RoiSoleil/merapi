@@ -6,6 +6,17 @@ use crate::diagnostic::{Diagnostic, Severity};
 
 const SEPARATOR: &str = "----------";
 
+fn shown_path(path: &std::path::Path) -> String {
+    if let Some(found) = merapi_span::archived::split(path) {
+        return found.entry.to_string();
+    }
+    let absolute = std::path::absolute(path);
+    absolute
+        .unwrap_or_else(|_| path.to_path_buf())
+        .display()
+        .to_string()
+}
+
 fn severity_word(severity: Severity) -> &'static str {
     match severity {
         Severity::Error => "ERROR",
@@ -41,9 +52,7 @@ pub(crate) fn render(
         "{}. {} in {} (at line {})\n\t",
         index,
         severity_word(diagnostic.severity),
-        std::path::absolute(file.path())
-            .unwrap_or_else(|_| file.path().to_path_buf())
-            .display(),
+        shown_path(file.path()),
         line_index + 1
     );
     let text = file.text();

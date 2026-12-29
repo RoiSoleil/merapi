@@ -1,3 +1,4 @@
+pub mod archived;
 mod source;
 mod symbol;
 

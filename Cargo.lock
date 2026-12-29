@@ -450,6 +450,7 @@ dependencies = [
 name = "merapi-model"
 version = "1.0.1-dev"
 dependencies = [
+ "libc",
  "merapi-classfile",
  "merapi-jimage",
  "merapi-span",

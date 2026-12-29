@@ -276,7 +276,7 @@ fn load_source(
     path: &Path,
 ) -> Result<(FileId, Option<Diagnostic>), Box<Diagnostic>> {
     let shown = merapi_diag::display_path(path);
-    let bytes = std::fs::read(absolute(path)).map_err(|e| {
+    let bytes = merapi_model::read_source(&absolute(path)).map_err(|e| {
         Box::new(
             Diagnostic::error(messages::ERROR_READING_FILE)
                 .arg(shown.clone())
@@ -1876,6 +1876,7 @@ fn attempt(
         model.set_source_path(
             options.source_path.clone(),
             options.flags.iter().any(|f| f == "-Xprefer:source"),
+            options.ecj.is_none(),
         );
         model.set_fail_complete(options.fail_complete.clone());
         if options.mode == merapi_diag::Mode::Ecj {

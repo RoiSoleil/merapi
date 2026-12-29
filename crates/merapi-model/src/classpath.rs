@@ -4,16 +4,18 @@ use std::fs::{File, Metadata};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
 
-use merapi_jimage::{Fingerprint, Zip};
+use merapi_jimage::{Fingerprint, Zip, ZipTime};
 use parking_lot::{Mutex, RwLock};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::{Error, Result};
 
+#[derive(Clone)]
 pub(crate) enum Entry {
     Directory(Arc<Directory>),
-    Jar(Box<Jar>),
+    Jar(Arc<Jar>),
 }
 
 pub(crate) struct Directory {
@@ -222,8 +224,71 @@ impl Directory {
     }
 }
 
-pub(crate) fn find_file(dirs: &[Arc<Directory>], relative: &str) -> Option<PathBuf> {
-    dirs.iter().find_map(|dir| dir.file(relative))
+pub(crate) fn find_source(roots: &[Entry], name: &str) -> Option<PathBuf> {
+    roots.iter().find_map(|root| root.source(name))
+}
+
+pub fn read_source(path: &Path) -> std::io::Result<Vec<u8>> {
+    let Some(found) = merapi_span::archived::split(path) else {
+        return std::fs::read(path);
+    };
+    let missing = || std::io::Error::from(std::io::ErrorKind::NotFound);
+    let opened =
+        Entry::open(found.archive, None).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let Some(Entry::Jar(jar)) = opened else {
+        return Err(missing());
+    };
+    let listed = |entry: &str| Some(jar.index.sources.get(entry.strip_suffix(".java")?)?.offset);
+    let offset = found.offset.or_else(|| listed(found.entry));
+    let offset = offset.ok_or_else(missing)?;
+    let bytes = jar.zip.read(offset);
+    Ok(bytes
+        .map_err(|e| std::io::Error::other(e.to_string()))?
+        .into_owned())
+}
+
+fn file_time(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+#[cfg(unix)]
+fn local_seconds(date: u16, time: u16) -> i64 {
+    let mut fields: libc::tm = unsafe { std::mem::zeroed() };
+    fields.tm_year = i32::from(date >> 9) + 80;
+    fields.tm_mon = i32::from((date >> 5) & 15) - 1;
+    fields.tm_mday = i32::from(date & 31);
+    fields.tm_hour = i32::from(time >> 11);
+    fields.tm_min = i32::from((time >> 5) & 63);
+    fields.tm_sec = i32::from(time & 31) * 2;
+    fields.tm_isdst = -1;
+    unsafe { libc::mktime(&mut fields) }
+}
+
+#[cfg(not(unix))]
+fn local_seconds(date: u16, time: u16) -> i64 {
+    let (year, month) = (i64::from(date >> 9) + 1980, i64::from((date >> 5) & 15));
+    let shifted = year - i64::from(month <= 2);
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + i64::from(date & 31) - 1;
+    let days = shifted * 365 + shifted / 4 - shifted / 100 + shifted / 400 + day_of_year - 719_468;
+    days * 86_400
+        + i64::from(time >> 11) * 3_600
+        + i64::from((time >> 5) & 63) * 60
+        + i64::from(time & 31) * 2
+}
+
+impl Jar {
+    fn class_offset(&self, name: &str) -> Option<u32> {
+        let versioned = self.index.versioned.get(name).map(|(offset, _)| *offset);
+        versioned.or_else(|| self.index.offsets.get(name).copied())
+    }
+
+    fn modified(&self, offset: u32) -> Option<SystemTime> {
+        let seconds = match self.zip.modified(offset)? {
+            ZipTime::Unix(seconds) => seconds,
+            ZipTime::Dos { date, time } => local_seconds(date, time),
+        };
+        SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(u64::try_from(seconds).ok()?))
+    }
 }
 
 pub fn exact_file(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -236,10 +301,17 @@ pub fn exact_file(dir: &Path, name: &str) -> Option<PathBuf> {
 
 const MANIFEST: &[u8] = b"META-INF/MANIFEST.MF";
 
+#[derive(Clone, Copy)]
+struct SourceEntry {
+    offset: u32,
+    versioned: bool,
+}
+
 struct JarIndex {
     offsets: FxHashMap<Arc<str>, u32>,
     packages: FxHashMap<Box<str>, Vec<Arc<str>>>,
     versioned: FxHashMap<Box<str>, (u32, Box<str>)>,
+    sources: FxHashMap<Box<str>, SourceEntry>,
     manifest: Option<u32>,
     bytes: usize,
 }
@@ -312,6 +384,8 @@ impl JarIndex {
         let mut name_bytes = 0usize;
         let mut has_versioned = false;
         let mut manifest_offset = None;
+        let mut sources: FxHashMap<Box<str>, SourceEntry> = FxHashMap::default();
+        let mut versioned_sources: FxHashMap<Box<str>, (u32, u32)> = FxHashMap::default();
         let release_for_versions = release.filter(|&r| r >= 9);
         let mut raw_versioned: FxHashMap<Box<str>, (u32, u32, Box<str>)> = FxHashMap::default();
         zip.scan_names(|offset, name| {
@@ -323,7 +397,8 @@ impl JarIndex {
                 let Some(max) = release_for_versions else {
                     return;
                 };
-                let Some(internal) = name.strip_suffix(b".class") else {
+                let source = name.strip_suffix(b".java");
+                let Some(internal) = source.or_else(|| name.strip_suffix(b".class")) else {
                     return;
                 };
                 let Some(rest) = internal.strip_prefix(VERSIONS.as_bytes()) else {
@@ -344,6 +419,12 @@ impl JarIndex {
                     return;
                 }
                 let inner = decode_name(inner);
+                if source.is_some() {
+                    let newest = versioned_sources.entry(inner.as_ref().into());
+                    let newest = newest.or_insert((version, offset));
+                    *newest = (*newest).max((version, offset));
+                    return;
+                }
                 if raw_versioned
                     .get(inner.as_ref())
                     .is_none_or(|(v, _, _)| *v < version)
@@ -379,6 +460,14 @@ impl JarIndex {
                         offsets.insert(internal, offset);
                     }
                 }
+            } else if let Some(source) = name.strip_suffix(b".java") {
+                let source = decode_name(source);
+                name_bytes = name_bytes.saturating_add(source.len());
+                let entry = SourceEntry {
+                    offset,
+                    versioned: false,
+                };
+                sources.insert(source.as_ref().into(), entry);
             } else if name == MANIFEST {
                 manifest_offset = Some(offset);
             }
@@ -388,6 +477,13 @@ impl JarIndex {
             && release_for_versions.is_some()
             && multi_release(zip, manifest_offset)
         {
+            for (name, (_, offset)) in versioned_sources {
+                let entry = SourceEntry {
+                    offset,
+                    versioned: true,
+                };
+                sources.insert(name, entry);
+            }
             raw_versioned
                 .into_iter()
                 .map(|(name, (_, offset, full))| (name, (offset, full)))
@@ -418,6 +514,7 @@ impl JarIndex {
             .len()
             .saturating_add(packages.len())
             .saturating_add(versioned.len().saturating_mul(3))
+            .saturating_add(sources.len())
             .saturating_mul(ALLOCATION_BYTES);
         let listed = packages.iter().fold(0usize, |bytes, (package, classes)| {
             bytes.saturating_add(package.len()).saturating_add(
@@ -433,11 +530,13 @@ impl JarIndex {
             .saturating_add(table_bytes(&offsets))
             .saturating_add(table_bytes(&packages))
             .saturating_add(table_bytes(&versioned))
+            .saturating_add(table_bytes(&sources))
             .saturating_add(std::mem::size_of::<JarIndex>());
         Ok(JarIndex {
             offsets,
             packages,
             versioned,
+            sources,
             manifest: manifest_offset,
             bytes,
         })
@@ -854,7 +953,7 @@ impl Entry {
         let cached = fingerprint
             .and_then(|fingerprint| jar_cache().lock().lookup(path, release, fingerprint));
         if let Some((index, cache_id)) = cached {
-            return Ok(Some(Entry::Jar(Box::new(Jar {
+            return Ok(Some(Entry::Jar(Arc::new(Jar {
                 zip,
                 index,
                 cache_id: Some(cache_id),
@@ -874,7 +973,7 @@ impl Entry {
                 .lock()
                 .insert_with_id(path, fingerprint, release, index.clone());
         }
-        Ok(Some(Entry::Jar(Box::new(Jar {
+        Ok(Some(Entry::Jar(Arc::new(Jar {
             zip,
             index,
             cache_id: None,
@@ -884,11 +983,103 @@ impl Entry {
     pub(crate) fn open_jmod(path: &Path) -> Result<Entry> {
         let zip = Zip::open(path).map_err(|e| Error::io(e.to_string()))?;
         let index = Arc::new(JarIndex::build(&zip, None, JMOD_CLASSES)?);
-        Ok(Entry::Jar(Box::new(Jar {
+        Ok(Entry::Jar(Arc::new(Jar {
             zip,
             index,
             cache_id: None,
         })))
+    }
+
+    pub(crate) fn source_root(path: PathBuf, release: Option<u32>) -> Entry {
+        let opened = path.is_file().then(|| Entry::open(&path, release));
+        match opened.and_then(|entry| entry.ok().flatten()) {
+            Some(entry) => entry,
+            None => Entry::Directory(Directory::new(path)),
+        }
+    }
+
+    pub(crate) fn has_sources(&self) -> bool {
+        match self {
+            Entry::Directory(_) => true,
+            Entry::Jar(jar) => !jar.index.sources.is_empty(),
+        }
+    }
+
+    pub(crate) fn same_root(&self, other: &Entry) -> bool {
+        match (self, other) {
+            (Entry::Directory(a), Entry::Directory(b)) => Arc::ptr_eq(a, b),
+            (Entry::Jar(a), Entry::Jar(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn lists_source_first(&self, name: &str) -> bool {
+        let Entry::Jar(jar) = self else {
+            return false;
+        };
+        let source = jar.index.sources.get(name).map(|entry| entry.offset);
+        source > jar.class_offset(name)
+    }
+
+    pub(crate) fn source(&self, name: &str) -> Option<PathBuf> {
+        match self {
+            Entry::Directory(dir) => dir.file(&format!("{name}.java")),
+            Entry::Jar(jar) => {
+                let entry = jar.index.sources.get(name)?;
+                let offset = entry.versioned.then_some(entry.offset);
+                let name = format!("{name}.java");
+                Some(merapi_span::archived::join(jar.zip.path(), offset, &name))
+            }
+        }
+    }
+
+    pub(crate) fn sources(&self, package: &str) -> Vec<String> {
+        match self {
+            Entry::Directory(dir) => dir.classes(package, ".java"),
+            Entry::Jar(jar) => {
+                let names = jar.index.sources.keys();
+                let mut out: Vec<String> = names
+                    .filter(|name| {
+                        let (parent, base) = split(name);
+                        parent == package && is_listed_class(base)
+                    })
+                    .map(|name| name.to_string())
+                    .collect();
+                out.sort();
+                out
+            }
+        }
+    }
+
+    pub(crate) fn collect_source_packages(&self, out: &mut Vec<String>) {
+        match self {
+            Entry::Directory(dir) => collect_packages(dir.path(), dir.path(), "java", out),
+            Entry::Jar(jar) => {
+                let names = jar.index.sources.keys().map(|name| split(name).0);
+                out.extend(names.filter(|p| !p.is_empty()).map(str::to_string));
+            }
+        }
+    }
+
+    pub(crate) fn has_files(&self, package: &str) -> bool {
+        match self {
+            Entry::Directory(dir) => dir.has_files(package),
+            Entry::Jar(_) => !self.sources(package).is_empty() || self.has_classes(package),
+        }
+    }
+
+    pub(crate) fn source_modified(&self, name: &str) -> Option<SystemTime> {
+        match self {
+            Entry::Directory(dir) => file_time(&dir.path().join(format!("{name}.java"))),
+            Entry::Jar(jar) => jar.modified(jar.index.sources.get(name)?.offset),
+        }
+    }
+
+    pub(crate) fn class_modified(&self, name: &str) -> Option<SystemTime> {
+        match self {
+            Entry::Directory(dir) => file_time(&dir.path().join(format!("{name}.class"))),
+            Entry::Jar(jar) => jar.modified(jar.class_offset(name)?),
+        }
     }
 
     pub(crate) fn packages(&self) -> Vec<String> {
@@ -1350,6 +1541,7 @@ mod tests {
             Arc::new(JarIndex {
                 offsets: Default::default(),
                 packages: Default::default(),
+                sources: Default::default(),
                 versioned: Default::default(),
                 manifest: None,
                 bytes,
@@ -1527,11 +1719,12 @@ mod tests {
             vec!["a/type/Quantite".to_string()]
         );
         assert!(dir.classes("a/Type/quantite", ".class").is_empty());
+        let dirs = [super::Entry::Directory(dir)];
         assert_eq!(
-            super::find_file(std::slice::from_ref(&dir), "a/type/Quantite.java"),
+            super::find_source(&dirs, "a/type/Quantite"),
             Some(std::path::PathBuf::from("/merapi-unlisted-root").join("a/type/Quantite.java"))
         );
-        assert_eq!(super::find_file(&[dir], "a/type/quantite.java"), None);
+        assert_eq!(super::find_source(&dirs, "a/type/quantite"), None);
     }
 
     #[test]
@@ -1543,13 +1736,15 @@ mod tests {
         std::fs::write(root.join("a/type/Quantite.class"), "").unwrap();
         std::fs::write(root.join("a/type/quantite/Unite.class"), "").unwrap();
         std::fs::write(root.join("Module-Info.class"), "").unwrap();
-        let dirs = [super::Directory::new(root.to_path_buf())];
+        let dirs = [super::Entry::Directory(super::Directory::new(
+            root.to_path_buf(),
+        ))];
         assert_eq!(
-            super::find_file(&dirs, "a/type/Quantite.java"),
+            super::find_source(&dirs, "a/type/Quantite"),
             Some(root.join("a/type/Quantite.java"))
         );
-        assert_eq!(super::find_file(&dirs, "a/type/quantite.java"), None);
-        let entry = Entry::Directory(dirs[0].clone());
+        assert_eq!(super::find_source(&dirs, "a/type/quantite"), None);
+        let entry = dirs[0].clone();
         assert!(entry.contains("a/type/Quantite"));
         assert!(!entry.contains("a/type/quantite"));
         assert_eq!(entry.read("a/type/Quantite").unwrap(), Some(Vec::new()));
@@ -1562,7 +1757,7 @@ mod tests {
         assert!(entry.classes("a/type/Quantite").is_empty());
         assert!(entry.classes("a/Type").is_empty());
         assert_eq!(
-            dirs[0].classes("a/type", ".java"),
+            dirs[0].sources("a/type"),
             vec!["a/type/Quantite".to_string()]
         );
         assert_eq!(super::exact_file(root, "module-info.class"), None);

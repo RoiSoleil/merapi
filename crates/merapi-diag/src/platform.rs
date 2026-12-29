@@ -24,6 +24,9 @@ pub fn platform_lines(text: &str) -> Cow<'_, str> {
 }
 
 pub fn display_path(path: &Path) -> String {
+    if let Some(found) = merapi_span::archived::split(path) {
+        return format!("{}(/{})", display_path(found.archive), found.entry);
+    }
     let lossy = path.to_string_lossy();
     let text = crate::names::sanitize(&lossy);
     if cfg!(windows) {
