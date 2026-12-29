@@ -230,3 +230,46 @@ fn sources_go_to_the_directory_of_their_entry_like_ecj() {
         }
     }
 }
+
+#[test]
+fn unwritten_classes_are_reported_like_ecj() {
+    let Some(work) = Work::new() else {
+        return;
+    };
+    work.write("X.java", "package p.q; class X { }");
+    work.write("file", "");
+    work.write("a/p", "");
+    work.write("b/p/q", "");
+    work.write("c/p/q/X.class/f", "");
+    for (directory, reason) in [
+        (
+            "file",
+            "Regular file ROOT/file cannot be used as output directory",
+        ),
+        (
+            "file/out",
+            "Could not create output directory ROOT/file/out",
+        ),
+        (
+            "a",
+            "Regular file ROOT/a/p cannot be used as output directory",
+        ),
+        (
+            "b",
+            "Regular file ROOT/b/p/q cannot be used as output directory",
+        ),
+        (
+            "c",
+            match cfg!(windows) {
+                true => "c/p/q/X.class",
+                false => "c/p/q/X.class: Is a directory",
+            },
+        ),
+    ] {
+        let (_, errors) = work.ecj(&format!("-21 -proc:none -d {directory} X.java"));
+        let expected = format!(
+            "No .class file created for file p/q/X.class in {directory} because of an IOException: {reason}\n"
+        );
+        assert_eq!(errors, expected);
+    }
+}

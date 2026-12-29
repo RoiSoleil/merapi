@@ -3951,6 +3951,7 @@ fn attempt(
                         None => file,
                     };
                     let root = path.ancestors().nth(file.components().count());
+                    let blocked = root.and_then(|root| blocked_output(root, &file));
                     let _ = writeln!(
                         reporter.out.stderr,
                         "{}",
@@ -3959,7 +3960,7 @@ fn attempt(
                             &[
                                 &root.map_or_else(String::new, |r| r.display().to_string()),
                                 &file.display().to_string(),
-                                &path.display().to_string(),
+                                &blocked.unwrap_or_else(|| java_io_message(&path, &e)),
                             ]
                         )
                     );
@@ -4197,6 +4198,45 @@ fn skipped_implicit(
         }
     }
     skipped
+}
+
+fn java_io_message(path: &Path, error: &std::io::Error) -> String {
+    use std::io::ErrorKind::{NotFound, PermissionDenied};
+    let path = path.display();
+    if matches!(error.kind(), NotFound | PermissionDenied) {
+        return path.to_string();
+    }
+    let reason = error.to_string();
+    let reason = reason.split(" (os error").next().unwrap_or_default();
+    format!("{path}: {reason}")
+}
+
+fn blocked_output(root: &Path, file: &Path) -> Option<String> {
+    let shown = |path: &Path| java_absolute_path(path);
+    if !root.exists() {
+        return Some(format!("Could not create output directory {}", shown(root)));
+    }
+    let packages: Vec<&Path> = file.parent()?.ancestors().collect();
+    for package in packages.into_iter().rev() {
+        let dir = match package.as_os_str().is_empty() {
+            true => root.to_path_buf(),
+            false => root.join(package),
+        };
+        if !dir.exists() {
+            return Some(format!(
+                "Could not create subdirectory {} into output directory {}",
+                package.display(),
+                root.display()
+            ));
+        }
+        if !dir.is_dir() {
+            return Some(format!(
+                "Regular file {} cannot be used as output directory",
+                shown(&dir)
+            ));
+        }
+    }
+    None
 }
 
 fn needs_package_info(
