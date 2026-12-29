@@ -630,7 +630,7 @@ impl Attr<'_, '_> {
         if let Some(index) = info
             .fields
             .iter()
-            .position(|f| f.name == name && !f.flags.contains(Flags::SYNTHETIC))
+            .position(|f| f.name == name && !f.flags.contains(Flags::SYNTHETIC) && !f.unresolved)
         {
             let f = FieldId {
                 class,

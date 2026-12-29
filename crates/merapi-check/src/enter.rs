@@ -6699,6 +6699,7 @@ impl Sources {
                     annotation_types: Box::new([]),
                     missing_type_names: missing_names,
                     missing_type_problem: missing_problem,
+                    unresolved: false,
                 });
                 field_sources.push(FieldSource {
                     member: usize::MAX - 1,
@@ -6822,6 +6823,7 @@ impl Sources {
                     annotation_types: Box::new([]),
                     missing_type_names: Box::new([]),
                     missing_type_problem: false,
+                    unresolved: false,
                 });
                 field_sources.push(FieldSource {
                     member: usize::MAX,
@@ -6958,6 +6960,10 @@ impl Sources {
                             Some(t) => fscope.resolve_type(&t, &mut diagnostics),
                             None => Type::Error,
                         };
+                        let unresolved = self.options.ecj.active
+                            && diagnostics[diag_mark..]
+                                .iter()
+                                .any(|d| d.key == messages::NON_STATIC_TYPE_VAR);
                         if self.options.ecj.active && f.declarators().all(|d| d.name().is_none()) {
                             diagnostics.truncate(diag_mark);
                         }
@@ -7034,6 +7040,7 @@ impl Sources {
                                 annotation_types: Box::new([]),
                                 missing_type_names: missing_type_names.clone(),
                                 missing_type_problem,
+                                unresolved,
                             });
                             field_sources.push(FieldSource {
                                 member: member_index,

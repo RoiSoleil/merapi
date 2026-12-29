@@ -27,6 +27,7 @@ pub struct FieldInfo {
     pub annotation_types: Box<[Symbol]>,
     pub missing_type_names: Box<[Symbol]>,
     pub missing_type_problem: bool,
+    pub unresolved: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
