@@ -86,3 +86,8 @@ fn members_with_an_unresolved_parameterized_type_are_dropped() {
 fn fields_of_a_bound_are_read_through_the_bound() {
     runs("inherited_field", &["ecj"]);
 }
+
+#[test]
+fn lambdas_have_the_visible_type_of_an_intersection() {
+    runs("intersection_lambda", &["ecj"]);
+}

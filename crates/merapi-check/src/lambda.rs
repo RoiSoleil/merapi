@@ -567,16 +567,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             Type::Intersection(i) => i.explicit_components().to_vec(),
             other => vec![other.clone()],
         };
-        let sam = mt.and_then(|mt| {
+        let functional = mt.and_then(|mt| {
             comps
                 .iter()
                 .filter_map(|c| c.class_id())
-                .find_map(|c| mt.find_descriptor_symbol(c).ok())
+                .find_map(|c| Some((c, mt.find_descriptor_symbol(c).ok()?)))
         });
+        let sam = functional.map(|(_, sam)| sam);
         let sam_info = sam.and_then(|m| model.method(m));
         let intersection = matches!(target, Type::Intersection(_));
         let iface = if intersection {
-            sam.map(|m| m.class).unwrap_or(self.syms().object)
+            functional
+                .map(|(component, m)| if self.syms().ecj { component } else { m.class })
+                .unwrap_or(self.syms().object)
         } else {
             target
                 .erasure(model)
