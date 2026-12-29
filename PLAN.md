@@ -133,6 +133,13 @@ The rungs are taken from ecj-non-regression-test's `projects.json`, so each one 
 | M11 Java 28 | JDK 28 early-access support: `--release 28`/`-source 28`, its `ct.sym` and class file version, the language features and preview features of JDK 28 as they land in the EA builds, javac 28's diagnostics and lints. | The oracle runs against `javac` 28 EA; JDK 28 jtreg langtools tests for the new features pass. |
 | M12 Speed and memory | A final optimization pass on wall time, CPU and memory footprint, measured on the ladder rungs, the in-process Maven mode, the daemon and the ecj-non-regression-test corpus: profile every phase (perf, samply, heap profiles), cut allocations and resident memory (about 200 MB resident for 2.2 MB of sources on Jackson Core today), serial work, per-invocation costs and the embedded JVM's startup and JIT. | At least 6x warm `javac` on every rung 3-6 (CLI and in process), lower peak RSS than today on every rung, no rung slower than before. |
 
+### After 1.0
+
+| Release | Content |
+|---|---|
+| 1.0.1 | The known differences of 1.0 that can be fixed, every jtreg langtools test of `javac`, and every JDT Core compiler test except those that compare the bytecode of ECJ. |
+| 1.1.0 | A mode that writes the bytecode of ECJ, and the JDT Core tests that compare it, about 580. |
+
 ### Milestone results
 
 The figures below record individual runs at each milestone. For current limitations see the [README](README.md#known-limitations); for the real-project benchmark see M12. The earlier jtreg and JDT counts are historical, not a current list of failing tests.
