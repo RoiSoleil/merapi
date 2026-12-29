@@ -238,6 +238,12 @@ pub struct Header {
     pub body: bool,
 }
 
+pub struct Stopped {
+    pub start: u32,
+    pub end: u32,
+    pub at: u32,
+}
+
 pub struct Found {
     pub headers: Vec<Header>,
     pub regions: Vec<TypeRegion>,
@@ -246,12 +252,14 @@ pub struct Found {
     bare: Vec<(u32, u32)>,
     pub failed: Vec<(u32, u32)>,
     pub dropped: Vec<(u32, u32)>,
+    pub stopped: Vec<Stopped>,
     pub problems: Vec<Problem>,
     pub checked: Vec<Problem>,
     pub adapted: Vec<Repair>,
     pub edits: Vec<Edit>,
     pub ignored: Vec<(u32, u32)>,
     pub untyped: Option<Vec<(u32, u32)>>,
+    pub types: Option<Vec<(u32, u32)>>,
     pub bodies: Vec<(u32, u32)>,
 }
 
@@ -291,6 +299,13 @@ impl Found {
     fn body(&mut self, src: &Source, body: &Body, max: usize) {
         let mut read = pass(src, t::TWIDDLE, body.start, body.end, false);
         self.check(&mut read);
+        if !matches!(read.outcome, Outcome::Accepted) {
+            self.stopped.push(Stopped {
+                start: body.start,
+                end: body.end,
+                at: read.at,
+            });
+        }
         match read.outcome {
             Outcome::Accepted => {}
             Outcome::Lexical(problem) => {
@@ -318,12 +333,14 @@ pub fn unit(src: &Source, max: usize) -> Option<Found> {
         bare: Vec::new(),
         failed: Vec::new(),
         dropped: Vec::new(),
+        stopped: Vec::new(),
         problems: Vec::new(),
         checked: Vec::new(),
         adapted: Vec::new(),
         edits: Vec::new(),
         ignored: Vec::new(),
         untyped: None,
+        types: None,
         bodies: Vec::new(),
     };
     let mut whole = pass(src, t::PLUS_PLUS, 0, src.end(), true);
@@ -453,6 +470,11 @@ fn recovered(src: &Source, max: usize, syntax: bool, found: &mut Found) -> Vec<B
         }
     }
     found.untyped = (!src.options.module).then_some(untyped);
+    if !src.options.module {
+        let types = recovery.types.iter();
+        let types = types.map(|ty| interval(ty.declared_start, ty.declared_end));
+        found.types = Some(types.map(|i| (i.start, i.end)).collect());
+    }
     if syntax {
         skip.sort_by_key(|i| i.start);
         let region = Region {

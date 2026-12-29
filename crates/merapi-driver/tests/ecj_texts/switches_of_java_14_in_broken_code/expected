@@ -1,0 +1,145 @@
+false
+----------
+1. ERROR in A.java (at line 1)
+	class A {
+	        ^
+Syntax error on token "{", { expected after this token
+----------
+2. ERROR in A.java (at line 2)
+	switch (o) { case String s when s.isEmpty() -> {} default -> {} }
+	             ^^^^
+Syntax error on tokens, delete these tokens
+----------
+3. ERROR in A.java (at line 2)
+	switch (o) { case String s when s.isEmpty() -> {} default -> {} }
+	                         ^
+Syntax error on token "s", . expected
+----------
+4. ERROR in A.java (at line 2)
+	switch (o) { case String s when s.isEmpty() -> {} default -> {} }
+	                           ^^^^
+Syntax error on token "when", @ expected after this token
+----------
+5. ERROR in A.java (at line 2)
+	switch (o) { case String s when s.isEmpty() -> {} default -> {} }
+	                                         ^
+Syntax error, insert ")" to complete NormalAnnotation
+----------
+6. ERROR in A.java (at line 2)
+	switch (o) { case String s when s.isEmpty() -> {} default -> {} }
+	                                         ^
+Syntax error, insert "[ ]" to complete Dimension
+----------
+7. ERROR in A.java (at line 2)
+	switch (o) { case String s when s.isEmpty() -> {} default -> {} }
+	                                         ^
+Syntax error, insert "_" to complete TypePattern
+----------
+8. ERROR in A.java (at line 2)
+	switch (o) { case String s when s.isEmpty() -> {} default -> {} }
+	                                                                ^
+Syntax error, insert "}" to complete Block
+----------
+9. ERROR in A.java (at line 4)
+	Zork z;
+	^^^^
+Zork cannot be resolved to a type
+----------
+----------
+10. ERROR in B.java (at line 4)
+	case 1 -> {}
+	^^^^^^
+Arrow in case statement supported from Java 14 onwards only
+----------
+11. ERROR in B.java (at line 5)
+	default -> {}
+	^^^^^^^
+Arrow in case statement supported from Java 14 onwards only
+----------
+12. ERROR in B.java (at line 7)
+	int z = ;
+	      ^
+Syntax error on token "=", VariableInitializer expected after this token
+----------
+13. ERROR in B.java (at line 10)
+	int z = ;
+	        ^
+Syntax error on token ";", delete this token
+----------
+14. ERROR in B.java (at line 14)
+	}
+	^
+Syntax error, insert ";" to complete BlockStatements
+----------
+15. ERROR in B.java (at line 19)
+	case 1, 2: y = ;
+	^^^^^^^^^
+Multi-constant case labels supported from Java 14 onwards only
+----------
+16. ERROR in B.java (at line 19)
+	case 1, 2: y = ;
+	             ^
+Syntax error on token "=", Expression expected after this token
+----------
+17. ERROR in B.java (at line 24)
+	case 1, 2 ) ;
+	          ^
+Syntax error on token ")", : expected
+----------
+18. ERROR in B.java (at line 28)
+	int y = switch (w) { default: break; } ) ;
+	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Switch Expressions are supported from Java 14 onwards only
+----------
+19. ERROR in B.java (at line 28)
+	int y = switch (w) { default: break; } ) ;
+	                                       ^
+Syntax error on token ")", delete this token
+----------
+20. ERROR in B.java (at line 32)
+	case 1 -> {}
+	^^^^^^
+Arrow in case statement supported from Java 14 onwards only
+----------
+21. ERROR in B.java (at line 33)
+	case 2 -> { int y = 0x; }
+	^^^^^^
+Arrow in case statement supported from Java 14 onwards only
+----------
+22. ERROR in B.java (at line 33)
+	case 2 -> { int y = 0x; }
+	                    ^^
+Invalid hex literal number
+----------
+23. ERROR in B.java (at line 37)
+	if (w instanceof String s) {
+	                 ^^^^^^^^
+The Java feature 'Type Patterns' is only available with source level 16 and above
+----------
+24. ERROR in B.java (at line 38)
+	int y = ;
+	      ^
+Syntax error on token "=", VariableInitializer expected after this token
+----------
+25. ERROR in B.java (at line 42)
+	int y = ;
+	      ^
+Syntax error on token "=", VariableInitializer expected after this token
+----------
+----------
+26. ERROR in P.java (at line 1)
+	P {
+	^
+Syntax error on token "P", class expected before this token
+----------
+27. ERROR in P.java (at line 12)
+	case 1 -> {}
+	^^^^^^
+Arrow in case statement supported from Java 14 onwards only
+----------
+28. ERROR in P.java (at line 13)
+	default -> {}
+	^^^^^^^
+Arrow in case statement supported from Java 14 onwards only
+----------
+28 problems (28 errors)

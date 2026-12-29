@@ -29,6 +29,10 @@ const OWN_CHECKS: [MessageKey; 5] = [
     messages::NO_ANNOTATIONS_ON_DOT_CLASS,
     messages::TYPE_ANNOTATIONS_ILLEGAL_HERE,
 ];
+const CASE_LABELS: [MessageKey; 2] = [
+    merapi_check::ecj_messages::ARROW_IN_CASE_STATEMENT,
+    merapi_check::ecj_messages::MULTI_CONSTANT_CASE_LABELS,
+];
 const MAX_PROBLEMS: usize = 100;
 
 pub fn repeated(d: &Diagnostic) -> bool {
@@ -44,6 +48,12 @@ fn replaced(d: &Diagnostic) -> bool {
             || d.key == messages::ASSERT_AS_IDENTIFIER
             || d.key == messages::ENUM_AS_IDENTIFIER
             || merapi_syntax::lexical(d.key))
+}
+
+fn consumed(d: &Diagnostic) -> bool {
+    CASE_LABELS.contains(&d.key)
+        || d.key == merapi_check::ecj_messages::SWITCH_EXPRESSIONS_NOT_SUPPORTED
+        || d.key == merapi_check::messages::JAVA_FEATURE_NOT_SUPPORTED
 }
 
 fn directive(kind: SyntaxKind) -> bool {
@@ -198,6 +208,20 @@ fn diagnose(
             .filter(|d| !replaced(d) || !within(d, &found.ignored))
             .collect();
     }
+    let stopped = |d: &Diagnostic| {
+        let at = u32::from(place(d)?.start());
+        let mut bodies = found.stopped.iter();
+        bodies.find(|b| (b.start..b.end).contains(&at))
+    };
+    let reduced = |d: &&Diagnostic| {
+        let Some((body, range)) = stopped(d).filter(|_| consumed(d)).zip(place(d)) else {
+            return false;
+        };
+        let end = u32::from(range.end());
+        end <= body.at
+            && (!CASE_LABELS.contains(&d.key) || !source.lexemes(end, body.at).is_empty())
+    };
+    let before: Vec<Diagnostic> = diagnostics.iter().filter(reduced).cloned().collect();
     let mut diagnostics = diagnostics;
     let arrays = diagnostics
         .iter()
@@ -292,6 +316,12 @@ fn diagnose(
     diagnostics.retain(|d| {
         d.key != messages::RESTRICTED_TYPE_NOT_ALLOWED_ARRAY && known.contains(&(d.key, place(d)))
     });
+    diagnostics.retain(|d| {
+        let mut types = found.types.iter();
+        !consumed(d) && d.key != messages::ECJ_NOT_STATEMENT
+            || stopped(d).is_none() && types.all(|types| within(d, types))
+    });
+    diagnostics.extend(before);
     diagnostics.extend(arrays);
     let error = |key, start: u32, end: u32| {
         let range = TextRange::new(start.into(), end.max(start).into());
