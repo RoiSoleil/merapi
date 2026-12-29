@@ -4828,35 +4828,34 @@ impl Sources {
                 Some(i) if self.syms.raw || self.options.ecj.active => self.source_class_name(i),
                 _ => types.class_display(c),
             };
+            let written = || {
+                let tokens = import.syntax().descendants_with_tokens();
+                let names = tokens.filter_map(|e| e.into_token());
+                let names: Vec<_> = names.filter(|t| t.kind() == IDENT).collect();
+                let range = names.first()?.text_range();
+                let range = range.cover(names.last()?.text_range());
+                let names: Vec<_> = names.iter().map(|t| t.text()).collect();
+                let written = (names.join("."), Span::new(at.file, range));
+                self.options.ecj.active.then_some(written)
+            };
             if let Some(c) = clash(&ordinary) {
+                let (shown, at) = written().unwrap_or_else(|| (shown(c), at));
                 scope.diagnostics.push(
                     Diagnostic::error(messages::ALREADY_DEFINED_SINGLE_IMPORT)
-                        .arg(shown(c))
+                        .arg(shown)
                         .at(at),
                 );
             } else if let Some(c) = (!is_static).then(|| clash(&statics)).flatten() {
+                let (shown, at) = written().unwrap_or_else(|| (shown(c), at));
                 scope.diagnostics.push(
                     Diagnostic::error(messages::ALREADY_DEFINED_STATIC_SINGLE_IMPORT)
-                        .arg(shown(c))
+                        .arg(shown)
                         .at(at),
                 );
             } else if let Some(&own) = file.classes.iter().find(|&&i| {
                 self.classes()[i].simple_name == simple && self.classes()[i].id != class
             }) {
-                let names: Vec<_> = import
-                    .syntax()
-                    .descendants_with_tokens()
-                    .filter_map(|e| e.into_token())
-                    .filter(|t| t.kind() == IDENT)
-                    .collect();
-                let (shown, at) = match (names.first(), names.last()) {
-                    (Some(first), Some(last)) if self.options.ecj.active => {
-                        let range = first.text_range().cover(last.text_range());
-                        let names: Vec<_> = names.iter().map(|t| t.text()).collect();
-                        (names.join("."), Span::new(at.file, range))
-                    }
-                    _ => (self.source_class_name(own), at),
-                };
+                let (shown, at) = written().unwrap_or_else(|| (self.source_class_name(own), at));
                 scope.diagnostics.push(
                     Diagnostic::error(messages::ALREADY_DEFINED_THIS_UNIT)
                         .arg(shown)
