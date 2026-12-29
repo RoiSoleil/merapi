@@ -4175,6 +4175,14 @@ impl Attr<'_, '_> {
         declared(a) == declared(b)
     }
 
+    pub(crate) fn compares_declared(&self, cands: &[Cand], targs: &[Type], args: &[Expr]) -> bool {
+        let erroneous = |t: &Type| crate::enter::is_erroneous_type(self.model(), t);
+        self.compares_type_params(cands)
+            && (!self.syms().ecj
+                || !targs.iter().any(erroneous)
+                    && !matches!(self.select(cands, args), Selection::None))
+    }
+
     pub(crate) fn compares_type_params(&self, cands: &[Cand]) -> bool {
         let generic = |c: &Cand| {
             let info = c.method.and_then(|m| self.model().method(m));

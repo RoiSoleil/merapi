@@ -1,0 +1,48 @@
+false
+----------
+1. ERROR in A.java (at line 5)
+	<Missing>this(t);
+	 ^^^^^^^
+Missing cannot be resolved to a type
+----------
+2. ERROR in A.java (at line 5)
+	<Missing>this(t);
+	         ^^^^^^^^
+The constructor A(Missing) refers to the missing type Missing
+----------
+3. ERROR in A.java (at line 9)
+	new <Missing>A(s);
+	^^^^^^^^^^^^^^^^^
+The constructor A(Missing) refers to the missing type Missing
+----------
+4. ERROR in A.java (at line 9)
+	new <Missing>A(s);
+	     ^^^^^^^
+Missing cannot be resolved to a type
+----------
+5. ERROR in A.java (at line 10)
+	this.<Missing>m(s);
+	      ^^^^^^^
+Missing cannot be resolved to a type
+----------
+6. ERROR in A.java (at line 10)
+	this.<Missing>m(s);
+	              ^
+The method m(Missing) from the type A refers to the missing type Missing
+----------
+7. ERROR in A.java (at line 11)
+	this.<Missing>n(s);
+	      ^^^^^^^
+Missing cannot be resolved to a type
+----------
+8. ERROR in A.java (at line 11)
+	this.<Missing>n(s);
+	              ^
+The method n(Missing) from the type A refers to the missing type Missing
+----------
+9. WARNING in A.java (at line 12)
+	A.<String>n(s);
+	   ^^^^^^
+Unused type arguments for the non generic method n(CharSequence) of type A; it should not be parameterized with arguments <String>
+----------
+9 problems (8 errors, 1 warning)

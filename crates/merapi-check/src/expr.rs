@@ -3965,10 +3965,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let use_infer = self.types().mt.is_some()
             && (cargs.has_poly()
                 || cands.iter().any(|c| c.infer)
-                || targs.is_some()
-                    && self.compares_type_params(&cands)
-                    && (!self.syms().ecj
-                        || !matches!(self.select(&cands, &cargs.exprs), Selection::None)))
+                || targs
+                    .as_deref()
+                    .is_some_and(|t| self.compares_declared(&cands, t, &cargs.exprs)))
             || hidden.as_ref().is_some_and(|h| self.infers_hidden(h));
         let mut expected_saved = None;
         let (mut cand, phase, args, arg_unchecked): (
@@ -8137,10 +8136,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && (diamond
                 || cargs.has_poly()
                 || cands.iter().any(|c| c.infer)
-                || targs.is_some()
-                    && self.compares_type_params(&cands)
-                    && (!self.syms().ecj
-                        || !matches!(self.select(&cands, &cargs.exprs), Selection::None)))
+                || targs.is_some_and(|t| self.compares_declared(&cands, t, &cargs.exprs)))
             || hidden.as_ref().is_some_and(|h| self.infers_hidden(h));
         let mut created = site_ty.clone();
         if ecj_args_bail {
