@@ -364,7 +364,7 @@ pub(crate) fn deserialize_methods(
     for key in order {
         let group: Vec<&Case> = cases.iter().filter(|c| c.impl_name == key).collect();
         if !helpers {
-            let mut stmts = builder.case_tests(&group, false);
+            let mut stmts = builder.case_tests(&group, types.syms.ecj);
             stmts.push(Stmt {
                 kind: StmtKind::Break(target),
                 pos,

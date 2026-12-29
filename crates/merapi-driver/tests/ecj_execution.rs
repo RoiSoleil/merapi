@@ -111,3 +111,8 @@ fn null_receivers_have_the_message_of_ecj() {
 fn accessors_that_fail_in_field_initializers_give_match_exceptions() {
     runs("record_accessors", &["ecj"]);
 }
+
+#[test]
+fn lambdas_are_deserialized_by_their_instantiated_type() {
+    runs("lambda_deserialization", &["ecj"]);
+}
