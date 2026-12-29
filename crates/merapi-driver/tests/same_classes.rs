@@ -126,3 +126,21 @@ fn classes_in_the_lambdas_of_a_prologue_do_not_capture_this() {
 fn functional_arguments_have_no_cast() {
     same_classes("FunctionalArguments");
 }
+
+#[test]
+fn equivalent_inherited_methods_are_chosen_like_javac() {
+    same_classes("InheritedByBounds");
+    for name in [
+        "MergedAbstracts",
+        "DefaultsAndAbstracts",
+        "CovariantAbstract",
+        "CovariantDispatch",
+        "RepeatedInterface",
+        "Inherited0064",
+        "Inherited0118",
+        "Inherited1086",
+        "Inherited1384",
+    ] {
+        same_classes(name);
+    }
+}

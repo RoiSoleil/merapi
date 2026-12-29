@@ -450,7 +450,7 @@ impl Types<'_> {
         r + 1
     }
 
-    pub(crate) fn precedes(&self, a: &Type, b: &Type) -> bool {
+    pub fn precedes(&self, a: &Type, b: &Type) -> bool {
         let (sa, sb) = (self.tsym(a), self.tsym(b));
         if sa == sb && sa != Tsym::Other {
             return false;

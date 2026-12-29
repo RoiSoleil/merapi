@@ -651,10 +651,24 @@ impl Types<'_> {
         Some(order[first])
     }
 
+    pub fn merged_inherited(&self, ambiguous: &[MethodId], site: &Type) -> Option<MethodId> {
+        let kinds = Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0);
+        self.merge_methods(ambiguous, site, kinds).map(|d| d.method)
+    }
+
     fn merge_abstracts(&self, ambiguous: &[MethodId], site: &Type) -> Option<Descriptor> {
+        self.merge_methods(ambiguous, site, Flags::ABSTRACT)
+    }
+
+    fn merge_methods(
+        &self,
+        ambiguous: &[MethodId],
+        site: &Type,
+        kinds: Flags,
+    ) -> Option<Descriptor> {
         let mut should_erase = false;
         for &s in ambiguous {
-            if !self.method_flags(s).contains(Flags::ABSTRACT) {
+            if !self.method_flags(s).intersects(kinds) {
                 return None;
             }
             if self

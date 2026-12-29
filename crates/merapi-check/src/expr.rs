@@ -3560,6 +3560,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             let comps = self.receiver_components(&v.ty);
             let mut merges: Vec<(usize, Vec<crate::resolve::Cand>)> = Vec::new();
+            let mut equivalents: Vec<usize> = Vec::new();
             for (i, b) in comps.iter().enumerate() {
                 let Some(c) = self.types().erasure(b).class_id() else {
                     continue;
@@ -3593,6 +3594,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 .all(|(a, b)| self.types().erasure(a) == *b)
                             && (targs.is_none() || self.same_declared_params(&v.ty, x, f))
                     });
+                    equivalents.extend(dup);
                     match dup {
                         None => {
                             let mut f = f.clone();
@@ -3616,6 +3618,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             for (i, list) in merges {
                 self.merge_abstract_bounds(&v.ty, i, list, &mut cands);
+            }
+            for i in equivalents {
+                cands[i].equivalents = true;
             }
         }
         let mut via_static_import = false;
@@ -4623,6 +4628,24 @@ impl<'a, 'c> Attr<'a, 'c> {
             let ret = cand.ret.clone();
             *cand.to_mut() = inherited;
             cand.to_mut().ret = ret;
+        }
+        let choice = (cand.equivalents && !self.syms().ecj).then(|| {
+            let receiver = match &site {
+                Site::Value(v) if self.intersection_site(&v.ty) => &v.ty,
+                _ => &site_ty,
+            };
+            self.inherited_choice(receiver, site_class, &cand)
+        });
+        if let Some(m) = choice.flatten()
+            && let Some(info) = self.model().method(m)
+        {
+            let bounded = matches!(&site, Site::Value(v) if self.intersection_site(&v.ty));
+            let cand = cand.to_mut();
+            cand.method = Some(m);
+            cand.owner = m.class;
+            cand.flags = info.flags;
+            cand.descriptor = info.descriptor;
+            cand.via = cand.via.or(bounded.then_some(m.class));
         }
         if let Some(mut c) = cand.via {
             if !self.syms().ecj
@@ -6887,6 +6910,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             unchecked_infer: false,
             propagated: false,
             unsolved_params: 0,
+            equivalents: false,
             method: Some(method),
             via: None,
             inaccessible: false,

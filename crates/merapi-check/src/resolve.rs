@@ -138,6 +138,7 @@ pub struct Cand {
     pub unchecked_infer: bool,
     pub propagated: bool,
     pub unsolved_params: u64,
+    pub equivalents: bool,
     pub method: Option<MethodId>,
     pub via: Option<ClassId>,
     pub inaccessible: bool,
@@ -2723,6 +2724,7 @@ impl Attr<'_, '_> {
                 unchecked_infer: false,
                 propagated: false,
                 unsolved_params: 0,
+                equivalents: false,
                 method: None,
                 via: None,
                 inaccessible: false,
@@ -2926,6 +2928,7 @@ impl Attr<'_, '_> {
             unchecked_infer: false,
             propagated: false,
             unsolved_params: 0,
+            equivalents: false,
             method: None,
             via: None,
             inaccessible: false,
@@ -3192,6 +3195,7 @@ impl Attr<'_, '_> {
         };
         let mut overriders: Vec<(usize, MethodId)> = Vec::new();
         let mut merges: Vec<(usize, Vec<MethodId>)> = Vec::new();
+        let mut equivalents: Vec<usize> = Vec::new();
         let lookup = (!site_iface && first_iface < ids.len())
             .then(|| self.interface_lookup(site))
             .flatten();
@@ -3415,6 +3419,9 @@ impl Attr<'_, '_> {
                         continue;
                     }
                 }
+                if id.class != out[i].owner && info.descriptor != out[i].descriptor {
+                    equivalents.push(i);
+                }
                 if both_abstract {
                     match merges.iter_mut().find(|(at, _)| *at == i) {
                         Some((_, list)) => list.push(id),
@@ -3527,6 +3534,9 @@ impl Attr<'_, '_> {
             let over: Vec<MethodId> = over.map(|(_, id)| *id).collect();
             self.merge_abstract_candidates(site_ty, targs, i, &list, &over, &mut out);
         }
+        for i in equivalents {
+            out[i].equivalents = true;
+        }
         self.merge_intersection_thrown(site_ty, site, name, &mut out);
         let hidden = hidden_flags.map(|flags| HiddenCands {
             flags,
@@ -3534,6 +3544,125 @@ impl Attr<'_, '_> {
             ecj_first,
         });
         (out, hidden)
+    }
+
+    pub(crate) fn inherited_choice(
+        &self,
+        site_ty: &Type,
+        site: ClassId,
+        cand: &Cand,
+    ) -> Option<MethodId> {
+        let model = self.model();
+        let types = self.types();
+        let (mt, chosen) = (types.mt?, cand.method?);
+        let kinds = Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0);
+        if !cand.flags.intersects(kinds) || cand.unmerged {
+            return None;
+        }
+        let bounded = self.upper_intersection(site_ty);
+        let mut bounds: Vec<Type> = match &bounded {
+            Some(Type::Intersection(i)) => i.components.to_vec(),
+            _ => Vec::new(),
+        };
+        bounds.retain(|t| t.class_id() != Some(self.syms().object));
+        let first = bounds.first().and_then(Type::class_id).unwrap_or(site);
+        let mut classes = Vec::new();
+        let mut abstracts: Vec<Type> = Vec::new();
+        let mut defaults: Vec<Type> = Vec::new();
+        let add = |list: &mut Vec<Type>, t: &Type| {
+            for c in mt.closure(t).iter() {
+                let known = |other: &Type| other.class_id() == c.class_id();
+                if c.class_id().is_some_and(|c| types.is_interface(c)) && !list.iter().any(known) {
+                    list.push(c.clone());
+                }
+            }
+        };
+        for t in &bounds {
+            if t.class_id().is_some_and(|c| types.is_interface(c)) {
+                add(&mut abstracts, t);
+            }
+        }
+        if !types.is_interface(first) {
+            let mut concrete = false;
+            for class in std::iter::once(first).chain(model.superclass_chain(first).ok()?) {
+                classes.push(class);
+                let info = model.complete(class).ok()?;
+                concrete |= !info
+                    .flags
+                    .intersects(Flags(Flags::ABSTRACT.0 | Flags::ENUM.0));
+                for t in info.interfaces.iter() {
+                    match concrete {
+                        true => add(&mut defaults, t),
+                        false => add(&mut abstracts, t),
+                    }
+                }
+            }
+        } else if bounds.is_empty() {
+            classes.push(first);
+            for t in model.complete(first).ok()?.interfaces.iter() {
+                add(&mut abstracts, t);
+            }
+        }
+        defaults.retain(|t| t.class_id().is_some_and(|c| self.declares_default(c)));
+        for list in [&mut abstracts, &mut defaults] {
+            list.sort_by(|a, b| {
+                if mt.precedes(a, b) {
+                    std::cmp::Ordering::Less
+                } else if mt.precedes(b, a) {
+                    std::cmp::Ordering::Greater
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            });
+        }
+        let wanted = mt.method_type(site_ty, chosen);
+        let overrides = |a: MethodId, b: MethodId| {
+            a.class != b.class
+                && types.is_subclass(a.class, b.class)
+                && (!types.is_interface(a.class) || types.is_interface(b.class))
+                && mt.overrides(a, b, a.class, false)
+        };
+        let mut found: Vec<MethodId> = Vec::new();
+        let interfaces = abstracts.iter().chain(&defaults).filter_map(Type::class_id);
+        for class in classes.into_iter().chain(interfaces) {
+            let named = model.methods_named(class, cand.name.as_str());
+            for m in named.unwrap_or_default() {
+                let info = model.method(m)?;
+                let ignored = Flags(Flags::STATIC.0 | Flags::BRIDGE.0 | Flags::SYNTHETIC.0);
+                if m.class != class
+                    || info.flags.intersects(ignored)
+                    || info.is_varargs() != cand.varargs
+                    || !mt.override_equivalent(&mt.method_type(site_ty, m), &wanted)
+                    || !self.accessible(m.class, info.flags, site)
+                    || !self.not_overridden_in(mt, site_ty, site, m)
+                {
+                    continue;
+                }
+                if !info.flags.intersects(kinds) {
+                    return None;
+                }
+                match found.as_slice() {
+                    [] => found.push(m),
+                    [best] if overrides(m, *best) => found = vec![m],
+                    [best] if overrides(*best, m) => {}
+                    [_] => found.push(m),
+                    many => {
+                        if many.iter().all(|&s| overrides(m, s)) {
+                            found = vec![m];
+                        } else if !many.iter().all(|&s| overrides(s, m)) {
+                            found.insert(0, m);
+                        }
+                    }
+                }
+            }
+        }
+        found.reverse();
+        let pick = match found.as_slice() {
+            [single] => *single,
+            many => mt.merged_inherited(many, site_ty)?,
+        };
+        let ret = &mt.method_type(site_ty, pick).ret;
+        (pick != chosen && types.is_same_type(ret, &wanted.ret)).then_some(pick)
     }
 
     fn merge_abstract_candidates(

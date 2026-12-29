@@ -1,0 +1,7 @@
+public class DefaultsAndAbstracts { static class B { } static class C extends B { }
+ interface DB { default B m() { return null; } } interface DC { default C m() { return null; } } interface DO<T> { default T m() { return null; } } interface DP { default int m() { return 1; } } interface DB2 extends DB { default B m() { return null; } } interface AB { B m(); } interface AC { C m(); }
+ static abstract class KB { public abstract B m(); } static abstract class KC { public abstract C m(); } static abstract class KP { public abstract int m(); } static abstract class KT<T> { public abstract T m(); }
+ static abstract class SBB extends KB implements DB { } static abstract class SCB extends KC implements DB { } static abstract class SPP extends KP implements DP { }
+ <X extends KB & DB> void bb(X x) { x.m(); } <X extends KC & DB> void cb(X x) { x.m(); } <X extends KC & DC> void cc(X x) { x.m(); } <X extends KP & DP> void pp(X x) { x.m(); } <X extends KC & DO<B>> void cob(X x) { x.m(); } <X extends KC & DO<C>> void coc(X x) { x.m(); } <X extends KB & DO<B>> void bob(X x) { x.m(); }
+ <X extends KT<C> & DB> void tcb(X x) { x.m(); } <X extends KT<B> & DB> void tbb(X x) { x.m(); } <X extends KC & AB & DB> void cabb(X x) { x.m(); } <X extends KB & AB & DB> void babb(X x) { x.m(); } <X extends KC & DB2> void cb2(X x) { x.m(); } <X extends KC & DB & AC> void cbac(X x) { x.m(); }
+ void sbb(SBB x) { x.m(); } void scb(SCB x) { x.m(); } void spp(SPP x) { x.m(); } <X extends SBB & AB> void sab(X x) { x.m(); } <X extends SCB & AB> void scab(X x) { x.m(); } }
