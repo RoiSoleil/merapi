@@ -6531,6 +6531,9 @@ impl Sources {
             }
             if class.kind == NestKind::Member {
                 class_flags |= Flags::STATIC.0;
+                if self.options.ecj.active {
+                    class_flags &= !Flags::ABSTRACT.0;
+                }
             }
             let declares_abstract = members.iter().any(|m| {
                 matches!(m, ast::Member::MethodDecl(d)

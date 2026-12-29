@@ -1,0 +1,3 @@
+Unresolved compilation problem: 
+	The import com.bogus cannot be resolved
+

@@ -1,0 +1,4 @@
+runs
+Unresolved compilation problem: 
+	The type p.NotPublic is not visible
+

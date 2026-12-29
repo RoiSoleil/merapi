@@ -73,6 +73,23 @@ fn innermost_class_at(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
         .map(|n| n.text_range())
 }
 
+fn untagged_import(root: &SyntaxNode, problem: &Problem) -> bool {
+    const UNTAGGED: [&str; 6] = [
+        "The import ",
+        "The static import ",
+        "Only a type can be imported",
+        "The package {0} is not accessible",
+        "The field ",
+        "{0} cannot be resolved or is not a field",
+    ];
+    !problem.syntax
+        && UNTAGGED.iter().any(|t| problem.key.ecj.starts_with(t))
+        && root
+            .token_at_offset(problem.range.start())
+            .right_biased()
+            .is_some_and(|t| t.parent_ancestors().any(|n| n.kind() == IMPORT_DECL))
+}
+
 fn context(root: &SyntaxNode, problem: &Problem) -> Ctx {
     let pos = problem.range.start();
     if problem.key == messages::UNREPORTED_EXCEPTION_DEFAULT_CTOR
@@ -104,6 +121,7 @@ fn context(root: &SyntaxNode, problem: &Problem) -> Ctx {
     }
     if problem.key == messages::ALREADY_DEFINED_METHOD
         || problem.key == messages::DUPLICATE_CLASS
+        || problem.key == messages::CLASH_WITH_PKG_OF_SAME_NAME
         || problem.key == crate::ecj_messages::DUPLICATE_METHOD
         || problem.key == crate::ecj_messages::DUPLICATE_METHOD_ERASURE
         || problem.key == crate::ecj_messages::ENUM_SPECIAL_METHOD
@@ -256,8 +274,10 @@ impl MethodSyntax {
             .collect()
     }
 
-    fn arity_signature(&self, info: &FileInfo) -> bool {
-        self.signature.iter().any(|r| info.arity_within(*r))
+    fn unbound_signature(&self, info: &FileInfo) -> bool {
+        self.signature
+            .iter()
+            .any(|r| info.arity_within(*r) || info.unresolved_within(*r))
     }
 }
 
@@ -1765,6 +1785,28 @@ fn is_implicit_ctor(m: &MethodUnit) -> bool {
     matches!(m.kind, MethodKind::Constructor { implicit: true, .. })
 }
 
+fn unresolved_parameterized(root: &SyntaxNode, problems: &[&Problem]) -> FxHashSet<TextRange> {
+    let mut out = FxHashSet::default();
+    for problem in problems.iter().filter(|p| {
+        p.key == messages::CANT_RESOLVE_TYPE || p.key == messages::CANT_RESOLVE_TYPE_NO_LOCATION
+    }) {
+        let Some(token) = root.token_at_offset(problem.range.start()).right_biased() else {
+            continue;
+        };
+        let segments = token
+            .parent_ancestors()
+            .take_while(|n| matches!(n.kind(), CLASS_TYPE | NAME_EXPR));
+        let types: Vec<ast::ClassType> = segments.filter_map(ast::ClassType::cast).collect();
+        if let Some(outer) = types.last()
+            && outer.qualified_name().contains('.')
+            && types.iter().any(|t| t.type_arguments().is_some())
+        {
+            out.insert(outer.syntax().text_range());
+        }
+    }
+    out
+}
+
 struct FileInfo {
     messages: Vec<String>,
     ranges: Vec<TextRange>,
@@ -1774,11 +1816,27 @@ struct FileInfo {
     ctor_implicit: FxHashSet<TextRange>,
     ctor_single: FxHashSet<TextRange>,
     arity: Vec<TextRange>,
+    unresolved: FxHashSet<TextRange>,
+    package_collides: bool,
 }
 
 impl FileInfo {
     fn arity_within(&self, range: TextRange) -> bool {
         self.arity.iter().any(|r| range.contains_range(*r))
+    }
+
+    fn unresolved_field(&self, decl: &SyntaxNode, name: TextSize) -> bool {
+        !self.unresolved.is_empty()
+            && decl
+                .token_at_offset(name)
+                .right_biased()
+                .and_then(|t| t.parent_ancestors().find(|n| n.kind() == FIELD_DECL))
+                .and_then(|n| ast::FieldDecl::cast(n)?.ty())
+                .is_some_and(|t| self.unresolved_within(t.syntax().text_range()))
+    }
+
+    fn unresolved_within(&self, range: TextRange) -> bool {
+        self.unresolved.iter().any(|r| range.contains_range(*r))
     }
 
     fn in_range(&self, range: TextRange) -> Vec<String> {
@@ -1842,9 +1900,17 @@ pub fn stub_units(
                 })
                 .map(|p| p.range)
                 .collect(),
+            unresolved: unresolved_parameterized(&root, &list),
+            package_collides: list
+                .iter()
+                .any(|p| p.key == messages::PKG_CLASHES_WITH_CLASS_OF_SAME_NAME),
         };
         for problem in &list {
             if !problem.mandatory && !fatal_optional {
+                continue;
+            }
+            if untagged_import(&root, problem) {
+                info.file_tagged |= fatal_optional;
                 continue;
             }
             match context(&root, problem) {
@@ -1929,6 +1995,10 @@ pub fn stub_units(
         if unit.name.as_str().ends_with("/package-info") {
             continue;
         }
+        if info.package_collides {
+            dropped.insert(ui);
+            continue;
+        }
         let tainted = type_tainted(sources, &infos, &mut tainted_memo, &mut visiting, index);
         if matches!(class.kind, NestKind::Local | NestKind::Anonymous) {
             let enclosing_method = decl
@@ -2011,6 +2081,10 @@ pub fn stub_units(
             out.push(unit);
             continue;
         };
+        let final_abstract = Flags::FINAL.0 | Flags::ABSTRACT.0;
+        if unit.flags.0 & final_abstract == final_abstract {
+            unit.flags = Flags(unit.flags.0 & !final_abstract);
+        }
         let is_iface = sources.classes()[index].is_interface;
         let is_enum = unit.flags.contains(Flags::ENUM);
         let type_tainted_unit = decisions.get(&ui).copied().unwrap_or(false);
@@ -2032,7 +2106,10 @@ pub fn stub_units(
         let mut kept_fields: Vec<crate::ir::FieldUnit> = Vec::new();
         for mut f in std::mem::take(&mut unit.fields) {
             if let Some((text, dims, diamond)) = fields_by_pos.get(&f.pos) {
-                if *diamond || qualified_member_missing(model, &imports, &package, text) {
+                if *diamond
+                    || info.unresolved_field(&decl, f.pos)
+                    || qualified_member_missing(model, &imports, &package, text)
+                {
                     continue;
                 }
                 if needs_patch(model, &imports, &package, &f.ty, &class_bounds)
@@ -2056,7 +2133,7 @@ pub fn stub_units(
         unit.methods.retain(|m| {
             node_by_pos
                 .get(&m.pos)
-                .is_none_or(|&ni| !nodes[ni].diamond && !nodes[ni].arity_signature(info))
+                .is_none_or(|&ni| !nodes[ni].diamond && !nodes[ni].unbound_signature(info))
         });
         let diamond_method_dropped = unit.methods.len() != methods_before;
         if type_tainted_unit {

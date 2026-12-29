@@ -23,7 +23,7 @@ fn runs(name: &str, modes: &[&str]) {
     let case = root.join(name);
     let mut files = Vec::new();
     sources(&case, &mut files);
-    files.sort();
+    files.sort_by_key(|f| f.to_string_lossy().replace("\\", "/"));
     let expected = std::fs::read_to_string(case.join("expected.txt")).unwrap();
     let options = std::fs::read_to_string(case.join("options")).unwrap_or_default();
     for mode in modes {
@@ -58,4 +58,26 @@ fn runs(name: &str, modes: &[&str]) {
 #[test]
 fn suppressed_optional_errors_do_not_stop_the_compilation() {
     runs("suppressed_errors", &["ecj"]);
+}
+
+#[test]
+fn final_abstract_types_load() {
+    runs("abstract_final", &["ecj"]);
+}
+
+#[test]
+fn unresolved_imports_keep_the_methods() {
+    runs("unresolved_imports", &["ecj"]);
+    runs("fatal_imports", &["ecj"]);
+}
+
+#[test]
+fn a_unit_whose_package_collides_with_a_type_has_no_class() {
+    runs("package_collision", &["ecj"]);
+    runs("type_collision", &["ecj"]);
+}
+
+#[test]
+fn members_with_an_unresolved_parameterized_type_are_dropped() {
+    runs("unresolved_parameters", &["ecj"]);
 }

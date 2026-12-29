@@ -1,0 +1,2 @@
+class p.z
+java.lang.ClassNotFoundException: p.z.X
