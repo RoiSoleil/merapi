@@ -1,3 +1,5 @@
+use merapi_diag::MessageKey;
+
 use super::decls::{
     DeclCtx, DeclType, DeclaratorCtx, broken_generic_decl_shape, is_declaration, is_record_start,
     modifiers, parse_decl_type, starts_ecj_member_not_statement, type_decl, variable_declarator,
@@ -350,7 +352,10 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
             return Some(m.complete(p, ERROR).kind());
         }
         IDENT => {
-            if !p.no_yield_statements && p.at_ckw(YIELD_KW) && is_yield_statement(p) {
+            if !p.no_yield_statements
+                && p.at_ckw(YIELD_KW)
+                && is_yield_statement(p)
+            {
                 let m = p.start();
                 p.bump_remap(YIELD_KW);
                 exprs::expr(p, Ctx::default());
@@ -460,7 +465,7 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
         }
         _ => {}
     }
-    Some(expression_statement(p))
+    Some(expression_statement(p, messages::NOT_STMT))
 }
 
 fn scan_has(p: &Parser<'_>, end: usize, kind: SyntaxKind) -> bool {
@@ -578,6 +583,20 @@ fn local_variable_rest(p: &mut Parser<'_>, m: Marker, decl_type: DeclType) -> Sy
     m.complete(p, LOCAL_VAR_DECL).kind()
 }
 
+fn ecj_yields(p: &Parser<'_>) -> bool {
+    match p.current() {
+        IDENT if p.nth_text(0) == "yield" => false,
+        IDENT => scan_type(p, 0).is_none_or(|end| !is_lax_ident(p.nth(end))),
+        kind => {
+            matches!(
+                kind,
+                L_PAREN | NEW_KW | THIS_KW | SUPER_KW | PLUS | MINUS | PLUS2 | MINUS2 | BANG
+            ) || matches!(kind, TILDE | TRUE_KW | FALSE_KW | NULL_KW)
+                || kind.is_literal()
+        }
+    }
+}
+
 fn is_statement_expression(kind: SyntaxKind, first: SyntaxKind) -> bool {
     match kind {
         ASSIGN_EXPR | POSTFIX_EXPR | METHOD_CALL | NEW_EXPR | ERROR => true,
@@ -586,9 +605,10 @@ fn is_statement_expression(kind: SyntaxKind, first: SyntaxKind) -> bool {
     }
 }
 
-fn expression_statement(p: &mut Parser<'_>) -> SyntaxKind {
+fn expression_statement(p: &mut Parser<'_>, invalid: MessageKey) -> SyntaxKind {
     let m = p.start();
     let first = p.current();
+    let from = p.current_range().start();
     p.type_allowed_head = true;
     let e = exprs::expr(
         p,
@@ -603,9 +623,13 @@ fn expression_statement(p: &mut Parser<'_>) -> SyntaxKind {
     if let Some(e) = e
         && !is_statement_expression(e.kind(), first)
     {
-        let range = p.node_range(&e);
-        p.push_error_force(range, messages::NOT_STMT);
+        let range = match invalid == messages::NOT_STMT {
+            true => p.node_range(&e),
+            false => merapi_span::TextRange::new(from, p.prev_range().end()),
+        };
+        p.push_error_force(range, invalid);
     }
+    let stmt_expr = stmt_expr || e.is_some() && invalid != messages::NOT_STMT;
     p.erroneous_stmt = !stmt_expr || e.is_none_or(|e| e.kind() == ERROR);
     if stmt_expr {
         expect_semi_eof(p, "Statement");
@@ -782,7 +806,7 @@ pub(crate) fn statement(p: &mut Parser<'_>) -> SyntaxKind {
         }
         _ => {
             m.abandon(p);
-            return expression_statement(p);
+            return expression_statement(p, messages::NOT_STMT);
         }
     };
     m.complete(p, kind).kind()
@@ -1257,7 +1281,10 @@ fn switch_group(p: &mut Parser<'_>, is_expr: bool) {
             if p.at(L_BRACE) {
                 p.block_b_override = Some("Block");
             }
-            let kind = block_statement(p);
+            let kind = match p.ecj && ecj_yields(p) {
+                true => Some(expression_statement(p, messages::ECJ_NOT_STATEMENT)),
+                false => block_statement(p),
+            };
             p.block_b_override = None;
             match kind {
                 None => p.error_here(messages::ILLEGAL_START_OF_STMT),

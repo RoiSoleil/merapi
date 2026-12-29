@@ -248,6 +248,14 @@ pub const NOT_STMT: MessageKey = MessageKey {
     raw: "compiler.err.not.stmt",
 };
 
+pub const ECJ_NOT_STATEMENT: MessageKey = MessageKey {
+    code: "M1191",
+    merapi: "this expression cannot be used as a statement",
+    javac: "not a statement",
+    ecj: "Invalid expression as statement",
+    raw: "",
+};
+
 pub const ELSE_WITHOUT_IF: MessageKey = MessageKey {
     code: "M1109",
     merapi: "`else` without a matching `if`",
@@ -944,6 +952,7 @@ pub const ALL: &[MessageKey] = &[
     ILLEGAL_START_OF_STMT,
     ILLEGAL_START_OF_TYPE,
     NOT_STMT,
+    ECJ_NOT_STATEMENT,
     ELSE_WITHOUT_IF,
     CATCH_WITHOUT_TRY,
     FINALLY_WITHOUT_TRY,

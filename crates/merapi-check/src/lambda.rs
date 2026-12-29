@@ -655,6 +655,38 @@ impl<'a, 'c> Attr<'a, 'c> {
         ill
     }
 
+    fn void_expression(&mut self, e: &ast::Expr, v: &Expr, from: usize) -> bool {
+        fn results(e: &ast::Expr, out: &mut Vec<ast::Expr>) {
+            match strip_parens(e) {
+                ast::Expr::ConditionalExpr(c) => {
+                    for e in [c.then_expr(), c.else_expr()].into_iter().flatten() {
+                        results(&e, out);
+                    }
+                }
+                _ => out.push(e.clone()),
+            }
+        }
+        let mut all = Vec::new();
+        results(e, &mut all);
+        if all.len() == 1 {
+            return matches!(v.ty, Type::Void);
+        }
+        let ranges = all.iter().map(|e| crate::unused::trimmed_range(e.syntax()));
+        let ranges: Vec<_> = ranges.collect();
+        let void = |d: &merapi_diag::Diagnostic| {
+            let at = d.primary.as_ref().map(|l| l.span.range.start());
+            d.key == messages::VOID_NOT_ALLOWED
+                && at.is_some_and(|at| ranges.iter().any(|r| r.contains(at)))
+        };
+        let found = self.diags.iter().skip(from).filter(|d| void(d)).count();
+        if found < all.len() {
+            return false;
+        }
+        let kept = self.diags.split_off(from);
+        self.diags.extend(kept.into_iter().filter(|d| !void(d)));
+        true
+    }
+
     pub(crate) fn functional_error(&mut self, at: merapi_span::Span, fragment: &str, ecj: &str) {
         let msg = indent(fragment, 2);
         self.error(messages::FUNCTIONAL_PROB, at, &[msg, ecj.to_string()]);
@@ -1204,12 +1236,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .skip(from)
                     .any(|d| !self.syms().ecj && d.key == messages::CANT_ACCESS_MISSING_OUTER);
                 if !expr_stmt && !missing {
-                    let at = self.span_of(e.syntax());
+                    let mut at = self.span_of(e.syntax());
+                    let yields = !self.syms().ecj || !self.void_expression(&e, &v, from);
+                    if self.syms().ecj {
+                        at = merapi_span::Span::new(
+                            at.file,
+                            crate::unused::trimmed_range(e.syntax()),
+                        );
+                    }
                     let void = "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)";
                     self.functional_error(
                         at,
                         &self.in_context(node, void),
-                        "Void methods cannot return a value",
+                        match yields {
+                            true => "Void methods cannot return a value",
+                            false => "Invalid expression as statement",
+                        },
                     );
                 }
                 StmtKind::Expr(v)
