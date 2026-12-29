@@ -642,7 +642,17 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 self.sub(expr, None);
                 self.erase_in_place(test);
             }
-            ExprKind::PatternTest { expr, .. } => self.sub(expr, None),
+            ExprKind::PatternTest {
+                expr,
+                pattern,
+                unerased,
+            } => {
+                let original = self.erase(&expr.ty);
+                self.sub(expr, None);
+                if pattern.ty.is_primitive() && expr.ty != original {
+                    *unerased = Some(original);
+                }
+            }
             ExprKind::Switch(sw) => {
                 let ty = self.erase(&e.ty);
                 let boolean = Type::Primitive(PrimitiveType::Boolean);

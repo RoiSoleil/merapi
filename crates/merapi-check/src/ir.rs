@@ -310,6 +310,7 @@ pub enum ExprKind {
     },
     PatternTest {
         expr: Box<Expr>,
+        unerased: Option<Type>,
         pattern: Box<Pattern>,
     },
     Guarded(Box<Expr>),

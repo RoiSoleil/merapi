@@ -816,7 +816,7 @@ impl<'u> Assign<'u> {
             | ExprKind::Box { expr: a, .. }
             | ExprKind::Unbox { expr: a, .. }
             | ExprKind::InstanceOf { expr: a, .. } => self.scan_expr(a),
-            ExprKind::PatternTest { expr, pattern } => {
+            ExprKind::PatternTest { expr, pattern, .. } => {
                 self.scan_expr(expr);
                 self.bind_pattern(pattern);
             }

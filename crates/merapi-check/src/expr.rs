@@ -402,7 +402,6 @@ pub(crate) enum MissingKind {
 }
 
 const ERASE_POLY_SIG_RETURN_TYPE: u32 = 24;
-const TYPE_TEST_WITHOUT_VARIABLE_SINCE: u32 = 26;
 pub(crate) const INTERFACE_OBJECT_METHODS_SINCE: u32 = 18;
 
 impl<'a, 'c> Attr<'a, 'c> {
@@ -9784,7 +9783,24 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::new(ExprKind::Error, bool_ty(), pos);
             }
             let pos = v.start();
-            let always_stored = self.cx.sources.options.javac < TYPE_TEST_WITHOUT_VARIABLE_SINCE;
+            if v.ty.is_reference() {
+                let pattern = Pattern {
+                    kind: PatternKind::Any,
+                    ty: target,
+                    pos,
+                };
+                return Expr::new(
+                    ExprKind::PatternTest {
+                        expr: Box::new(v),
+                        unerased: None,
+                        pattern: Box::new(pattern),
+                    },
+                    bool_ty(),
+                    pos,
+                );
+            }
+            let always_stored = self.cx.sources.options.javac
+                < crate::transpatterns::TYPE_TEST_WITHOUT_VARIABLE_SINCE;
             let test_after = |stmt: Option<StmtKind>, test: Expr| {
                 Expr::new(
                     ExprKind::Let {
@@ -9813,30 +9829,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                     crate::transpatterns::exact_conversion_invoke(owner, value, from, tp, pos)
                         .unwrap_or_else(holds)
                 };
-                let not_null = |value: Expr| {
-                    Expr::new(
-                        ExprKind::RefCompare {
-                            equal: false,
-                            lhs: Box::new(value),
-                            rhs: Box::new(Expr::new(ExprKind::Null, Type::Null, pos)),
-                        },
-                        bool_ty(),
-                        pos,
-                    )
-                };
-                let unboxed = self.types().unboxed_type(&self.types().erasure(&v.ty));
-                let only_null = !exact
-                    && unboxed.is_some_and(|u| {
-                        self.types()
-                            .is_unconditionally_exact(&Type::Primitive(u), &target)
-                    });
-                if !always_stored {
-                    if let Type::Primitive(from) = v.ty {
-                        return exactness(v, from);
-                    }
-                    if only_null {
-                        return not_null(v);
-                    }
+                if !always_stored && let Type::Primitive(from) = v.ty {
+                    return exactness(v, from);
                 }
                 let ty = v.ty.clone();
                 let temp = self.synthetic_local("pv$", ty.clone(), pos);
@@ -9844,35 +9838,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Some(c) => Expr::constant(c.clone(), ty.clone(), pos),
                     None => Expr::new(ExprKind::Local(temp), ty.clone(), pos),
                 };
-                let and = |a: Expr, b: Expr| {
-                    Expr::new(ExprKind::CondAnd(Box::new(a), Box::new(b)), bool_ty(), pos)
-                };
-                let test = match (&ty, unboxed) {
-                    _ if exact => holds(),
-                    (Type::Primitive(from), _) => exactness(stored, *from),
-                    _ if only_null => not_null(stored),
-                    (_, Some(from)) => {
-                        let value = Expr::new(
-                            ExprKind::Unbox {
-                                expr: Box::new(stored.clone()),
-                                prim: from,
-                            },
-                            Type::Primitive(from),
-                            pos,
-                        );
-                        and(not_null(stored), exactness(value, from))
-                    }
-                    (_, None) => and(
-                        not_null(stored.clone()),
-                        Expr::new(
-                            ExprKind::InstanceOf {
-                                expr: Box::new(stored),
-                                test: self.syms().boxed(tp),
-                            },
-                            bool_ty(),
-                            pos,
-                        ),
-                    ),
+                let test = match &ty {
+                    Type::Primitive(from) if !exact => exactness(stored, *from),
+                    _ => holds(),
                 };
                 return test_after(
                     Some(StmtKind::Local {

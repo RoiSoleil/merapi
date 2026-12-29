@@ -1091,6 +1091,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         Expr::new(
             ExprKind::PatternTest {
                 expr: Box::new(v),
+                unerased: None,
                 pattern: Box::new(pattern),
             },
             bool_ty,

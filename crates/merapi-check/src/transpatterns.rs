@@ -11,6 +11,7 @@ enum Ctx {
 }
 
 const TYPE_TEST_LINES_SINCE: u32 = 28;
+pub(crate) const TYPE_TEST_WITHOUT_VARIABLE_SINCE: u32 = 26;
 const PRIMITIVE_PATTERNS_SINCE: u32 = 23;
 const UNNAMED_VARIABLES_SINCE: u32 = 22;
 const CONSTANT_TEMPORARIES_SINCE: u32 = 27;
@@ -102,6 +103,18 @@ pub(crate) fn materialize(e: Expr) -> Expr {
             expr: Box::new(e),
             from: PrimitiveType::Boolean,
             to: PrimitiveType::Boolean,
+        },
+        bool_ty(),
+        pos,
+    )
+}
+
+fn not_null(value: Expr, pos: TextSize) -> Expr {
+    Expr::new(
+        ExprKind::RefCompare {
+            equal: false,
+            lhs: Box::new(value),
+            rhs: Box::new(Expr::new(ExprKind::Null, Type::Null, pos)),
         },
         bool_ty(),
         pos,
@@ -492,12 +505,18 @@ impl<'a, 't> Tp<'a, 't> {
             ExprKind::PatternTest { .. } => {
                 let pos = e.pos;
                 let start = (e.before != [0; 3]).then(|| e.start());
-                let ExprKind::PatternTest { expr, pattern } =
-                    std::mem::replace(&mut e.kind, ExprKind::Error)
+                let ExprKind::PatternTest {
+                    expr,
+                    unerased,
+                    pattern,
+                } = std::mem::replace(&mut e.kind, ExprKind::Error)
                 else {
                     return;
                 };
-                *e = self.type_test(*expr, *pattern, false, pos);
+                *e = match unerased {
+                    Some(original) => self.unerased_test(*expr, original, *pattern, pos),
+                    None => self.any_test(*expr, *pattern, pos),
+                };
                 if let Some(start) = start {
                     e.set_start(start);
                 }
@@ -576,6 +595,97 @@ impl<'a, 't> Tp<'a, 't> {
         (
             self.synthetic(format!("patt{n}$temp"), ty, pos, VarKind::Local),
             true,
+        )
+    }
+
+    fn reference_test(
+        &self,
+        value: Expr,
+        unboxed: Option<PrimitiveType>,
+        target: PrimitiveType,
+        pos: TextSize,
+    ) -> Expr {
+        let present = not_null(value.clone(), pos);
+        let Some(from) = unboxed else {
+            let inst = ExprKind::InstanceOf {
+                expr: Box::new(value),
+                test: self.types.syms.boxed(target),
+            };
+            return and(present, Expr::new(inst, bool_ty(), pos));
+        };
+        let ty = Type::Primitive(from);
+        if self
+            .types
+            .is_unconditionally_exact(&ty, &Type::Primitive(target))
+        {
+            return present;
+        }
+        let unbox = ExprKind::Unbox {
+            expr: Box::new(value),
+            prim: from,
+        };
+        let owner = exact_conversions_owner(self.types.model, self.types.syms.string);
+        match exact_conversion_invoke(owner, Expr::new(unbox, ty, pos), from, target, pos) {
+            Some(check) => and(present, check),
+            None => present,
+        }
+    }
+
+    fn unerased_test(
+        &mut self,
+        value: Expr,
+        original: Type,
+        pattern: Pattern,
+        pos: TextSize,
+    ) -> Expr {
+        let name = format!("temp{}$", self.index);
+        self.index += 1;
+        let temp = self.synthetic(name, original.clone(), pos, VarKind::Binding);
+        let binding = Pattern {
+            kind: PatternKind::Binding(Some(temp)),
+            ty: original.clone(),
+            pos,
+        };
+        let test = |value: Expr, pattern: Pattern| {
+            let kind = ExprKind::PatternTest {
+                expr: Box::new(value),
+                unerased: None,
+                pattern: Box::new(pattern),
+            };
+            Box::new(Expr::new(kind, bool_ty(), pos))
+        };
+        let first = test(value, binding);
+        let second = test(local(temp, original, pos), pattern);
+        let mut both = Expr::new(ExprKind::CondAnd(first, second), bool_ty(), pos);
+        self.expr(&mut both);
+        both
+    }
+
+    fn any_test(&mut self, mut value: Expr, pattern: Pattern, pos: TextSize) -> Expr {
+        let target = match (&pattern.kind, &pattern.ty) {
+            (PatternKind::Any, Type::Primitive(target)) => *target,
+            _ => return self.type_test(value, pattern, false, pos),
+        };
+        let pos = value.start();
+        self.expr(&mut value);
+        let ty = self.erase(&value.ty);
+        let unboxed = self.types.unboxed_type(&ty);
+        let exact = unboxed.is_some_and(|u| {
+            self.types
+                .is_unconditionally_exact(&Type::Primitive(u), &pattern.ty)
+        });
+        if exact && self.javac >= TYPE_TEST_WITHOUT_VARIABLE_SINCE {
+            return not_null(value, pos);
+        }
+        let temp = self.synthetic("tmp$".to_string(), ty.clone(), pos, VarKind::Local);
+        let test = self.reference_test(local(temp, ty, pos), unboxed, target, pos);
+        Expr::new(
+            ExprKind::Let {
+                stmts: vec![decl(temp, Some(value), pos)],
+                expr: Box::new(materialize(test)),
+            },
+            bool_ty(),
+            pos,
         )
     }
 
@@ -660,49 +770,7 @@ impl<'a, 't> Tp<'a, 't> {
                     });
                     let check = dollar.unwrap_or(current);
                     let here = local(check, current_ty.clone(), pos);
-                    let not_null = Expr::new(
-                        ExprKind::RefCompare {
-                            equal: false,
-                            lhs: Box::new(here.clone()),
-                            rhs: Box::new(Expr::new(ExprKind::Null, Type::Null, pos)),
-                        },
-                        bool_ty(),
-                        pos,
-                    );
-                    let mut test = match unboxed {
-                        Some(_) if exact => not_null,
-                        Some(u) => {
-                            let unboxed_expr = Expr::new(
-                                ExprKind::Unbox {
-                                    expr: Box::new(here),
-                                    prim: u,
-                                },
-                                Type::Primitive(u),
-                                pos,
-                            );
-                            match exact_conversion_invoke(
-                                exact_conversions_owner(self.types.model, self.types.syms.string),
-                                unboxed_expr,
-                                u,
-                                *p,
-                                pos,
-                            ) {
-                                Some(exact_check) => and(not_null, exact_check),
-                                None => not_null,
-                            }
-                        }
-                        None => {
-                            let inst = Expr::new(
-                                ExprKind::InstanceOf {
-                                    expr: Box::new(here),
-                                    test: self.types.syms.boxed(*p),
-                                },
-                                bool_ty(),
-                                pos,
-                            );
-                            and(not_null, inst)
-                        }
-                    };
+                    let mut test = self.reference_test(here, unboxed, *p, pos);
                     if let Some(dollar) = dollar {
                         test = materialize(test);
                         test = Expr::new(
