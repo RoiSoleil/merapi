@@ -590,6 +590,7 @@ impl Types<'_> {
                         class: c.class,
                         args: args.into_boxed_slice(),
                         outer,
+                        union: false,
                     }))
                 }
             }

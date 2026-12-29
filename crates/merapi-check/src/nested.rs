@@ -2679,6 +2679,7 @@ impl<'a> Attr<'a, '_> {
             class,
             args: Box::default(),
             outer: Some(site.clone()),
+            union: false,
         }));
         self.ecj_parameterized_allocation_of(ct, &shown, true);
     }
@@ -2759,6 +2760,7 @@ impl<'a> Attr<'a, '_> {
                     class: t.class,
                     args: t.args.clone(),
                     outer,
+                    union: false,
                 }))
             }
             t => t,

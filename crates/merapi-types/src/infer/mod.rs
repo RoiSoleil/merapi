@@ -751,6 +751,7 @@ impl InferenceContext {
                     .outer
                     .as_ref()
                     .map(|o| self.rewrite_capture_origins_inner(types, o, depth + 1)),
+                union: false,
             })),
             Type::Array(e) => Type::array(self.rewrite_capture_origins_inner(types, e, depth + 1)),
             Type::Wildcard(w) => Type::Wildcard(Arc::new(match &**w {

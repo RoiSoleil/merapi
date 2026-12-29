@@ -563,9 +563,15 @@ impl Attr<'_, '_> {
             let param_ty = if good.is_empty() {
                 Type::Error
             } else if multi {
-                match self.types().mt {
+                let lub = match self.types().mt {
                     Some(mt) => mt.lub(&good),
                     None => self.lub_classes(&good),
+                };
+                match &lub {
+                    Type::Class(c) if !ecj && !self.site_class_accessible(c.class) => {
+                        Type::union(c.class)
+                    }
+                    _ => lub,
                 }
             } else {
                 good[0].clone()

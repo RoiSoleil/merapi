@@ -276,6 +276,7 @@ impl Types<'_> {
             class: class1.class,
             args: merged.into_boxed_slice(),
             outer: class1.outer.clone(),
+            union: false,
         }));
         cache.insert(pair, Some(result.clone()));
         result

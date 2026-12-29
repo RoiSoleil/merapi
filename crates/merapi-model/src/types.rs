@@ -243,11 +243,21 @@ impl fmt::Debug for CapturedType {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct InferVar(pub u32);
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ClassType {
     pub class: ClassId,
     pub args: Box<[Type]>,
     pub outer: Option<Type>,
+    pub union: bool,
+}
+
+impl std::hash::Hash for ClassType {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.class.hash(state);
+        self.args.hash(state);
+        self.outer.hash(state);
+    }
 }
 
 const CLASS_PAGE_SHIFT: usize = 10;
@@ -323,6 +333,7 @@ impl Type {
             class,
             args: Box::new([]),
             outer: None,
+            union: false,
         }))
     }
 
@@ -348,6 +359,7 @@ impl Type {
                 class,
                 args: Box::new([]),
                 outer: None,
+                union: false,
             })
         });
         Type::Class(class_type.clone())
@@ -361,6 +373,16 @@ impl Type {
             class,
             args: args.into_boxed_slice(),
             outer,
+            union: false,
+        }))
+    }
+
+    pub fn union(class: ClassId) -> Type {
+        Type::Class(Arc::new(ClassType {
+            class,
+            args: Box::new([]),
+            outer: None,
+            union: true,
         }))
     }
 
@@ -436,7 +458,7 @@ impl Type {
     pub fn erasure(&self, cx: &dyn TypeContext) -> Type {
         match self {
             Type::Primitive(_) | Type::Null | Type::Void | Type::Error => self.clone(),
-            Type::Class(c) if c.args.is_empty() && c.outer.is_none() => self.clone(),
+            Type::Class(c) if c.args.is_empty() && c.outer.is_none() && !c.union => self.clone(),
             Type::Array(e) if type_erasure_identity(e) => self.clone(),
             _ => self.erasure_with(cx, &mut Vec::new()),
         }
@@ -450,7 +472,7 @@ impl Type {
     fn erasure_opt(&self, cx: &dyn TypeContext, visiting: &mut Vec<TypeVarId>) -> Option<Type> {
         match self {
             Type::Class(c) => {
-                if c.args.is_empty() && c.outer.is_none() {
+                if c.args.is_empty() && c.outer.is_none() && !c.union {
                     None
                 } else {
                     Some(Type::class(c.class))
@@ -699,7 +721,7 @@ fn simple_suffix(cx: &dyn TypeContext, class: ClassId, outer: &Type) -> &'static
 fn type_erasure_identity(t: &Type) -> bool {
     match t {
         Type::Primitive(_) | Type::Null | Type::Void | Type::Error => true,
-        Type::Class(c) => c.args.is_empty() && c.outer.is_none(),
+        Type::Class(c) => c.args.is_empty() && c.outer.is_none() && !c.union,
         Type::Array(e) => type_erasure_identity(e),
         _ => false,
     }

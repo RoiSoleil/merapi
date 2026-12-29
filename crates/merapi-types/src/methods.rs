@@ -337,7 +337,7 @@ impl Types<'_> {
     fn erasure_identity(t: &Type) -> bool {
         match t {
             Type::Primitive(_) | Type::Null | Type::Void | Type::Error => true,
-            Type::Class(c) => c.args.is_empty() && c.outer.is_none(),
+            Type::Class(c) => c.args.is_empty() && c.outer.is_none() && !c.union,
             Type::Array(e) => Self::erasure_identity(e),
             _ => false,
         }
@@ -346,7 +346,7 @@ impl Types<'_> {
     fn strict_erasure_identity(t: &Type) -> bool {
         match t {
             Type::Primitive(_) | Type::Null | Type::Void => true,
-            Type::Class(c) => c.args.is_empty() && c.outer.is_none(),
+            Type::Class(c) => c.args.is_empty() && c.outer.is_none() && !c.union,
             Type::Array(e) => Self::strict_erasure_identity(e),
             _ => false,
         }

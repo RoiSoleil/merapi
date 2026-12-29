@@ -4974,6 +4974,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         class: outer,
                         args: Box::default(),
                         outer: Some(o),
+                        union: false,
                     }))
                 }
                 (raw, _) => raw,
@@ -5759,6 +5760,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             class: c.class,
             args: args.into_boxed_slice(),
             outer: c.outer.clone(),
+            union: false,
         }))
     }
 

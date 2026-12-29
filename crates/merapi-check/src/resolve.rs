@@ -834,7 +834,7 @@ impl Attr<'_, '_> {
                         found |= self.check_accessible_type(a, at, args_first);
                     }
                 }
-                if !self.site_class_accessible(c.class) {
+                if !c.union && !self.site_class_accessible(c.class) {
                     found = true;
                     self.type_access_error(c.class, at);
                 }
@@ -1052,7 +1052,7 @@ impl Attr<'_, '_> {
         for _ in 0..64 {
             current = match &current {
                 Type::Array(element) => (**element).clone(),
-                Type::Class(c) => return self.site_class_accessible(c.class),
+                Type::Class(c) => return c.union || self.site_class_accessible(c.class),
                 Type::TypeVar(_) | Type::Captured(_) => match self.types().mt {
                     Some(mt) => mt.upper_bound(&current),
                     None => return true,

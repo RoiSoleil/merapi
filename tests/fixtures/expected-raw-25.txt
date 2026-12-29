@@ -302,6 +302,7 @@ basic/mref-unbound-raw-receiver
 basic/mref-unchecked-erased-return
 basic/mref-unchecked-lint
 basic/multi-class-file
+basic/multicatch-inaccessible-supertype
 basic/multicatch-lub
 basic/name-clash-overriding-generic
 basic/nested-access
@@ -1125,6 +1126,7 @@ errors/mref-static-kind
 errors/mref-unchecked-erased-return
 errors/mref-unchecked-lint-candidates
 errors/multi-class-order
+errors/multicatch-inaccessible-supertype
 errors/multiple-case-patterns-source-21
 errors/name-clash-anonymous-class
 errors/name-clash-generic-superclass-levels

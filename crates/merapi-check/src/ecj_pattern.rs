@@ -313,6 +313,7 @@ impl Attr<'_, '_> {
             class: found.class,
             args: args.collect(),
             outer: found.outer.clone(),
+            union: false,
         }));
         Some((types.subst(&found, formals, &c.args), foreign))
     }
@@ -361,6 +362,7 @@ impl Attr<'_, '_> {
                 class: c.class,
                 args: args.into_boxed_slice(),
                 outer: c.outer.clone(),
+                union: false,
             }));
             self.ecj_supertype(&alternate, expr).as_ref() == Some(found)
         })
@@ -453,6 +455,7 @@ fn doubled_wildcards(t: &Type, wildcard: &dyn Fn(&TypeVarId) -> Option<CastWildc
                 .map(|a| doubled_wildcards(a, wildcard))
                 .collect(),
             outer: c.outer.clone(),
+            union: false,
         })),
         Type::Array(e) => Type::Array(Arc::new(doubled_wildcards(e, wildcard))),
         Type::Wildcard(w) => {

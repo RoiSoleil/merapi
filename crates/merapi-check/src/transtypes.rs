@@ -297,7 +297,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
     fn is_erased(t: &Type) -> bool {
         match t {
             Type::Primitive(_) | Type::Void | Type::Null | Type::Error => true,
-            Type::Class(c) => c.args.is_empty() && c.outer.is_none(),
+            Type::Class(c) => c.args.is_empty() && c.outer.is_none() && !c.union,
             Type::Array(c) => Self::is_erased(c),
             _ => false,
         }
@@ -862,7 +862,11 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                     let mark = self.diags.len();
                     self.opt(init, Some(&pt));
                     if self.diags.len() > mark && self.iterated_element(init) {
-                        self.diags[mark..].iter_mut().for_each(|d| d.lower = true);
+                        if self.array_foreach_cast || self.types.syms.ecj {
+                            self.diags[mark..].iter_mut().for_each(|d| d.lower = true);
+                        } else {
+                            self.diags.truncate(mark);
+                        }
                     }
                 }
             }

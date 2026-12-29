@@ -86,6 +86,7 @@ impl Types<'_> {
                         .map(Vec::into_boxed_slice)
                         .unwrap_or_else(|| c.args.clone()),
                     outer: outer.or_else(|| c.outer.clone()),
+                    union: false,
                 })))
             }
             Type::Array(e) => self.subst_opt(e, from, to).map(Type::array),
@@ -175,6 +176,7 @@ impl Types<'_> {
                         .map(Vec::into_boxed_slice)
                         .unwrap_or_else(|| c.args.clone()),
                     outer: outer.or_else(|| c.outer.clone()),
+                    union: false,
                 })))
             }
             Type::Array(e) => self.subst_tvar_opt(e, from, to).map(Type::array),

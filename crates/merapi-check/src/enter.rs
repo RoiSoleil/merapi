@@ -16749,6 +16749,7 @@ fn rename_vars(t: &Type, from: &[TypeVarId], to: &[TypeVarId]) -> Type {
             class: c.class,
             args: c.args.iter().map(|a| rename_vars(a, from, to)).collect(),
             outer: c.outer.as_ref().map(|o| rename_vars(o, from, to)),
+            union: false,
         })),
         Type::Array(e) => Type::Array(std::sync::Arc::new(rename_vars(e, from, to))),
         Type::Wildcard(w) => Type::Wildcard(std::sync::Arc::new(match &**w {

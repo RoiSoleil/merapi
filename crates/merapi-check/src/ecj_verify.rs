@@ -386,6 +386,7 @@ impl Verifier<'_, '_> {
                     class: c.class,
                     args,
                     outer: c.outer.clone(),
+                    union: false,
                 }))
             }
             Type::Array(e) => Type::Array(std::sync::Arc::new(self.plain(e))),

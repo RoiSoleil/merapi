@@ -27,6 +27,7 @@ impl Types<'_> {
                 class: c.class,
                 args: c.args.clone(),
                 outer: Some(outer),
+                union: false,
             })));
         }
         let formals = self.own_type_params(c.class);
@@ -80,6 +81,7 @@ impl Types<'_> {
             class: c.class,
             args: s.into_boxed_slice(),
             outer,
+            union: false,
         })))
     }
 
@@ -106,6 +108,7 @@ impl Types<'_> {
                     class: c.class,
                     args: args.into_boxed_slice(),
                     outer,
+                    union: false,
                 }))
             }
             Type::Array(e) => Type::Array(Arc::new(self.recapture_type(e, fresh))),

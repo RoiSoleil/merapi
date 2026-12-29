@@ -508,7 +508,7 @@ impl<'m> Types<'m> {
         match t {
             Type::Primitive(_) | Type::Null | Type::Void | Type::Error => t.clone(),
             Type::Class(c) => {
-                if c.args.is_empty() && c.outer.is_none() {
+                if c.args.is_empty() && c.outer.is_none() && !c.union {
                     t.clone()
                 } else {
                     Type::class(c.class)
@@ -627,7 +627,7 @@ impl TypeContext for Types<'_> {
 fn erasure_identity(t: &Type) -> bool {
     match t {
         Type::Primitive(_) | Type::Null | Type::Void | Type::Error => true,
-        Type::Class(c) => c.args.is_empty() && c.outer.is_none(),
+        Type::Class(c) => c.args.is_empty() && c.outer.is_none() && !c.union,
         Type::Array(e) => erasure_identity(e),
         _ => false,
     }
