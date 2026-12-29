@@ -4,7 +4,7 @@ use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
 use merapi_syntax::{SyntaxNode, SyntaxToken};
 
-use crate::messages;
+use crate::{ecj_messages as em, messages};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Feature {
@@ -263,6 +263,24 @@ impl Scan {
         if let Some(d) = self.lang.check(f, at) {
             self.out.push(d);
         }
+    }
+
+    fn ecj_switch_feature(&mut self, key: MessageKey, node: &SyntaxNode) {
+        if Feature::SwitchRules.allowed_in(self.source) {
+            return;
+        }
+        let tokens = node.children_with_tokens();
+        let tokens = tokens.filter(|e| !e.kind().is_trivia());
+        let last = tokens
+            .take_while(|e| !matches!(e.kind(), ARROW | COLON))
+            .last();
+        let range = crate::unused::trimmed_range(node);
+        let end = last.map_or(range.end(), |last| match last {
+            rowan::NodeOrToken::Node(n) => crate::unused::trimmed_range(&n).end(),
+            rowan::NodeOrToken::Token(t) => t.text_range().end(),
+        });
+        let at = Span::new(self.file, TextRange::new(range.start(), end));
+        self.out.push(Diagnostic::error(key).at(at));
     }
 
     fn warn_record(&mut self, pos: TextSize) {
@@ -863,7 +881,12 @@ impl Scan {
                     if rule && c.kind().0 == SWITCH_LABEL as u16 {
                         let n = self.red(depth);
                         if let Some(arrow) = child_token(&n, ARROW) {
-                            self.report(Feature::SwitchRules, arrow.text_range().start());
+                            match self.lang.ecj {
+                                true => self.ecj_switch_feature(em::ARROW_IN_CASE_STATEMENT, &n),
+                                false => {
+                                    self.report(Feature::SwitchRules, arrow.text_range().start())
+                                }
+                            }
                         }
                     }
                 }
@@ -964,7 +987,9 @@ impl Scan {
         }
         match n.kind() {
             SWITCH_EXPR => {
-                if let Some(t) = child_token(n, SWITCH_KW) {
+                if self.lang.ecj {
+                    self.ecj_switch_feature(em::SWITCH_EXPRESSIONS_NOT_SUPPORTED, n);
+                } else if let Some(t) = child_token(n, SWITCH_KW) {
                     self.report(Feature::SwitchExpressions, t.text_range().start());
                 }
             }
@@ -1306,7 +1331,11 @@ impl Scan {
                     .find(|x| !x.kind().is_trivia())
                     .map_or(t.text_range().end(), |x| x.text_range().start())
             };
-            self.report(Feature::SwitchMultipleCaseLabels, pos);
+            if !self.lang.ecj {
+                self.report(Feature::SwitchMultipleCaseLabels, pos);
+            } else if child_token(n, COMMA).as_ref() == Some(t) {
+                self.ecj_switch_feature(em::MULTI_CONSTANT_CASE_LABELS, n);
+            }
         }
         self.token(t);
     }

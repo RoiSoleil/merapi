@@ -836,7 +836,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 None => case_kind = Some(rule),
                 Some(k) if k != rule && !mixing_error => {
                     let at = self.span_at(cpos, &cnode);
-                    self.error(messages::DIFFERENT_CASE_KINDS, at, &[]);
+                    if !self.cx.sources.options.ecj.active || self.cx.sources.options.source >= 14 {
+                        self.error(messages::DIFFERENT_CASE_KINDS, at, &[]);
+                    }
                     mixing_error = true;
                 }
                 _ => {}

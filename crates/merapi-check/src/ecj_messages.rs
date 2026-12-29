@@ -1159,6 +1159,19 @@ pub const SERVICE_IMPL_DEFAULT_CONSTRUCTOR_NOT_PUBLIC: MessageKey = ecj(
 pub const DISCOURAGED_REFERENCE: MessageKey = ecj("W4950", "Discouraged access: {0}");
 pub const FORBIDDEN_REFERENCE: MessageKey = ecj("W4951", "Access restriction: {0}");
 
+pub const MULTI_CONSTANT_CASE_LABELS: MessageKey = ecj(
+    "W5246",
+    "Multi-constant case labels supported from Java 14 onwards only",
+);
+pub const ARROW_IN_CASE_STATEMENT: MessageKey = ecj(
+    "W5247",
+    "Arrow in case statement supported from Java 14 onwards only",
+);
+pub const SWITCH_EXPRESSIONS_NOT_SUPPORTED: MessageKey = ecj(
+    "W5248",
+    "Switch Expressions are supported from Java 14 onwards only",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
