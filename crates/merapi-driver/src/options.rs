@@ -670,8 +670,15 @@ impl Options {
             }
             if JAVAC_VALUE_OPTIONS.contains(&arg.as_str()) {
                 if let Some(value) = args.next() {
+                    let level = matches!(arg.as_str(), "-source" | "-target" | "--release");
+                    let level = value.parse::<u32>().ok().filter(|_| level);
                     out.push(arg.clone());
-                    out.push(value.clone());
+                    out.push(match level.map(|l| (l, crate::pipeline::host_javac())) {
+                        Some((level, host)) if self.mode == Mode::Ecj && level > host => {
+                            host.to_string()
+                        }
+                        _ => value.clone(),
+                    });
                 }
                 continue;
             }

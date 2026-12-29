@@ -4994,6 +4994,23 @@ fn ecj_compiles_without_the_discovered_processors_on_an_old_jdk() {
 }
 
 #[test]
+fn ecj_runs_the_processors_at_a_level_above_the_jdk() {
+    let older = merapi_testkit::jdk::discover()
+        .into_iter()
+        .find(|jdk| (21..27).contains(&jdk.feature));
+    let (Some((dir, processors, _)), Some(jdk)) = (setup(), older) else {
+        return;
+    };
+    std::fs::write(dir.path().join("Z.java"), "class Z { }\n").unwrap();
+    let output = merapi(dir.path(), &jdk, &["--mode=ecj", "-27", "-d", "out"])
+        .args(["-processorpath", processors.to_str().unwrap(), "Z.java"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(dir.path().join("out/Z.class").is_file());
+}
+
+#[test]
 fn ecj_keeps_the_order_of_the_edited_sources() {
     let Some((dir, processors, jdk)) = setup() else {
         return;
