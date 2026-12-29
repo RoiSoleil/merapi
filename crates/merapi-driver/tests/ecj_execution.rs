@@ -81,3 +81,8 @@ fn a_unit_whose_package_collides_with_a_type_has_no_class() {
 fn members_with_an_unresolved_parameterized_type_are_dropped() {
     runs("unresolved_parameters", &["ecj"]);
 }
+
+#[test]
+fn fields_of_a_bound_are_read_through_the_bound() {
+    runs("inherited_field", &["ecj"]);
+}

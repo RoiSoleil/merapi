@@ -548,7 +548,11 @@ impl Attr<'_, '_> {
             };
             match best {
                 FieldLookup::Found(f) if !self.types().is_subclass(class, f.class) => {
-                    through = f.class;
+                    if !self.syms().ecj {
+                        through = f.class;
+                    } else if through == class {
+                        through = bound;
+                    }
                 }
                 FieldLookup::Ambiguous(..) => break,
                 _ => {}
