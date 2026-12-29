@@ -35,6 +35,7 @@
   - It drops warnings that have no ECJ counterpart.
   - It prints problems per compilation unit sorted by source start (`CompilationResult.getAllProblems`), capped by `maxProblemPerUnit`.
 - `-d none` generates class files without writing them.
+- `-nowarn:[folders]` drops the optional problems of the files below these folders, but not the task tags (`ProblemHandler.handle`, `Main.shouldIgnoreOptionalProblems`).
 
 Deliberate divergences:
 

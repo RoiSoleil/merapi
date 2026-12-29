@@ -620,7 +620,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                         .as_ref()
                         .and_then(|l| self.trees.get(&l.span.file));
                     if let Some(ecj) = &mut self.ecj {
-                        ecj.collect(d, tree);
+                        ecj.collect(d, tree, |file| self.sources.get(file).path().to_path_buf());
                     }
                 }
                 continue;
@@ -745,7 +745,9 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             .as_ref()
             .and_then(|l| self.trees.get(&l.span.file));
         match &mut self.ecj {
-            Some(ecj) => ecj.reports_error(d, tree),
+            Some(ecj) => {
+                ecj.reports_error(d, tree, |file| self.sources.get(file).path().to_path_buf())
+            }
             None => d.severity == Severity::Error,
         }
     }
@@ -803,7 +805,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
 
     pub fn emit_mandatory(&mut self, d: &Diagnostic) {
         if let Some(ecj) = &mut self.ecj {
-            ecj.collect(d, None);
+            ecj.collect(d, None, |file| self.sources.get(file).path().to_path_buf());
             return;
         }
         self.write(d);
@@ -1142,7 +1144,9 @@ impl Reporter<'_, '_, '_> {
             .collect();
         ecj.set_module_info_files(module_info_files);
         ecj.set_originals(self.rewritten.clone());
-        for d in ecj.drain(&self.trees) {
+        for d in ecj.drain(&self.trees, |file| {
+            self.sources.get(file).path().to_path_buf()
+        }) {
             if d.key == merapi_check::ecj_messages::TASK {
                 self.emitter.count_task(d.severity);
             }
@@ -1161,6 +1165,12 @@ impl Reporter<'_, '_, '_> {
         let mut first = true;
         for d in messages {
             if ecj.ignores_message(&d) {
+                continue;
+            }
+            let file = d.primary.as_ref().map(|l| self.sources.get(l.span.file));
+            if d.severity != Severity::Error
+                && file.is_some_and(|f| ecj.config().ignores_optional_problems(f.path()))
+            {
                 continue;
             }
             let d = crate::processing::placed_like_ecj(d, self.sources);

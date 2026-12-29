@@ -153,7 +153,7 @@ pub struct Config {
     pub max_problems: Option<usize>,
     pub repetitions: usize,
     pub class_names: Vec<String>,
-    pub ignore_optional_folders: Vec<String>,
+    pub ignore_optional_folders: Vec<PathBuf>,
     pub pending_errors: Vec<String>,
     pub warnings: Vec<String>,
     pub multiple_encodings: Option<String>,
@@ -227,6 +227,13 @@ impl Config {
 
     pub fn enabled(&self, key: &str) -> bool {
         !matches!(self.get(key), "" | super::IGNORE)
+    }
+
+    pub fn ignores_optional_problems(&self, file: &Path) -> bool {
+        let folders = &self.ignore_optional_folders;
+        !folders.is_empty()
+            && std::fs::canonicalize(file)
+                .is_ok_and(|file| folders.iter().any(|folder| file.starts_with(folder)))
     }
 
     pub fn no_output(&self) -> bool {
@@ -679,6 +686,19 @@ pub fn path_entries(path: &str) -> Vec<String> {
         .collect()
 }
 
+fn optional_folders(folders: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for folder in std::env::split_paths(folders).filter(|f| !f.as_os_str().is_empty()) {
+        if !folder.exists() {
+            out.push(folder);
+            continue;
+        }
+        out.extend(std::path::absolute(&folder));
+        out.extend(std::fs::canonicalize(&folder));
+    }
+    out
+}
+
 fn java_class_path() -> Option<String> {
     crate::env::var_os("CLASSPATH").map(|value| value.to_string_lossy().into_owned())
 }
@@ -851,7 +871,9 @@ fn configure_with(
                             if folders.is_empty() {
                                 return Err(invalid("configure.invalidNowarnOption", &[&arg]));
                             }
-                            config.ignore_optional_folders.extend(path_entries(folders));
+                            config
+                                .ignore_optional_folders
+                                .extend(optional_folders(folders));
                         }
                         _ => return Err(invalid("configure.invalidNowarnOption", &[&arg])),
                     }

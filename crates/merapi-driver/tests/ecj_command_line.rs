@@ -232,6 +232,55 @@ fn sources_go_to_the_directory_of_their_entry_like_ecj() {
 }
 
 #[test]
+fn folders_without_optional_problems_match_ecj() {
+    let Some(work) = Work::new() else {
+        return;
+    };
+    let source = "class X { java.util.List l; /** @param */ void f() { int i; } }";
+    work.write("src/X.java", source);
+    work.write(
+        "src/TODO/Y.java",
+        "class Y { void f() { int i; // TODO y\n a++; } }",
+    );
+    work.write("srcs/Z.java", "@SuppressWarnings(\"unused\") class Z { }");
+    let sources = "src/X.java src/TODO/Y.java srcs/Z.java";
+    let headers = |args: &str| -> Vec<String> {
+        let (_, errors) = work.ecj(&format!("-21 -proc:none -d none {args} {sources}"));
+        let lines = errors.lines().filter(|line| line.contains(". "));
+        let lines = lines.filter(|line| line.contains(" in ROOT"));
+        lines.map(str::to_string).collect()
+    };
+    let error = "ERROR in ROOT/src/TODO/Y.java (at line 2)";
+    let task = "WARNING in ROOT/src/TODO/Y.java (at line 1)";
+    let token = "INFO in ROOT/srcs/Z.java (at line 1)";
+    for (args, expected) in [
+        ("-nowarn:[src|missing]", vec![error, token]),
+        ("-nowarn:[src/TODO|src/../srcs] -nowarn:[src]", vec![error]),
+        ("-warn:+tasks(TODO) -nowarn:[src]", vec![task, error, token]),
+        (
+            "-err:+unused -nowarn:[srcs]",
+            vec![
+                "WARNING in ROOT/src/X.java (at line 1)",
+                "ERROR in ROOT/src/X.java (at line 1)",
+                error,
+            ],
+        ),
+    ] {
+        let expected = expected.iter().enumerate();
+        let expected: Vec<String> = expected.map(|(i, d)| format!("{}. {d}", i + 1)).collect();
+        assert_eq!(headers(args), expected, "{args}");
+    }
+    work.write("s/A.java", "class A { void f() { int i; } }");
+    let args = "-21 -proc:none -err:+unusedLocal -d o s/A.java";
+    let (_, errors) = work.ecj(&format!("{args} -nowarn:[s]"));
+    assert_eq!((errors.as_str(), work.exists("o/A.class")), ("", true));
+    fs::remove_file(work.dir.path().join("o/A.class")).unwrap();
+    let (_, errors) = work.ecj(args);
+    assert!(errors.contains("ERROR in ROOT/s/A.java"), "{errors}");
+    assert!(!work.exists("o/A.class"));
+}
+
+#[test]
 fn unwritten_classes_are_reported_like_ecj() {
     let Some(work) = Work::new() else {
         return;

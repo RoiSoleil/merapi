@@ -1,4 +1,5 @@
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use merapi_diag::{Diagnostic, Severity};
@@ -33,6 +34,7 @@ pub struct EcjReport {
     module_info_files: FxHashSet<FileId>,
     originals: FxHashMap<FileId, FileId>,
     empty_decl_starts: FxHashSet<(FileId, TextSize)>,
+    ignored_files: FxHashMap<FileId, bool>,
     restricted_seen: FxHashSet<(FileId, merapi_span::TextSize, &'static str, Vec<String>)>,
 }
 
@@ -283,6 +285,7 @@ impl EcjReport {
             module_info_files: FxHashSet::default(),
             originals: FxHashMap::default(),
             empty_decl_starts: FxHashSet::default(),
+            ignored_files: FxHashMap::default(),
             restricted_seen: FxHashSet::default(),
         }
     }
@@ -449,7 +452,15 @@ impl EcjReport {
         found
     }
 
-    pub fn reports_error(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) -> bool {
+    pub fn reports_error(
+        &mut self,
+        d: &Diagnostic,
+        tree: Option<&merapi_check::Green>,
+        path: impl Fn(FileId) -> PathBuf,
+    ) -> bool {
+        if self.ignored(d, path) {
+            return false;
+        }
         self.severity(d) == Some(Severity::Error)
             && !(self.suppressible(d, Severity::Error) && !self.suppressors(d, tree).is_empty())
     }
@@ -492,7 +503,31 @@ impl EcjReport {
                     == ENABLED)
     }
 
-    pub fn collect(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) {
+    fn ignored(&mut self, d: &Diagnostic, path: impl Fn(FileId) -> PathBuf) -> bool {
+        d.primary.as_ref().is_some_and(|label| {
+            problem_for_template(d.key.ecj).is_some_and(|p| p.option.is_some())
+                && self.ignored_file(label.span.file, path)
+        })
+    }
+
+    fn ignored_file(&mut self, file: FileId, path: impl Fn(FileId) -> PathBuf) -> bool {
+        if self.config.ignore_optional_folders.is_empty() {
+            return false;
+        }
+        let config = &self.config;
+        let ignored = self.ignored_files.entry(file);
+        *ignored.or_insert_with(|| config.ignores_optional_problems(&path(file)))
+    }
+
+    pub fn collect(
+        &mut self,
+        d: &Diagnostic,
+        tree: Option<&merapi_check::Green>,
+        path: impl Fn(FileId) -> PathBuf,
+    ) {
+        if self.ignored(d, path) {
+            return;
+        }
         let mut d = d.clone();
         merapi_check::ecj_spans::restricted_type_name(&mut d, self.config.compliance_level(), tree);
         merapi_check::ecj_spans::module_reference(&mut d, tree);
@@ -653,8 +688,18 @@ impl EcjReport {
         found
     }
 
-    pub fn drain(&mut self, trees: &FxHashMap<FileId, merapi_check::Green>) -> Vec<Diagnostic> {
+    pub fn drain(
+        &mut self,
+        trees: &FxHashMap<FileId, merapi_check::Green>,
+        path: impl Fn(FileId) -> PathBuf,
+    ) -> Vec<Diagnostic> {
         let tree = |file| trees.get(&file);
+        let suppressed: Vec<FileId> = self.suppressions.keys().copied().collect();
+        for file in suppressed {
+            if self.ignored_file(file, &path) {
+                self.suppressions.remove(&file);
+            }
+        }
         self.report_unused_suppressions();
         let mut all = std::mem::take(&mut self.buffered);
         let _ = std::mem::take(&mut self.buffered_mandatory);
@@ -843,10 +888,10 @@ mod tests {
             let config = super::super::configure(args).unwrap();
             let mut report = EcjReport::new(Arc::new(config));
             report.set_module_info_files([module_info].into_iter().collect::<FxHashSet<_>>());
-            report.collect(&at(plain), None);
-            report.collect(&at(module_info), None);
+            report.collect(&at(plain), None, |_| PathBuf::new());
+            report.collect(&at(module_info), None, |_| PathBuf::new());
             let drained: Vec<FileId> = report
-                .drain(&FxHashMap::default())
+                .drain(&FxHashMap::default(), |_| PathBuf::new())
                 .iter()
                 .map(|d| d.primary.as_ref().unwrap().span.file)
                 .collect();
