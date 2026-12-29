@@ -1,0 +1,84 @@
+false
+----------
+1. ERROR in A.java (at line 2)
+	void a() { yield(1); }
+	           ^^^^^^^^
+restricted identifier yield not allowed here - method calls need to be qualified
+----------
+2. ERROR in A.java (at line 3)
+	void b() { int i; yield(1); }
+	                  ^^^^^^^^^
+yield outside of switch expression
+----------
+3. ERROR in A.java (at line 4)
+	void c() { yield(null); }
+	           ^^^^^
+The method yield(int) in the type A is not applicable for the arguments (null)
+----------
+4. ERROR in A.java (at line 5)
+	void d() { yield(1).foo(); }
+	           ^^^^^^^^^^^^^^
+Cannot invoke foo() on the primitive type int
+----------
+5. ERROR in A.java (at line 6)
+	int e = 1 + yield(1);
+	            ^^^^^^^^
+restricted identifier yield not allowed here - method calls need to be qualified
+----------
+6. ERROR in A.java (at line 7)
+	int f() { return yield(yield(2)); }
+	                 ^^^^^^^^^^^^^^^
+restricted identifier yield not allowed here - method calls need to be qualified
+----------
+7. ERROR in A.java (at line 7)
+	int f() { return yield(yield(2)); }
+	                       ^^^^^^^^
+restricted identifier yield not allowed here - method calls need to be qualified
+----------
+8. ERROR in A.java (at line 12)
+	void a() { yield(1); foo(); }
+	           ^^^^^
+The method yield(int) is undefined for the type B
+----------
+9. ERROR in A.java (at line 12)
+	void a() { yield(1); foo(); }
+	                     ^^^
+The method foo() is undefined for the type B
+----------
+10. ERROR in A.java (at line 13)
+	void b() { yield(1)[0] = 2; }
+	           ^^^^^
+The method yield(int) is undefined for the type B
+----------
+11. ERROR in A.java (at line 14)
+	int c = yield(2);
+	        ^^^^^
+The method yield(int) is undefined for the type B
+----------
+----------
+12. ERROR in C.java (at line 2)
+	Object a = new Object() { void run() { yield 1; } };
+	                                       ^^^^^^^^
+yield outside of switch expression
+----------
+13. ERROR in C.java (at line 3)
+	Object b = new Object() { { yield(1); } };
+	                            ^^^^^^^^^
+yield outside of switch expression
+----------
+14. ERROR in C.java (at line 4)
+	Object c = new Object() { class D { void run() { yield 1; } } D d = new D(); };
+	                                                 ^^^^^^^^
+yield outside of switch expression
+----------
+15. ERROR in C.java (at line 7)
+	F { void run() { yield(1); } };
+	                 ^^^^^^^^^
+yield outside of switch expression
+----------
+16. ERROR in C.java (at line 8)
+	void run() { yield(1); }
+	             ^^^^^
+The method yield(int) is undefined for the type E
+----------
+16 problems (16 errors)

@@ -4357,6 +4357,7 @@ fn ecj_flow_error(d: &Diagnostic) -> bool {
         || d.key == merapi_check::messages::RETURN_OUTSIDE_METHOD
         || d.key == merapi_check::messages::ECJ_COMPACT_FINAL_FIELD_ASSIGNMENT
         || d.key == merapi_check::messages::CANT_ASSIGN_FINAL
+        || d.key == merapi_syntax::messages::INVALID_YIELD
         || merapi_check::unused::missing_instance(d)
 }
 

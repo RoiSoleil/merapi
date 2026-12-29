@@ -205,6 +205,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) local_type_depth: u32,
     pub(crate) no_rparen_depth: u32,
     pub(crate) block_depth: u32,
+    pub(crate) anonymous_depth: u32,
     pub(crate) block_b_override: Option<&'static str>,
     pub(crate) resource_try_range: Option<TextRange>,
     pub(crate) for_rparen_recovered: bool,
@@ -321,6 +322,7 @@ pub(crate) struct ParserSnapshot {
     local_type_depth: u32,
     no_rparen_depth: u32,
     block_depth: u32,
+    anonymous_depth: u32,
     block_b_override: Option<&'static str>,
     resource_try_range: Option<TextRange>,
     for_rparen_recovered: bool,
@@ -521,6 +523,7 @@ impl<'t> Parser<'t> {
             local_type_depth: 0,
             no_rparen_depth: 0,
             block_depth: 0,
+            anonymous_depth: 0,
             block_b_override: None,
             resource_try_range: None,
             for_rparen_recovered: false,
@@ -760,7 +763,11 @@ impl<'t> Parser<'t> {
     }
 
     pub(crate) fn opens_body(&self) -> bool {
-        self.pos > 1 && self.prev_kind() == L_BRACE && self.input.kind(self.pos - 2) != ARROW
+        self.block_depth == 1
+            && self.anonymous_depth == 0
+            && self.pos > 1
+            && self.prev_kind() == L_BRACE
+            && self.input.kind(self.pos - 2) != ARROW
     }
 
     pub(crate) fn prev_kind(&self) -> SyntaxKind {
@@ -1129,6 +1136,7 @@ impl<'t> Parser<'t> {
             local_type_depth: self.local_type_depth,
             no_rparen_depth: self.no_rparen_depth,
             block_depth: self.block_depth,
+            anonymous_depth: self.anonymous_depth,
             block_b_override: self.block_b_override,
             resource_try_range: self.resource_try_range,
             for_rparen_recovered: self.for_rparen_recovered,
@@ -1187,6 +1195,7 @@ impl<'t> Parser<'t> {
         self.local_type_depth = s.local_type_depth;
         self.no_rparen_depth = s.no_rparen_depth;
         self.block_depth = s.block_depth;
+        self.anonymous_depth = s.anonymous_depth;
         self.block_b_override = s.block_b_override;
         self.resource_try_range = s.resource_try_range;
         self.for_rparen_recovered = s.for_rparen_recovered;

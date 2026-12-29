@@ -4443,6 +4443,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.lint_static_select("method", cand.owner, at);
         }
         self.check_deprecated_cand(&cand, at);
+        if self.syms().ecj
+            && cand.name.as_str() == "yield"
+            && matches!(site, Site::Implicit)
+            && self.cx.sources.options.source >= 14
+        {
+            let at = Span::new(self.cx.file, crate::unused::trimmed_range(node));
+            self.error(merapi_syntax::messages::INVALID_YIELD, at, &[]);
+        }
         if self.syms().ecj && cand.flags.contains(merapi_model::Flags::PREVIEW_API) {
             let member = Some((cand.name.as_str(), cand.descriptor.as_str()));
             let range = crate::unused::trimmed_range(node);

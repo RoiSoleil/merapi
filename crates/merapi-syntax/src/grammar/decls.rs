@@ -869,7 +869,10 @@ pub(crate) fn class_body(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
 fn class_body_inner(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     let saved = p.semi_list_started;
     p.semi_list_started = false;
+    let anonymous = u32::from(ctx.kind == BodyKind::Class && ctx.name.is_none());
+    p.anonymous_depth += anonymous;
     class_body_loop(p, ctx);
+    p.anonymous_depth -= anonymous;
     p.semi_list_started = saved;
 }
 
