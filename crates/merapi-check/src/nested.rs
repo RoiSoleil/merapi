@@ -120,6 +120,7 @@ impl Sources {
             instance_outer: self.instance_outer(index).map(|o| self.classes()[o].id),
             generic_outer: self.has_generic_outer(model, index),
             has_outer_this: class.has_outer_this,
+            has_enclosing_type: class.kind != NestKind::Top && !class.static_ctx,
             outer_this: None,
             outer_this_used: false,
             local: matches!(class.kind, NestKind::Local | NestKind::Anonymous)

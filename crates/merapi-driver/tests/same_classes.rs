@@ -80,3 +80,8 @@ fn serializable_lambdas_are_named_after_the_final_numbers_of_classes() {
 fn constructors_of_local_classes_keep_their_annotations() {
     same_classes("ConstructorAnnotations");
 }
+
+#[test]
+fn outer_instances_have_the_names_of_javac() {
+    same_classes("OuterInstanceNames");
+}

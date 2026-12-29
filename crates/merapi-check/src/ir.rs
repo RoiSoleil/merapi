@@ -1002,6 +1002,7 @@ pub struct Nest {
     pub instance_outer: Option<ClassId>,
     pub generic_outer: bool,
     pub has_outer_this: bool,
+    pub has_enclosing_type: bool,
     pub outer_this: Option<MemberRef>,
     pub outer_this_used: bool,
     pub local: bool,

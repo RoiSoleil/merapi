@@ -2478,7 +2478,7 @@ fn outer_this_name(
     let mut level = 0;
     let mut cur = instance_outer[c];
     while let Some(o) = cur {
-        if !units[o].nest.has_outer_this {
+        if !units[o].nest.has_enclosing_type {
             break;
         }
         level += 1;
@@ -2802,7 +2802,7 @@ pub fn lower_nest(
                 let id = LocalId(m.locals.len() as u32);
                 m.locals.push(LocalVar {
                     name: rw.outer_this[c]
-                        .map(|f| f.name)
+                        .map(|f| Symbol::intern(f.name.as_str().trim_end_matches('$')))
                         .unwrap_or_else(|| Symbol::intern("this$0")),
                     ty: o,
                     pos: m.pos,
@@ -3033,7 +3033,9 @@ pub fn lower_nest(
                 for _ in &cps {
                     flags.push((Flags::FINAL.0 | Flags::SYNTHETIC.0) as u16);
                 }
-                m.param_flags = flags;
+                if !legacy_outer[c] {
+                    m.param_flags = flags;
+                }
             }
             let calls_this = matches!(
                 m.kind,
