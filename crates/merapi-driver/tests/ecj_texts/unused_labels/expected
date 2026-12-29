@@ -1,0 +1,13 @@
+true
+----------
+1. WARNING in A.java (at line 3)
+	next: for (;;) {
+	^^^^
+The label next is never explicitly referenced
+----------
+2. WARNING in A.java (at line 6)
+	class B<A> {
+	        ^
+The type parameter A is hiding the type A
+----------
+2 problems (2 warnings)

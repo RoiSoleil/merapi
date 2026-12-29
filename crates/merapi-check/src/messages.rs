@@ -3498,21 +3498,21 @@ pub const SUPER_FIELD_ASSIGN_IN_EARLY_CONTEXT: MessageKey = MessageKey {
 };
 
 pub const ECJ_PREVIEW_NOT_ALLOWED: MessageKey = ecj_only(
-    "M3072",
+    "M3353",
     "Preview features enabled at an invalid source release level {0}, preview can be enabled only at source level {1}",
 );
 
 pub const ECJ_INSTANCEOF_PARAMETERIZED: MessageKey = ecj_only(
-    "M3073",
+    "M3354",
     "Cannot perform instanceof check against parameterized type {0}. Use the form {1} instead since further generic type information will be erased at runtime",
 );
 pub const ECJ_INSTANCEOF_TYPE_PARAMETER: MessageKey = ecj_only(
-    "M3074",
+    "M3355",
     "Cannot perform instanceof check against type parameter {0}. Use its erasure {1} instead since further generic type information will be erased at runtime",
 );
 
 pub const ECJ_TYPE_PARAMETER_AS_SUPERTYPE: MessageKey = ecj_only(
-    "M3075",
+    "M3356",
     "Cannot refer to the type parameter {0} as a supertype",
 );
 

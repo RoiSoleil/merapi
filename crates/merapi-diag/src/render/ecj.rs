@@ -29,7 +29,7 @@ pub(crate) fn unplaced(severity: Severity, message: &str, index: usize) -> Strin
     format!("{index}. {}: {message}\n", severity_word(severity))
 }
 
-const BEFORE_PARSING: &str = "M3072";
+const BEFORE_PARSING: &str = "M3353";
 
 pub(crate) fn render(
     diagnostic: &Diagnostic,
