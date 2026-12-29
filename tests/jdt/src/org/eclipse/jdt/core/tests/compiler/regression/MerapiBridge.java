@@ -157,7 +157,8 @@ public final class MerapiBridge {
 			arguments.add("-properties");
 			arguments.add(prefs.toString());
 			if (proceedOnError) {
-				arguments.add("-proceedOnError");
+				boolean fatal = "enabled".equals(options.get("org.eclipse.jdt.core.compiler.problem.fatalOptionalError"));
+				arguments.add(fatal ? "-proceedOnError:Fatal" : "-proceedOnError");
 			}
 			StringBuilder classpath = new StringBuilder();
 			if (classpaths != null) {
