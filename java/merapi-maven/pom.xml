@@ -6,7 +6,7 @@
 
   <groupId>io.github.roisoleil</groupId>
   <artifactId>merapi-maven</artifactId>
-  <version>1.0.0</version>
+  <version>1.0.1-dev</version>
   <packaging>jar</packaging>
   <name>Merapi compiler for the Maven compiler plug-in</name>
   <description>The merapi compilerId of maven-compiler-plugin 3.x: Merapi in the Maven JVM through javax.tools.</description>

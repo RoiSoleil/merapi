@@ -19,14 +19,14 @@ encoding_rs = "0.8.44"
 merapi-check = { path = "../merapi-check" }
 merapi-types = { path = "../merapi-types" }
 merapi-codegen = { path = "../merapi-codegen" }
-merapi-diag = { version = "1.0.0", path = "../merapi-diag" }
+merapi-diag = { version = "1.0.1-dev", path = "../merapi-diag" }
 merapi-jimage = { path = "../merapi-jimage" }
 merapi-jvm = { path = "../merapi-jvm" }
 merapi-model = { path = "../merapi-model" }
 merapi-syntax = { path = "../merapi-syntax" }
 rayon = "1.10"
 rustc-hash = "2.1.1"
-merapi-span = { version = "1.0.0", path = "../merapi-span" }
+merapi-span = { version = "1.0.1-dev", path = "../merapi-span" }
 mimalloc = { version = "0.1.52", default-features = false, features = ["no_thp"] }
 
 [target.'cfg(unix)'.dependencies]

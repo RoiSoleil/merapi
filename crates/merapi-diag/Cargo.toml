@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-merapi-span = { version = "1.0.0", path = "../merapi-span" }
+merapi-span = { version = "1.0.1-dev", path = "../merapi-span" }
 
 [lints]
 workspace = true

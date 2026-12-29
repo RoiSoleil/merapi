@@ -338,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-check"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "merapi-classfile",
  "merapi-diag",
@@ -357,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-classfile"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "merapi-testkit",
  "tempfile",
@@ -366,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-codegen"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "merapi-check",
  "merapi-classfile",
@@ -380,14 +380,14 @@ dependencies = [
 
 [[package]]
 name = "merapi-diag"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "merapi-span",
 ]
 
 [[package]]
 name = "merapi-driver"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "encoding_rs",
  "libc",
@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-jimage"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "flate2",
  "memmap2",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-jni"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "jni",
  "merapi-diag",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-jvm"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "jni",
  "libloading",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-model"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "merapi-classfile",
  "merapi-jimage",
@@ -462,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-span"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "parking_lot",
  "rustc-hash 2.1.4",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-syntax"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "merapi-diag",
  "merapi-span",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-testkit"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "serde",
  "serde_json",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "merapi-types"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "merapi-jimage",
  "merapi-model",

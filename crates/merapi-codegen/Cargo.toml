@@ -10,7 +10,7 @@ repository.workspace = true
 merapi-check = { path = "../merapi-check" }
 merapi-classfile = { path = "../merapi-classfile" }
 merapi-model = { path = "../merapi-model" }
-merapi-span = { version = "1.0.0", path = "../merapi-span" }
+merapi-span = { version = "1.0.1-dev", path = "../merapi-span" }
 rustc-hash = "2.1.1"
 
 [dev-dependencies]
