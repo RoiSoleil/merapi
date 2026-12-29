@@ -4736,9 +4736,14 @@ impl Types<'_> {
                 .all(|b| self.is_subtype(raw, &self.erasure(b)));
         }
         let captured: Vec<Type>;
-        let formals1 = match ecj_varargs && s2.tvars.iter().all(unbounded) {
+        let formals1 = match self.ecj && s2.tvars.iter().all(unbounded) {
             true => {
-                captured = formals1.iter().map(|t| self.capture(t)).collect();
+                let functional = |i| matches!(actuals.get(i), Some(ArgType::Deferred(_)));
+                let capture = |(i, t): (usize, &Type)| match ecj_varargs || !functional(i) {
+                    true => self.capture(t),
+                    false => t.clone(),
+                };
+                captured = formals1.iter().enumerate().map(capture).collect();
                 &captured
             }
             false => formals1,
