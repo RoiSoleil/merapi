@@ -451,6 +451,7 @@ impl<'a> Lexer<'a> {
         });
     }
 
+    #[inline(always)]
     fn token(&mut self) -> SyntaxKind {
         let start = self.pos;
         let b = self.bytes[self.pos];
