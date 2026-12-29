@@ -1,0 +1,77 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use merapi_testkit::jdk;
+
+fn classes(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let files = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap());
+    files
+        .map(|file| {
+            let name = file.file_name().into_string().unwrap();
+            (name, fs::read(file.path()).unwrap())
+        })
+        .collect()
+}
+
+fn same_classes(name: &str) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/same_classes")
+        .join(format!("{name}.java"));
+    let mut jdks = jdk::discover();
+    jdks.retain(|jdk| [21, 25, 27].contains(&jdk.feature));
+    if jdks.is_empty() {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    }
+    let mut differences = Vec::new();
+    for jdk in jdks {
+        for debug in ["-g:none", "-g"] {
+            let work = tempfile::tempdir().unwrap();
+            let compile = |mut command: Command, out: &str| {
+                let out = work.path().join(out);
+                let output = command
+                    .env("JAVA_HOME", &jdk.home)
+                    .args(["-nowarn", debug, "-d"])
+                    .arg(&out)
+                    .arg(&source)
+                    .output()
+                    .unwrap();
+                let errors = String::from_utf8_lossy(&output.stderr);
+                assert!(output.status.success(), "JDK {}: {errors}", jdk.feature);
+                classes(&out)
+            };
+            let expected = compile(Command::new(jdk.javac()), "javac");
+            let mut merapi = Command::new(env!("CARGO_BIN_EXE_merapi"));
+            merapi.arg("--mode=javac");
+            let actual = compile(merapi, "merapi");
+            assert!(expected.keys().eq(actual.keys()), "JDK {}", jdk.feature);
+            for (class, bytes) in &expected {
+                if actual[class] != *bytes {
+                    differences.push(format!("JDK {} {debug} {class}", jdk.feature));
+                }
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{differences:#?}");
+}
+
+#[test]
+fn lambdas_of_constructors_reach_the_outer_instance() {
+    same_classes("ConstructorLambdas");
+}
+
+#[test]
+fn serializable_lambdas_have_the_names_of_javac() {
+    same_classes("SerializableNames");
+    same_classes("GenericConstructor");
+    same_classes("ThrowingConstructor");
+    same_classes("CapturedTypeVariable");
+    same_classes("CapturedInAnonymous");
+}
+
+#[test]
+fn serializable_lambdas_are_named_after_the_final_numbers_of_classes() {
+    same_classes("RenumberedCaptures");
+}

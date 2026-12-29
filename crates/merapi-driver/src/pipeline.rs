@@ -3702,6 +3702,7 @@ fn attempt(
             .for_each(|units| {
                 merapi_check::lower_nest(&model, units, major_version, jdk, options.ecj.is_some())
             });
+        let renumbered = merapi_check::class_order::final_names(&model, &sources_db);
         let debug = debug_info(options);
         let dedupe = options.ecj.is_none() && !debug.lines && !debug.vars;
         nests
@@ -3717,6 +3718,7 @@ fn attempt(
                         jdk,
                         options.ecj.is_some(),
                         dedupe,
+                        renumbered.get(&unit.file),
                     ));
                 }
                 for (class, name, descriptor) in owned {
@@ -3823,7 +3825,6 @@ fn attempt(
             model.note_written(path);
             written
         };
-        let renumbered = merapi_check::class_order::final_names(&model, &sources_db);
         let separated = CodegenOptions {
             separate_names: true,
             ..opts

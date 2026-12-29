@@ -185,6 +185,41 @@ impl crate::attr::Attr<'_, '_> {
     }
 }
 
+pub fn renamed_text(text: &str, names: &Names) -> Option<String> {
+    if !text.contains('$') {
+        return None;
+    }
+    let known = |name: &str| names.get(&Symbol::intern(name));
+    if let Some(name) = known(text) {
+        return Some(name.as_str().to_string());
+    }
+    if !text.contains(';') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut at = 0;
+    while let Some(kind) = text.as_bytes().get(at) {
+        at += 1;
+        if !matches!(kind, b'L' | b'T' | b'.') {
+            continue;
+        }
+        let Some(length) = text[at..].find([';', '<', '.', ':']) else {
+            break;
+        };
+        let end = at + length;
+        if *kind == b'L'
+            && let Some(name) = known(&text[at..end])
+        {
+            out.push_str(&text[copied..at]);
+            out.push_str(name.as_str());
+            copied = end;
+        }
+        at = end;
+    }
+    (copied > 0).then(|| out + &text[copied..])
+}
+
 pub fn final_names(model: &Model, sources: &Sources) -> FxHashMap<FileId, Names> {
     let mut names = FxHashMap::default();
     let calls = std::mem::take(&mut *sources.resolved_calls.lock());

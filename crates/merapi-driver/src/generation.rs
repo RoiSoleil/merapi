@@ -1,7 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use merapi_check::class_order::Names;
+use merapi_check::class_order::{Names, renamed_text};
 use merapi_check::ir::ClassUnit;
 use merapi_check::messages as limits;
 use merapi_codegen::PLAIN_TEXT;
@@ -167,41 +167,6 @@ pub fn renamed(bytes: Vec<u8>, names: &Names) -> Vec<u8> {
     }
     out.extend_from_slice(&bytes[copied..]);
     out
-}
-
-fn renamed_text(text: &str, names: &Names) -> Option<String> {
-    if !text.contains('$') {
-        return None;
-    }
-    let known = |name: &str| names.get(&Symbol::intern(name));
-    if let Some(name) = known(text) {
-        return Some(name.as_str().to_string());
-    }
-    if !text.contains(';') {
-        return None;
-    }
-    let mut out = String::new();
-    let mut copied = 0;
-    let mut at = 0;
-    while let Some(kind) = text.as_bytes().get(at) {
-        at += 1;
-        if !matches!(kind, b'L' | b'T' | b'.') {
-            continue;
-        }
-        let Some(length) = text[at..].find([';', '<', '.', ':']) else {
-            break;
-        };
-        let end = at + length;
-        if *kind == b'L'
-            && let Some(name) = known(&text[at..end])
-        {
-            out.push_str(&text[copied..at]);
-            out.push_str(name.as_str());
-            copied = end;
-        }
-        at = end;
-    }
-    (copied > 0).then(|| out + &text[copied..])
 }
 
 #[cfg(test)]

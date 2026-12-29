@@ -132,6 +132,20 @@ struct Ctx<'c> {
     units: &'c [ClassUnit],
 }
 
+impl Ctx<'_> {
+    fn declared_type(&self, frame: u32, local: LocalId) -> Option<Type> {
+        let mut locals = self.units.iter().flat_map(|u| {
+            let methods = u.methods.iter().map(|m| (m.frame, &m.locals));
+            methods.chain(u.initializers.iter().map(|i| match i {
+                Initializer::Field { frame, locals, .. }
+                | Initializer::Block { frame, locals, .. } => (*frame, locals),
+            }))
+        });
+        let (_, locals) = locals.find(|(f, _)| *f == frame)?;
+        Some(locals.get(local.index())?.ty.clone())
+    }
+}
+
 struct Access {
     owner: usize,
     name: Symbol,
@@ -259,6 +273,7 @@ struct Alias {
 
 struct Rewriter<'a> {
     in_lambda: u32,
+    in_constructor_call: bool,
     lambda_locals: (u32, u32),
     lambda_extras: Vec<Vec<LocalId>>,
     alias_base: u32,
@@ -412,6 +427,8 @@ fn contains_lambda(e: &Expr) -> bool {
     found
 }
 
+const OUTER_FRAME: u32 = u32::MAX;
+
 impl Rewriter<'_> {
     fn outer_this(&mut self, ctx: &Ctx<'_>, target: ClassId, pos: TextSize) -> Expr {
         let mut cur = ctx.class;
@@ -421,7 +438,14 @@ impl Rewriter<'_> {
         let Some(first_outer) = self.outer[cur] else {
             return Expr::new(ExprKind::This, self.class_type(cur), pos);
         };
-        let mut base = match (ctx.outer_param, &self.outer_this[cur]) {
+        let mut outer_param = ctx.outer_param;
+        if self.lambdas_before_lower && self.in_lambda > 0 {
+            if outer_param.is_some() && self.in_constructor_call {
+                return self.outer_alias(ctx, target, pos);
+            }
+            outer_param = None;
+        }
+        let mut base = match (outer_param, &self.outer_this[cur]) {
             (Some(p), _) => Expr::new(ExprKind::Local(p), self.class_type(first_outer), pos),
             (None, Some(field)) => {
                 self.used[cur] = true;
@@ -527,6 +551,30 @@ impl Rewriter<'_> {
         Expr::new(ExprKind::Local(local), ty.clone(), pos)
     }
 
+    fn outer_alias(&mut self, ctx: &Ctx<'_>, target: ClassId, pos: TextSize) -> Expr {
+        let local = LocalId(target.index() as u32);
+        let found = self
+            .aliases
+            .iter()
+            .position(|a| a.frame == OUTER_FRAME && a.local == local);
+        let k = found.unwrap_or_else(|| {
+            let saved = std::mem::replace(&mut self.in_lambda, 0);
+            let proxy = self.outer_this(ctx, target, pos);
+            self.in_lambda = saved;
+            let name = self.model.class_name(target).as_str().replace('/', "$");
+            self.aliases.push(Alias {
+                frame: OUTER_FRAME,
+                local,
+                name: Symbol::intern(&format!("{name}$this")),
+                ty: Type::class(target),
+                proxy,
+            });
+            self.aliases.len() - 1
+        });
+        let id = LocalId(self.alias_base + k as u32);
+        Expr::new(ExprKind::Local(id), Type::class(target), pos)
+    }
+
     fn lambda_alias(
         &mut self,
         ctx: &Ctx<'_>,
@@ -544,11 +592,15 @@ impl Rewriter<'_> {
             let saved = std::mem::replace(&mut self.in_lambda, 0);
             let proxy = self.captured(ctx, frame, local, ty, pos);
             self.in_lambda = saved;
+            let declared = self
+                .lambdas_before_lower
+                .then(|| ctx.declared_type(frame, local))
+                .flatten();
             self.aliases.push(Alias {
                 frame,
                 local,
                 name,
-                ty: ty.clone(),
+                ty: declared.unwrap_or_else(|| ty.clone()),
                 proxy,
             });
             self.aliases.len() - 1
@@ -562,9 +614,14 @@ impl Rewriter<'_> {
             return Vec::new();
         };
         let vars = self.captured[d].clone();
+        let mut enclosing = Some(ctx.class);
+        while enclosing.is_some_and(|c| c != d) {
+            enclosing = enclosing.and_then(|c| self.outer[c]);
+        }
+        let direct = self.lambdas_before_lower && enclosing.is_some();
         vars.iter()
             .map(|v| {
-                if self.in_lambda > 0 && v.frame != ctx.frame {
+                if self.in_lambda > 0 && v.frame != ctx.frame && !direct {
                     self.lambda_alias(ctx, v.frame, v.local, v.var, &v.ty, pos)
                 } else {
                     self.captured(ctx, v.frame, v.local, &v.ty, pos)
@@ -2122,13 +2179,17 @@ impl Rewriter<'_> {
                 param_types,
                 ..
             } => {
+                let constructor_call = method.name.as_str() == "<init>";
+                let enclosing = self.in_constructor_call;
+                self.in_constructor_call |= constructor_call;
                 if let Some(r) = receiver {
                     self.expr(ctx, r);
                 }
                 for a in args.iter_mut() {
                     self.expr(ctx, a);
                 }
-                if method.name.as_str() == "<init>" {
+                self.in_constructor_call = enclosing;
+                if constructor_call {
                     let extra = self.captured_args(ctx, method.owner, e.pos);
                     if !extra.is_empty() {
                         let types: Vec<Type> = extra.iter().map(|x| x.ty.clone()).collect();
@@ -2697,6 +2758,7 @@ pub fn lower_nest(
         .collect();
     let mut rw = Rewriter {
         in_lambda: 0,
+        in_constructor_call: false,
         lambda_locals: (0, 0),
         lambda_extras: Vec::new(),
         alias_base: 0,
@@ -2822,7 +2884,7 @@ pub fn lower_nest(
                     ty: a.ty,
                     pos: decl_pos,
                     synthetic: true,
-                    is_final: a.local != LocalId(u32::MAX),
+                    is_final: a.frame != OUTER_FRAME && a.local != LocalId(u32::MAX),
                     constant: false,
                     kind: VarKind::Local,
                     annos: Vec::new(),
@@ -2874,7 +2936,7 @@ pub fn lower_nest(
                     ty: a.ty,
                     pos: m.pos,
                     synthetic: true,
-                    is_final: a.local != LocalId(u32::MAX),
+                    is_final: a.frame != OUTER_FRAME && a.local != LocalId(u32::MAX),
                     constant: false,
                     kind: VarKind::Local,
                     annos: Vec::new(),

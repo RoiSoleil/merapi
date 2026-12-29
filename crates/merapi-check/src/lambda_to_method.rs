@@ -1,3 +1,4 @@
+use crate::class_order::{Names, renamed_text};
 use merapi_model::{Flags, Type};
 use merapi_span::{Symbol, TextSize};
 use rustc_hash::FxHashMap;
@@ -19,6 +20,7 @@ struct OwnerInfo {
 struct Lowering<'t, 'a> {
     types: &'t Types<'a>,
     class: merapi_model::ClassId,
+    class_names: Option<&'t Names>,
     is_interface: bool,
     private_virtual: bool,
     names: FxHashMap<String, u32>,
@@ -36,12 +38,19 @@ struct Lowering<'t, 'a> {
     owned: Option<Vec<OwnedClass>>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Lowered {
+    FreeVar,
+    OuterThis,
+}
+
 struct Ctx<'v> {
     table: &'v mut Vec<LocalVar>,
     owner: OwnerInfo,
     pending_var: Option<Symbol>,
     field: Option<(Symbol, Symbol)>,
     proxies: Vec<(LocalId, Expr)>,
+    lowered: FxHashMap<LocalId, Lowered>,
     source_types: FxHashMap<LocalId, Type>,
 }
 
@@ -85,6 +94,28 @@ impl Ctx<'_> {
             .get(&local)
             .cloned()
             .unwrap_or_else(|| self.table[local.index()].ty.clone())
+    }
+
+    fn reads_parameter(&self, local: LocalId) -> bool {
+        let mut proxies = self.proxies.iter();
+        proxies.any(|(l, e)| *l == local && matches!(e.kind, ExprKind::Local(_)))
+    }
+
+    fn lowered(&self, local: LocalId) -> Option<Lowered> {
+        if let Some(&lowered) = self.lowered.get(&local) {
+            return Some(lowered);
+        }
+        let var = &self.table[local.index()];
+        let free = match var.kind {
+            VarKind::Param => !var.name.as_str().starts_with("this$"),
+            _ if self.proxies.iter().any(|(l, _)| *l == local) => var.is_final,
+            _ => return None,
+        };
+        var.synthetic.then_some(if free {
+            Lowered::FreeVar
+        } else {
+            Lowered::OuterThis
+        })
     }
 }
 
@@ -593,7 +624,10 @@ impl<'t, 'a> Lowering<'t, 'a> {
 
     fn lambda(&mut self, mut l: Lambda, pos: TextSize, cx: &mut Ctx<'_>) -> Expr {
         let caps = Captures::of(&l, self.prune_dead, self.model());
-        let captured = caps.locals;
+        let mut captured = caps.locals;
+        if !self.ecj && self.javac < LOWER_BEFORE_LAMBDAS_SINCE {
+            captured.sort_by_key(|&c| cx.lowered(c) == Some(Lowered::OuterThis));
+        }
         let this = caps.this;
         let post_order = self.javac < POST_ORDER_NAMES_BEFORE;
         let early_name =
@@ -609,6 +643,14 @@ impl<'t, 'a> Lowering<'t, 'a> {
             .collect();
         for &c in &captured {
             let mut v = cx.table[c.index()].clone();
+            if !self.ecj
+                && v.synthetic
+                && (v.kind == VarKind::Param || cx.reads_parameter(c))
+                && cx.lowered(c) == Some(Lowered::FreeVar)
+                && self.javac >= LOWER_BEFORE_LAMBDAS_SINCE
+            {
+                v.name = Symbol::intern(&format!("val${}", v.name));
+            }
             v.ty = v.ty.erasure(self.model());
             v.synthetic = false;
             v.annos = Vec::new();
@@ -702,12 +744,18 @@ impl<'t, 'a> Lowering<'t, 'a> {
             body.end = s.pos;
         }
         {
+            let lowered = captured
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &c)| Some((LocalId(i as u32), cx.lowered(c)?)))
+                .collect();
             let mut inner = Ctx {
                 table: &mut table,
                 owner: cx.owner.clone(),
                 pending_var: if post_order { None } else { cx.pending_var },
                 field: None,
                 proxies: Vec::new(),
+                lowered,
                 source_types,
             };
             let receiver = self.constant_receiver.as_ref();
@@ -912,8 +960,13 @@ impl<'t, 'a> Lowering<'t, 'a> {
             cx.owner.component.to_string()
         };
         if func.serializable {
+            let final_signature = |signature: &str| {
+                let renamed = self.class_names.and_then(|n| renamed_text(signature, n));
+                renamed.unwrap_or_else(|| signature.to_string())
+            };
             let mut disam = String::new();
-            disam.push_str(field.map_or(cx.owner.signature.as_str(), |(_, sig)| sig.as_str()));
+            let owner = field.map_or(cx.owner.signature.as_str(), |(_, sig)| sig.as_str());
+            disam.push_str(&final_signature(owner));
             disam.push(':');
             let model = self.model();
             let owner_flat = self
@@ -930,7 +983,11 @@ impl<'t, 'a> Lowering<'t, 'a> {
                     };
                     mt.find_descriptor_symbol(class).ok()
                 })
-                .map(|m| model.class_name(m.class).as_str().replace('/', "."))
+                .map(|m| {
+                    let name = model.class_name(m.class);
+                    let name = *self.class_names.and_then(|n| n.get(&name)).unwrap_or(&name);
+                    name.as_str().replace('/', ".")
+                })
                 .unwrap_or_default();
             disam.push_str(&owner_flat);
             disam.push(' ');
@@ -939,9 +996,20 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 disam.push('=');
             }
             for &c in captured.iter().filter(|c| self.receiver != Some(**c)) {
-                disam.push_str(&cx.source_type(c).signature(model));
+                let lowered = cx.lowered(c).filter(|_| !self.ecj);
+                if lowered == Some(Lowered::OuterThis) && self.javac < LOWER_BEFORE_LAMBDAS_SINCE {
+                    continue;
+                }
+                disam.push_str(&final_signature(&cx.source_type(c).signature(model)));
                 disam.push(' ');
-                disam.push_str(cx.table[c.index()].name.as_str());
+                let name = cx.table[c.index()].name.as_str();
+                if lowered == Some(Lowered::FreeVar)
+                    && self.javac >= LOWER_BEFORE_LAMBDAS_SINCE
+                    && !name.starts_with("val$")
+                {
+                    disam.push_str("val$");
+                }
+                disam.push_str(name);
                 disam.push(',');
             }
             let prefix = format!("lambda${component}${:x}$", java_hash(&disam) as u32);
@@ -959,6 +1027,20 @@ impl<'t, 'a> Lowering<'t, 'a> {
     }
 }
 
+fn declared_constructor(
+    types: &Types<'_>,
+    class: merapi_model::ClassId,
+    index: usize,
+) -> Option<String> {
+    let info = types.model.complete(class).ok()?;
+    let ctor = info
+        .methods
+        .iter()
+        .filter(|m| m.is_constructor() && !m.flags.contains(Flags::SYNTHETIC))
+        .nth(index)?;
+    Some(types.model.method_signature(ctor))
+}
+
 const LET_START_SINCE: u32 = 28;
 const POST_ORDER_NAMES_BEFORE: u32 = 24;
 const SYNTHETIC_LAMBDA_LOCALS_SINCE: u32 = 27;
@@ -973,6 +1055,7 @@ pub fn lambda_to_method(
     javac: u32,
     ecj: bool,
     dedupe: bool,
+    class_names: Option<&Names>,
 ) -> Vec<OwnedClass> {
     crate::types::clear_captures();
     if !unit_has_functional(unit) {
@@ -985,6 +1068,7 @@ pub fn lambda_to_method(
     let mut low = Lowering {
         types,
         class: unit.class,
+        class_names,
         is_interface,
         private_virtual: major_version >= RUNTIME_NEST_ACCESS_SINCE,
         names: FxHashMap::default(),
@@ -1018,10 +1102,10 @@ pub fn lambda_to_method(
         .then(|| {
             let info = types.model.complete(unit.class).ok()?;
             let ctor = info.methods.iter().rev().find(|m| m.is_constructor())?;
-            let params = ctor.params.iter().map(|p| p.signature(types.model));
-            Some(format!("({})V", params.collect::<String>()))
+            Some(types.model.method_signature(ctor))
         })
         .flatten();
+    let mut constructors = 0;
     for (_, is_init, i) in order {
         if is_init {
             let is_static = unit.initializers[i].is_static();
@@ -1080,6 +1164,7 @@ pub fn lambda_to_method(
                             },
                         )),
                         proxies: init_proxies.clone(),
+                        lowered: FxHashMap::default(),
                         source_types: FxHashMap::default(),
                     };
                     if unit.nest.local_name.is_some() && !ecj && javac < LOWER_BEFORE_LAMBDAS_SINCE
@@ -1098,6 +1183,7 @@ pub fn lambda_to_method(
                         pending_var: None,
                         field: None,
                         proxies: init_proxies,
+                        lowered: FxHashMap::default(),
                         source_types: FxHashMap::default(),
                     };
                     let anonymous = unit.nest.local_name.is_some_and(|n| n.as_str().is_empty());
@@ -1124,7 +1210,11 @@ pub fn lambda_to_method(
         } else {
             let m = &mut unit.methods[i];
             let ctor = matches!(m.kind, MethodKind::Constructor { .. });
-            let signature = m.signature.unwrap_or(m.descriptor).as_str().to_string();
+            let signature = (ctor && !ecj)
+                .then(|| declared_constructor(types, unit.class, constructors))
+                .flatten()
+                .unwrap_or_else(|| m.signature.unwrap_or(m.descriptor).as_str().to_string());
+            constructors += usize::from(ctor && !m.flags.contains(Flags::SYNTHETIC));
             let Some(body) = &mut m.body else {
                 continue;
             };
@@ -1147,6 +1237,7 @@ pub fn lambda_to_method(
                 pending_var: None,
                 field: None,
                 proxies,
+                lowered: FxHashMap::default(),
                 source_types: FxHashMap::default(),
             };
             for s in body.stmts.iter_mut() {
