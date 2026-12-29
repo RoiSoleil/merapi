@@ -1,0 +1,28 @@
+false
+----------
+1. ERROR in A.java (at line 9)
+	List<AtomicReference<?>> l2 = r2(AtomicReference.class);
+	                              ^^^^^^^^^^^^^^^^^^^^^^^^^
+Type mismatch: cannot convert from List<AtomicReference> to List<AtomicReference<?>>
+----------
+2. ERROR in A.java (at line 22)
+	Collections.sort(l); Collections.sort(s); cmp(l); cmp(s); cmp1(c);
+	                                          ^^^
+The method cmp(List<T>) in the type A is not applicable for the arguments (List<A.Cr<?>>)
+----------
+3. ERROR in A.java (at line 22)
+	Collections.sort(l); Collections.sort(s); cmp(l); cmp(s); cmp1(c);
+	                                                  ^^^
+The method cmp(List<T>) in the type A is not applicable for the arguments (List<A.Cs<?>>)
+----------
+4. ERROR in A.java (at line 23)
+	eval(foo); A.<Foo<?,?>>eval(foo); A3.<Cr<?>>cmp1(c); A3.<Cr<?>>cmp(l);
+	                                  ^^
+A3 cannot be resolved
+----------
+5. ERROR in A.java (at line 23)
+	eval(foo); A.<Foo<?,?>>eval(foo); A3.<Cr<?>>cmp1(c); A3.<Cr<?>>cmp(l);
+	                                                     ^^
+A3 cannot be resolved
+----------
+5 problems (5 errors)

@@ -2001,7 +2001,9 @@ impl Types<'_> {
             } else {
                 mt.params.len()
             };
-            if let Args::Actual(actuals) = args {
+            if let Args::Actual(actuals) = args
+                && !self.ecj
+            {
                 for (i, arg) in actuals.iter().enumerate() {
                     let ArgType::Standalone(found) = arg else {
                         continue;
@@ -3187,7 +3189,7 @@ impl Types<'_> {
                 if same && !matches!(found, Type::Void) {
                     return Ok(None);
                 }
-                let u = if same {
+                let u = if same || self.ecj && self.keeps_capture(found, formal) {
                     found.clone()
                 } else {
                     self.cvar_upper_bound(found)
@@ -4757,6 +4759,16 @@ impl Types<'_> {
             &mut note,
         );
         r.is_ok() && (self.ecj || !note.has_unchecked())
+    }
+
+    fn keeps_capture(&self, found: &Type, formal: &Type) -> bool {
+        let (Type::Captured(_), Type::Class(c)) = (found, formal) else {
+            return matches!(found, Type::Captured(_));
+        };
+        self.as_super(found, c.class).is_none_or(|t| {
+            let mut arguments = self.type_args(formal).iter().zip(self.type_args(&t));
+            !arguments.any(|pair| matches!(pair, (Type::Infer(_), Type::Wildcard(_))))
+        })
     }
 
     fn is_checked_subtype(&self, t: &Type, s: &Type) -> bool {

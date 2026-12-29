@@ -127,7 +127,8 @@ impl Types<'_> {
             && matches!(t, Type::Class(_))
             && let Some(tt) = self.capture_opt(t)
         {
-            self.is_subtype_visit(&tt, s, ics)
+            let reads = |ics: Ics| self.ecj && ics.iter().all(|ic| !ic.free(s));
+            self.is_subtype_visit(&tt, s, ics) || reads(ics) && self.is_subtype_visit(t, s, ics)
         } else {
             self.is_subtype_visit(t, s, ics)
         }
@@ -696,6 +697,13 @@ impl Types<'_> {
                 }
             }
             Type::Error => true,
+            Type::Captured(c)
+                if self.ecj
+                    && !ics.is_empty()
+                    && matches!(s, Type::Wildcard(w) if c.wildcard == **w) =>
+            {
+                true
+            }
             _ => {
                 if self.undet(s, ics).is_some() {
                     self.contained_by_in(s, t, ics)
