@@ -1,4 +1,5 @@
 pub mod ast;
+mod ecj_scan;
 mod grammar;
 pub mod lexer;
 pub mod literals;
@@ -166,16 +167,25 @@ pub fn parse(text: &str) -> Parse {
 }
 
 pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
-    let lexed = Lexed::with_templates_recycled(text, options.string_templates);
-    parse_lexed(lexed, options)
+    let mut lexed = Lexed::with_templates_recycled(text, options.string_templates);
+    if options.ecj && lexed.has_errors() {
+        lexed = Lexed::ecj(text, &[]);
+    }
+    let parse = parse_lexed(lexed, options);
+    let digit = messages::ILLEGAL_DIGIT_IN_BINARY_LITERAL;
+    if options.ecj && parse.errors.iter().any(|e| e.key == digit) {
+        return parse_lexed(Lexed::ecj(text, &[]), options);
+    }
+    parse
 }
 
 pub fn parse_repaired(text: &str, mut options: ParseOptions, repairs: &[Repair]) -> Parse {
     options.modified_locals = true;
-    parse_lexed(
-        Lexed::repaired(text, options.string_templates, repairs),
-        options,
-    )
+    let lexed = match options.ecj {
+        true => Lexed::ecj(text, repairs),
+        false => Lexed::repaired(text, options.string_templates, repairs),
+    };
+    parse_lexed(lexed, options)
 }
 
 fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
@@ -275,6 +285,23 @@ fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
         load,
         implicit_class,
     }
+}
+
+pub fn lexical(key: MessageKey) -> bool {
+    use messages::*;
+    [
+        UNCLOSED_STR_LIT,
+        UNCLOSED_CHAR_LIT,
+        UNCLOSED_COMMENT,
+        UNCLOSED_TEXT_BLOCK,
+        ILLEGAL_ESC_CHAR,
+        ILLEGAL_UNICODE_ESC,
+        MALFORMED_FP_LIT,
+        INVALID_HEX_NUMBER,
+        INVALID_BINARY_NUMBER,
+        ILLEGAL_UNDERSCORE,
+    ]
+    .contains(&key)
 }
 
 pub fn debug_tree(node: &SyntaxNode) -> String {

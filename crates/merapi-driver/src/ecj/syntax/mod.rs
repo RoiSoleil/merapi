@@ -38,7 +38,9 @@ pub fn repeated(d: &Diagnostic) -> bool {
 fn replaced(d: &Diagnostic) -> bool {
     d.severity == Severity::Error
         && !OWN_CHECKS.contains(&d.key)
-        && (d.key.ecj.starts_with("Syntax error") || d.key == messages::PREMATURE_EOF)
+        && (d.key.ecj.starts_with("Syntax error")
+            || d.key == messages::PREMATURE_EOF
+            || merapi_syntax::lexical(d.key))
 }
 
 fn directive(kind: SyntaxKind) -> bool {
@@ -239,6 +241,10 @@ fn diagnose(
             kinds: Vec::new(),
         });
     }
+    repairs.extend(found.dropped.iter().map(|&(start, end)| Repair {
+        place: RepairPlace::Over(start, end),
+        kinds: Vec::new(),
+    }));
     if options.module {
         let (root, _) = reparse(&[]);
         let directives = root.descendants().filter(|n| directive(n.kind()));

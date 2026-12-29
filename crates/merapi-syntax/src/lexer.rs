@@ -39,6 +39,24 @@ impl<'a> Lexed<'a> {
         Lexed::with_templates_impl(text, templates, true)
     }
 
+    #[cold]
+    pub fn ecj(text: &'a str, repairs: &[crate::Repair]) -> Lexed<'a> {
+        assert!(text.len() < u32::MAX as usize);
+        let translated = unicode::has_unicode_escape(text).then(|| unicode::translate(text));
+        let source = translated.as_ref().map_or(text, |t| &t.text);
+        let read = Lexer::with_tokens(source, false, false).run_ecj(text, translated.as_ref());
+        let mut lexed = Lexed {
+            text,
+            tokens: read.tokens,
+            end: text.len() as u32,
+            errors: read.errors,
+        };
+        if !repairs.is_empty() {
+            crate::repair::apply(&mut lexed, repairs);
+        }
+        lexed
+    }
+
     fn with_templates_impl(text: &'a str, templates: bool, recycle: bool) -> Lexed<'a> {
         assert!(text.len() < u32::MAX as usize);
         if unicode::has_unicode_escape(text) {
@@ -326,6 +344,66 @@ impl<'a> Lexer<'a> {
         }
         if let Some(frame) = self.frames.first().copied() {
             self.template_error(frame);
+        }
+        self.out
+    }
+
+    fn run_ecj(mut self, text: &str, translated: Option<&unicode::Translated>) -> RawLexed {
+        let raw_of = |pos: usize| translated.map_or(pos, |t| t.raw_offset(pos as u32) as usize);
+        let broken = translated.map_or(&[][..], |t| &t.errors);
+        let mut broken = broken
+            .iter()
+            .filter_map(|&(end, _)| text[..end as usize].rfind('\\'))
+            .peekable();
+        let mut raw = 0;
+        while raw < text.len() {
+            while broken.next_if(|&at| at < raw).is_some() {}
+            let known = self.out.errors.len();
+            self.contextual = EOF;
+            let mut kind = ERROR_TOKEN;
+            let mut end = raw;
+            if broken.peek() != Some(&raw) && self.pos < self.bytes.len() {
+                kind = self.token();
+                end = raw_of(self.pos).max(raw + 1);
+            }
+            let cut = broken.peek().copied().filter(|&at| raw <= at && at <= end);
+            let byte = |at: usize| text.as_bytes().get(at);
+            let suspect = match (kind, byte(raw + 1)) {
+                (INT_LITERAL | LONG_LITERAL, Some(b'b' | b'B')) => true,
+                (DOUBLE_LITERAL, Some(b'x' | b'X')) => matches!(byte(end), Some(b'l' | b'L')),
+                _ => false,
+            };
+            if self.out.errors.len() == known && cut.is_none() && !suspect {
+                self.out.tokens.push((raw as u32, kind, self.contextual));
+                raw = end;
+                continue;
+            }
+            let found = self.out.errors.drain(known..).next();
+            let mut error = None;
+            if let Some(scanned) = crate::ecj_scan::scan(text, raw) {
+                end = scanned.end;
+                match scanned.outcome {
+                    Ok(found) => kind = found,
+                    Err(fault) => {
+                        kind = ERROR_TOKEN;
+                        error = Some((fault.key, fault.start, end));
+                    }
+                }
+            } else if let Some(at) = cut {
+                end = at;
+            } else if let Some(found) = found {
+                error = Some((found.key, raw, end));
+            }
+            if let Some((key, start, end)) = error {
+                self.out.errors.push(LexError {
+                    range: TextRange::new((start as u32).into(), (end as u32).into()),
+                    key,
+                    args: Vec::new(),
+                });
+            }
+            self.out.tokens.push((raw as u32, kind, self.contextual));
+            raw = end;
+            self.pos = translated.map_or(raw, |t| t.decoded_offset(raw as u32) as usize);
         }
         self.out
     }

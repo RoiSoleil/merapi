@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
-use merapi_syntax::{Lexed, Repair, SyntaxKind as K, messages};
+use merapi_syntax::{LexError, Lexed, Repair, SyntaxKind as K, lexical};
 use rustc_hash::FxHashMap;
 
 use super::tables::{ACCEPT_ACTION, ERROR_ACTION, NUM_RULES, START_STATE, Tables, tables};
@@ -47,6 +47,7 @@ pub enum Goal {
 
 pub struct Source<'a> {
     pub text: &'a str,
+    faults: Vec<LexError>,
     raws: Vec<Raw>,
     comments: Vec<Comment>,
     newlines: Vec<u32>,
@@ -256,15 +257,11 @@ impl Raw {
 
 impl<'a> Source<'a> {
     pub fn new(text: &'a str, options: Options) -> Source<'a> {
-        Source::read(text, &Lexed::new(text), options)
+        Source::read(text, &Lexed::ecj(text, &[]), options)
     }
 
     pub fn repaired(&self, repairs: &[Repair]) -> Source<'a> {
-        Source::read(
-            self.text,
-            &Lexed::repaired(self.text, false, repairs),
-            self.options,
-        )
+        Source::read(self.text, &Lexed::ecj(self.text, repairs), self.options)
     }
 
     pub fn holds_more(&self, start: u32, end: u32) -> bool {
@@ -362,11 +359,12 @@ impl<'a> Source<'a> {
         let mut errors = lexed
             .errors()
             .iter()
-            .filter(|e| e.key != messages::ILLEGAL_CHAR && e.key != messages::ILLEGAL_DOT)
-            .map(|e| u32::from(e.range.start()))
+            .filter(|e| lexical(e.key))
+            .cloned()
             .collect::<Vec<_>>();
-        errors.sort();
-        let mut errors = errors.into_iter().peekable();
+        errors.sort_by_key(|e| e.range.start());
+        let starts = errors.iter().map(|e| u32::from(e.range.start()));
+        let mut starts = starts.peekable();
         let mut raws: Vec<Raw> = Vec::with_capacity(lexed.len());
         let mut comments: Vec<Comment> = Vec::new();
         for i in 0..lexed.len() {
@@ -374,7 +372,7 @@ impl<'a> Source<'a> {
             let range = lexed.text_range(i);
             let (start, end) = (range.start as u32, range.end as u32);
             let mut bad = false;
-            while let Some(at) = errors.next_if(|&at| at < end) {
+            while let Some(at) = starts.next_if(|&at| at < end) {
                 bad |= at >= start;
             }
             if kind.is_comment() {
@@ -447,8 +445,10 @@ impl<'a> Source<'a> {
         let newlines = newlines.filter(|(i, b)| {
             *b == b'\n' || *b == b'\r' && text.as_bytes().get(i + 1) != Some(&b'\n')
         });
+        drop(starts);
         Source {
             text,
+            faults: errors,
             raws,
             comments,
             newlines: newlines.map(|(i, _)| i as u32).collect(),
@@ -458,6 +458,15 @@ impl<'a> Source<'a> {
             work: Cell::new(0),
             nested: Cell::new(0),
         }
+    }
+
+    pub fn fault(&self, start: u32, end: u32) -> Option<&LexError> {
+        let next = self
+            .faults
+            .partition_point(|e| u32::from(e.range.start()) < start);
+        self.faults
+            .get(next)
+            .filter(|e| u32::from(e.range.start()) < end)
     }
 
     pub fn tick(&self, steps: u64) {

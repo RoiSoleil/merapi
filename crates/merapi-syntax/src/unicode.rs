@@ -81,6 +81,16 @@ impl Translated {
             r + (decoded - d)
         }
     }
+
+    pub(crate) fn decoded_offset(&self, raw: u32) -> u32 {
+        let idx = self.anchors.partition_point(|&(_, r)| r <= raw);
+        let end = match self.anchors.get(idx) {
+            Some(&(d, _)) => d,
+            None => self.text.len() as u32,
+        };
+        let (d, r) = idx.checked_sub(1).map_or((0, 0), |i| self.anchors[i]);
+        (d + (raw - r)).min(end)
+    }
 }
 
 pub(crate) fn has_unicode_escape(text: &str) -> bool {

@@ -60,7 +60,7 @@ struct Body {
 enum Outcome {
     Accepted,
     Syntax,
-    Lexical,
+    Lexical(Problem),
 }
 
 pub fn broken_at(src: &Source, start: u32, end: u32) -> Option<u32> {
@@ -116,7 +116,15 @@ fn pass(src: &Source, first: Token, start: u32, limit: u32, diet: bool) -> Pass 
             }
             modifiers.push(modifier(token));
             let Ok(next) = read else {
-                break Outcome::Lexical;
+                let Some(fault) = src.fault(scanner.start, scanner.end) else {
+                    break Outcome::Syntax;
+                };
+                break Outcome::Lexical(Problem {
+                    key: fault.key,
+                    args: Vec::new(),
+                    start: fault.range.start().into(),
+                    end: fault.range.end().into(),
+                });
             };
             token = next;
             if act < ACCEPT_ACTION {
@@ -196,6 +204,7 @@ pub struct Found {
     pub unclosed: Vec<u32>,
     bare: Vec<(u32, u32)>,
     pub failed: Vec<(u32, u32)>,
+    pub dropped: Vec<(u32, u32)>,
     pub problems: Vec<Problem>,
     pub edits: Vec<Edit>,
     pub ignored: Vec<(u32, u32)>,
@@ -234,7 +243,11 @@ impl Found {
     fn body(&mut self, src: &Source, body: &Body, max: usize) {
         let read = pass(src, t::TWIDDLE, body.start, body.end, false);
         match read.outcome {
-            Outcome::Accepted | Outcome::Lexical => {}
+            Outcome::Accepted => {}
+            Outcome::Lexical(problem) => {
+                self.dropped.push((body.start, body.end));
+                self.problems.push(problem);
+            }
             Outcome::Syntax => {
                 self.failed.push((body.start, body.end));
                 let region = Region {
@@ -255,6 +268,7 @@ pub fn unit(src: &Source, max: usize) -> Option<Found> {
         unclosed: Vec::new(),
         bare: Vec::new(),
         failed: Vec::new(),
+        dropped: Vec::new(),
         problems: Vec::new(),
         edits: Vec::new(),
         ignored: Vec::new(),
@@ -264,7 +278,10 @@ pub fn unit(src: &Source, max: usize) -> Option<Found> {
     let whole = pass(src, t::PLUS_PLUS, 0, src.end(), true);
     let bodies = match whole.outcome {
         Outcome::Accepted => whole.bodies,
-        Outcome::Lexical => recovered(src, max, false, &mut found),
+        Outcome::Lexical(problem) => {
+            found.problems.push(problem);
+            recovered(src, max, false, &mut found)
+        }
         Outcome::Syntax => recovered(src, max, true, &mut found),
     };
     found.bodies = bodies.iter().map(|b| (b.start, b.end)).collect();

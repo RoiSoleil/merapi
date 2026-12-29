@@ -37,6 +37,14 @@ pub fn trimmed(node: &SyntaxNode) -> TextRange {
     TextRange::new(first.text_range().start(), last.text_range().end())
 }
 
+fn ended(node: &SyntaxNode) -> bool {
+    let tokens = node
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token());
+    let last = tokens.filter(|t| !t.kind().is_trivia()).last();
+    last.is_some_and(|t| matches!(t.kind(), SEMICOLON | R_BRACE))
+}
+
 fn complete(node: &SyntaxNode, at: u32, kept: &mut Vec<(u32, u32)>) {
     for child in node.children() {
         let range = trimmed(&child);
@@ -44,7 +52,7 @@ fn complete(node: &SyntaxNode, at: u32, kept: &mut Vec<(u32, u32)>) {
         if start >= at {
             break;
         }
-        if statement(&child) && end <= at {
+        if statement(&child) && end <= at && ended(&child) {
             kept.push((start, end));
         } else if end > at {
             complete(&child, at, kept);
