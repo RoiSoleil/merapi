@@ -1,0 +1,33 @@
+false
+----------
+1. WARNING in X.java (at line 3)
+	i = 0;
+	^
+The parameter i should not be assigned
+----------
+2. ERROR in X.java (at line 4)
+	j = 0;
+	^
+The final local variable j cannot be assigned. It must be blank and not using a compound assignment
+----------
+3. WARNING in X.java (at line 5)
+	i++;
+	^
+The parameter i should not be assigned
+----------
+4. WARNING in X.java (at line 9)
+	Object used = 0, unused = 1, both = 2;
+	                 ^^^^^^
+The value of the local variable unused is not used
+----------
+5. WARNING in X.java (at line 15)
+	Runnable bad = new Runnable() {
+	         ^^^
+The value of the local variable bad is not used
+----------
+6. ERROR in X.java (at line 17)
+	System.out.println(unused + 1 + both);
+	                   ^^^^^^^^^^
+The operator + is undefined for the argument type(s) Object, int
+----------
+6 problems (2 errors, 4 warnings)

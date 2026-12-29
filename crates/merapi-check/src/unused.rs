@@ -83,6 +83,15 @@ impl UseIndex {
         UseIndex { sites, order }
     }
 
+    fn sites_of_local(&self, file: FileId, at: TextSize) -> impl Iterator<Item = TextSize> {
+        let sites = self.sites.get(&Used::Local(file, at));
+        let sites = sites
+            .into_iter()
+            .flatten()
+            .filter(move |&&(f, _)| f == file);
+        sites.map(|&(_, pos)| pos).filter(move |&pos| pos != at)
+    }
+
     fn used_outside(
         &self,
         what: Used,
@@ -1473,15 +1482,18 @@ impl Unused<'_> {
                 {
                     continue;
                 }
-                if self.index.used_outside(
-                    Used::Local(file, var.pos),
-                    file,
-                    TextRange::empty(var.pos),
-                    match parameter {
-                        true => &self.assigned,
-                        false => &self.writes,
-                    },
-                ) {
+                let ignored = match parameter {
+                    true => &self.assigned,
+                    false => &self.writes,
+                };
+                if self.index.sites_of_local(file, var.pos).any(|pos| {
+                    !ignored.contains(&(file, pos))
+                        && !root
+                            .token_at_offset(pos)
+                            .right_biased()
+                            .and_then(|token| token.parent())
+                            .is_some_and(|node| self.tainted.covers(file, &node))
+                }) {
                     continue;
                 }
                 self.out.push(

@@ -251,11 +251,7 @@ impl Analysis<'_> {
                 .is_some_and(|m| m.has(FINAL_KW)),
             _ => declares_lambda_parameter(&parameter),
         };
-        let pos = name.text_range().start();
-        if !is_parameter
-            || self.tainted.covers(self.file, name)
-            || self.tainted.covers_flow_at(self.sources, self.file, pos)
-        {
+        if !is_parameter || self.tainted.covers(self.file, name) {
             return;
         }
         let range = trimmed_range(&outer_parens(name));
