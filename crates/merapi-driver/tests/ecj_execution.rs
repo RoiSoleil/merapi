@@ -195,3 +195,8 @@ fn the_first_class_path_entry_wins_over_a_newer_source() {
         assert_eq!(shown, expected, "{mode} {entries:?}");
     }
 }
+
+#[test]
+fn explicit_type_arguments_compare_the_declared_signatures() {
+    runs("explicit_type_arguments", &["ecj"]);
+}

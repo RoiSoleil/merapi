@@ -192,14 +192,7 @@ In `javac` mode:
 - With JDK 21, `javac` omits some casts to an inferred type in a lambda, and Merapi writes them, as `javac` 27 does: a `Map<String, String>` which holds an `Integer` through a raw type gives a `ClassCastException` where the program of `javac` 21 goes on.
 - The type annotations on the parameters of the constructor of a local class that captures variables are not found by reflection: `getAnnotatedParameterTypes` gives `@Mark List` with `javac` and `List` with Merapi.
 
-In `ecj` mode, the anonymous classes have numbers in the order of the text, and ECJ can give others.
-
-In `ecj` mode, another method than ECJ, without an error, when the call has explicit type arguments:
-
-- `X.<Integer>m(1)` with `static void m(Number n)` and `static <A> void m(A a)`: Merapi calls the generic method, ECJ the other one.
-- `X.<String>k("b", "c")` with `static void k(String s, Object o)` and `static <T> void k(T t, T u)`: the same.
-- `X.<String, String>z("", "")` with `static <A, B> void z(A a, B b)` and `static void z(Object a, String b)`: the same.
-- `t.<String>m("b")` with `T extends I & J`, `void m(String s)` in `I` and `<U> void m(U u)` in `J`, is refused as ambiguous.
+In `ecj` mode, the anonymous classes have numbers in the order of the text, and ECJ can give others: it gives none to the classes in dead code, so `getClass().getName()` can differ. This belongs to the bytecode of ECJ (1.1.0).
 
 In `ecj` mode, annotation processors:
 
