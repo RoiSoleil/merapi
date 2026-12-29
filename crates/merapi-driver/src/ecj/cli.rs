@@ -243,6 +243,15 @@ impl Config {
         self.settings.get(key).map_or("", String::as_str)
     }
 
+    pub fn preview_not_allowed(&self, source: u32) -> Option<merapi_diag::Diagnostic> {
+        let key = "org.eclipse.jdt.core.compiler.problem.enablePreviewFeatures";
+        (self.get(key) == super::ENABLED && source != LATEST).then(|| {
+            merapi_diag::Diagnostic::error(merapi_check::messages::ECJ_PREVIEW_NOT_ALLOWED)
+                .arg(source.to_string())
+                .arg(LATEST.to_string())
+        })
+    }
+
     pub fn enabled(&self, key: &str) -> bool {
         !matches!(self.get(key), "" | super::IGNORE)
     }

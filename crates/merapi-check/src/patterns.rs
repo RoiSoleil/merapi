@@ -1226,6 +1226,35 @@ impl<'a, 'c> Attr<'a, 'c> {
         true
     }
 
+    fn ecj_instanceof_not_reifiable(&mut self, node: &SyntaxNode, test: &Type) {
+        let mut leaf = test;
+        let mut dimensions = String::new();
+        while let Type::Array(element) = leaf {
+            leaf = element;
+            dimensions += "[]";
+        }
+        let erased = self.types().erasure(leaf);
+        let count = erased
+            .class_id()
+            .map_or(0, |c| self.types().type_params(c).len());
+        let mut form = self.display(&erased);
+        if count > 0 {
+            form += &format!("<{}>", vec!["?"; count].join(","));
+        }
+        let key = match leaf {
+            Type::TypeVar(_) => messages::ECJ_INSTANCEOF_TYPE_PARAMETER,
+            _ => messages::ECJ_INSTANCEOF_PARAMETERIZED,
+        };
+        let whole = crate::unused::trimmed_range(node);
+        let named = node.children().filter_map(ast::Type::cast).last();
+        let end = named.map_or(whole.end(), |ty| {
+            crate::ecj_analyses::type_name_range(ty.syntax()).end()
+        });
+        let range = merapi_span::TextRange::new(whole.start(), end);
+        let args = [self.display(test), form + &dimensions];
+        self.error(key, Span::new(self.cx.file, range), &args);
+    }
+
     pub(crate) fn reifiable_instanceof(
         &mut self,
         node: &SyntaxNode,
@@ -1238,7 +1267,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         }
         if self.cx.sources.options.ecj.active {
-            self.instanceof_feature(node, feature);
+            self.ecj_instanceof_not_reifiable(node, test);
             return Some(false);
         }
         if self.cx.reifiable_reported.get() {

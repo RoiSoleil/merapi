@@ -1,0 +1,18 @@
+true
+----------
+1. WARNING in A.java (at line 2)
+	yield a;
+	^^^^^
+'yield' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 1.8
+----------
+2. WARNING in A.java (at line 3)
+	record b;
+	^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 1.8
+----------
+3. WARNING in A.java (at line 5)
+	class record { }
+	      ^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 1.8
+----------
+3 problems (3 warnings)

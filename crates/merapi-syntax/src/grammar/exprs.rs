@@ -700,7 +700,7 @@ fn literal(p: &mut Parser<'_>, negated: bool) -> CompletedMarker {
                     p.push_error_force(r, key);
                 }
                 IntLiteralError::TooLarge | IntLiteralError::Malformed => {
-                    let shown = if negated {
+                    let shown = if negated && !p.ecj {
                         format!("-{}", text)
                     } else {
                         text.to_string()

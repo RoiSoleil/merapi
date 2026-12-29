@@ -37,6 +37,14 @@ fn exception_site(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
     })
 }
 
+pub fn literal_out_of_range(d: &mut Diagnostic, tree: Option<&rowan::GreenNode>) {
+    if d.key == merapi_syntax::messages::INT_NUMBER_TOO_LARGE
+        && let (Some(label), Some(tree)) = (&mut d.primary, tree)
+    {
+        label.span.range = parenthesized(&SyntaxNode::new_root(tree.clone()), label.span.range);
+    }
+}
+
 pub fn repeated_modifier(d: &mut Diagnostic, tree: Option<&rowan::GreenNode>) {
     if d.key != merapi_syntax::messages::REPEATED_MODIFIER {
         return;

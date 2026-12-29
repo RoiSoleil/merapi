@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in A.java (at line 0)
+	class A {
+	^
+Preview features enabled at an invalid source release level 21, preview can be enabled only at source level 27
+----------
+1 problem (1 error)

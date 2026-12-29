@@ -283,6 +283,36 @@ impl Scan {
         self.out.push(Diagnostic::error(key).at(at));
     }
 
+    #[cold]
+    fn unsupported(&mut self, f: Feature, node: &SyntaxNode, range: TextRange) {
+        let at = |range| Span::new(self.file, range);
+        let whole = crate::unused::trimmed_range(node);
+        let (name, range) = match f {
+            Feature::TextBlocks => ("Text Blocks", range),
+            Feature::PatternMatchingInstanceof => ("Type Patterns", whole),
+            Feature::RecordPatterns => ("Record Pattern", whole),
+            Feature::PatternSwitch => ("Pattern Matching in Switch", whole),
+            _ => {
+                let d = self.lang.check(f, at(TextRange::empty(range.start())));
+                return self.out.extend(d);
+            }
+        };
+        self.out.push(
+            Diagnostic::error(messages::JAVA_FEATURE_NOT_SUPPORTED)
+                .arg(name)
+                .arg(f.min_source().to_string())
+                .arg(self.source.to_string())
+                .at(at(range)),
+        );
+    }
+
+    fn report_in(&mut self, f: Feature, node: &SyntaxNode, range: TextRange) {
+        if self.lang.ecj && !f.allowed_in(self.source) {
+            return self.unsupported(f, node, range);
+        }
+        self.report(f, range.start());
+    }
+
     fn warn_record(&mut self, pos: TextSize) {
         if !Feature::Records.allowed_in(self.source) {
             let at = Span::new(self.file, TextRange::empty(pos));
@@ -298,7 +328,10 @@ impl Scan {
     fn token(&mut self, t: &SyntaxToken) {
         match t.kind() {
             TEXT_BLOCK if t.parent().is_none_or(|p| p.kind() != STRING_TEMPLATE) => {
-                self.report(Feature::TextBlocks, t.text_range().start())
+                match t.parent() {
+                    Some(parent) => self.report_in(Feature::TextBlocks, &parent, t.text_range()),
+                    None => self.report(Feature::TextBlocks, t.text_range().start()),
+                }
             }
             UNDERSCORE if self.lang.ecj => self.ecj_underscore(t),
             UNDERSCORE => self.underscore(t),
@@ -330,8 +363,7 @@ impl Scan {
     }
 
     fn ecj_underscore(&mut self, t: &SyntaxToken) {
-        let start = t.text_range().start();
-        let at = Span::new(self.file, TextRange::empty(start));
+        let at = Span::new(self.file, t.text_range());
         let Some(parent) = t.parent() else {
             return;
         };
@@ -1002,10 +1034,7 @@ impl Scan {
                 if n.parent().is_some_and(|p| p.kind() == INSTANCEOF_EXPR)
                     && let Some(name) = ast::TypePattern::cast(n.clone()).and_then(|p| p.name())
                 {
-                    self.report(
-                        Feature::PatternMatchingInstanceof,
-                        name.text_range().start(),
-                    );
+                    self.report_in(Feature::PatternMatchingInstanceof, n, name.text_range());
                 }
             }
             TYPE_PATTERN
@@ -1046,7 +1075,7 @@ impl Scan {
                 if let Some(t) = paren
                     && !self.allows(Feature::RecordPatterns)
                 {
-                    self.report(Feature::RecordPatterns, t.text_range().start());
+                    self.report_in(Feature::RecordPatterns, n, t.text_range());
                 }
                 if self.lang.ecj {
                     return;
@@ -1120,7 +1149,11 @@ impl Scan {
                         });
                 }
             }
-            CASE_PATTERN => self.report(Feature::PatternSwitch, first_token_pos(n)),
+            CASE_PATTERN => self.report_in(
+                Feature::PatternSwitch,
+                n,
+                TextRange::empty(first_token_pos(n)),
+            ),
             STRING_TEMPLATE => {
                 if let Some(t) = ast::StringTemplate::cast(n.clone())
                     .and_then(|t| t.fragment_tokens().into_iter().next())

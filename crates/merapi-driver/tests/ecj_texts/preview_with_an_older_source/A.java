@@ -1,0 +1,3 @@
+class A {
+	Zork z;
+}

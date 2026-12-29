@@ -532,9 +532,13 @@ impl EcjReport {
         merapi_check::ecj_spans::restricted_type_name(&mut d, self.config.compliance_level(), tree);
         merapi_check::ecj_spans::module_reference(&mut d, tree);
         merapi_check::ecj_spans::repeated_modifier(&mut d, tree);
+        merapi_check::ecj_spans::literal_out_of_range(&mut d, tree);
         if d.key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED
             && let Some(label) = &d.primary
         {
+            if let Some(version) = d.args.get_mut(1).filter(|v| *v == "8") {
+                *version = "1.8".to_string();
+            }
             let id = (
                 label.span.file,
                 label.span.range.start(),

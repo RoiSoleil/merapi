@@ -3497,6 +3497,30 @@ pub const SUPER_FIELD_ASSIGN_IN_EARLY_CONTEXT: MessageKey = MessageKey {
     raw: "compiler.err.cant.ref.before.ctor.called: {0}",
 };
 
+pub const ECJ_PREVIEW_NOT_ALLOWED: MessageKey = ecj_only(
+    "M3072",
+    "Preview features enabled at an invalid source release level {0}, preview can be enabled only at source level {1}",
+);
+
+pub const ECJ_INSTANCEOF_PARAMETERIZED: MessageKey = ecj_only(
+    "M3073",
+    "Cannot perform instanceof check against parameterized type {0}. Use the form {1} instead since further generic type information will be erased at runtime",
+);
+pub const ECJ_INSTANCEOF_TYPE_PARAMETER: MessageKey = ecj_only(
+    "M3074",
+    "Cannot perform instanceof check against type parameter {0}. Use its erasure {1} instead since further generic type information will be erased at runtime",
+);
+
+const fn ecj_only(code: &'static str, text: &'static str) -> MessageKey {
+    MessageKey {
+        code,
+        merapi: text,
+        javac: text,
+        ecj: text,
+        raw: "",
+    }
+}
+
 pub const JAVA_FEATURE_NOT_SUPPORTED: MessageKey = MessageKey {
     code: "M3036",
     merapi: "{0} is not supported in -source {2} (use -source {1} or higher to enable {0})",

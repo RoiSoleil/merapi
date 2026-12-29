@@ -1205,6 +1205,16 @@ fn attempt(
         options.flags.iter().any(|f| f == "--enable-preview"),
     );
     lang.ecj = options.ecj.is_some();
+    if let Some(d) = options
+        .ecj
+        .as_ref()
+        .and_then(|config| config.preview_not_allowed(source_level))
+        && let Some(&first) = files.first()
+    {
+        let start = merapi_span::TextRange::new(0.into(), 1.into());
+        reporter.emit(&[d.at(merapi_span::Span::new(first, start))]);
+        return reporter.finish();
+    }
     let mut parsed_cache: FxHashMap<FileId, (ParsedFile, Vec<Diagnostic>)> = FxHashMap::default();
     let implicit = jdk < 23 && !options.processing_requested() && !options.proc_mode_is("none");
     let requested = options.processing_enabled() || !options.plugins.is_empty() || implicit;

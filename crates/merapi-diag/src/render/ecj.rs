@@ -29,6 +29,8 @@ pub(crate) fn unplaced(severity: Severity, message: &str, index: usize) -> Strin
     format!("{index}. {}: {message}\n", severity_word(severity))
 }
 
+const BEFORE_PARSING: &str = "M3072";
+
 pub(crate) fn render(
     diagnostic: &Diagnostic,
     message: &str,
@@ -53,7 +55,10 @@ pub(crate) fn render(
         index,
         severity_word(diagnostic.severity),
         shown_path(file.path()),
-        line_index + 1
+        match diagnostic.key.code {
+            BEFORE_PARSING => 0,
+            _ => line_index + 1,
+        }
     );
     let text = file.text();
     let first_line = file.line_range(line_index);
