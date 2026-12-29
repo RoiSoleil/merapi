@@ -1,0 +1,5 @@
+java.lang.MatchException: java.lang.ArithmeticException: / by zero
+initializer: java.lang.MatchException: java.lang.ArithmeticException: / by zero
+true true 1
+no exception
+java.lang.MatchException: java.lang.ArithmeticException: / by zero

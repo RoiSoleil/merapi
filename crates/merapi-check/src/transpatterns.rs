@@ -1897,8 +1897,72 @@ pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16, javac
             tp.expr(value);
         }
         last_pos = tp.last_pos;
+        let trapped = tp.deconstructors && types.syms.ecj;
         unit.label_classes.append(&mut tp.dropped);
+        if trapped && !method {
+            trap_field_accessors(&mut unit.initializers[i], last_pos);
+        }
     }
+}
+
+fn trap_field_accessors(init: &mut Initializer, catch_pos: TextSize) {
+    let Initializer::Field {
+        is_static,
+        field,
+        value,
+        pos,
+        start,
+        locals,
+        frame,
+    } = init
+    else {
+        return;
+    };
+    let ty = value.ty.clone();
+    let value = std::mem::replace(value, Expr::error(*pos));
+    let kind = match *is_static {
+        true => ExprKind::StaticField {
+            field: *field,
+            named: true,
+            simple: true,
+        },
+        false => ExprKind::Field {
+            receiver: Box::new(Expr::new(ExprKind::This, Type::class(field.owner), *pos)),
+            field: *field,
+            named: true,
+            inline: None,
+        },
+    };
+    let assign = Expr::new(
+        ExprKind::Assign {
+            target: Box::new(Expr::new(kind, ty.clone(), *pos)),
+            value: Box::new(value),
+        },
+        ty,
+        *pos,
+    );
+    let store = Stmt {
+        kind: StmtKind::Expr(assign),
+        pos: *start,
+    };
+    let body = Block {
+        stmts: vec![store],
+        end: Block::NO_END,
+    };
+    let trap = Stmt {
+        kind: StmtKind::PatternCatch { body, scoped: true },
+        pos: catch_pos,
+    };
+    *init = Initializer::Block {
+        is_static: *is_static,
+        locals: std::mem::take(locals),
+        body: Block {
+            stmts: vec![trap],
+            end: Block::NO_END,
+        },
+        pos: *pos,
+        frame: *frame,
+    };
 }
 
 fn fixup_continue(stmts: &mut [Stmt], target: TargetId, index: LocalId, value: i32, pos: TextSize) {

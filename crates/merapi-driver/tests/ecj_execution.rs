@@ -106,3 +106,8 @@ fn early_lambdas_read_constants_of_the_outer_instance() {
 fn null_receivers_have_the_message_of_ecj() {
     runs("null_receivers", &["ecj"]);
 }
+
+#[test]
+fn accessors_that_fail_in_field_initializers_give_match_exceptions() {
+    runs("record_accessors", &["ecj"]);
+}
