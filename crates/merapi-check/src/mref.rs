@@ -1510,11 +1510,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if cands.is_empty() && hidden.is_some_and(|h| h.flags.contains(Flags::PRIVATE)) {
             out.private = self.private_member_named(class, name);
         } else if cands.is_empty() {
-            let bounds = match site {
-                Type::TypeVar(v) => self.flat_bounds(*v, 0),
-                Type::Intersection(i) => i.explicit_components().to_vec(),
-                _ => Vec::new(),
-            };
+            let bounds = self.flat_bounds(site, 0);
             for (i, b) in bounds.iter().enumerate() {
                 let Some(c) = self.types().erasure(b).class_id() else {
                     continue;
@@ -3933,14 +3929,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn flat_bounds(&self, v: merapi_model::TypeVarId, depth: usize) -> Vec<Type> {
+    fn flat_bounds(&self, t: &Type, depth: usize) -> Vec<Type> {
+        let bounds = match t {
+            Type::TypeVar(v) => self.types().type_var_bounds(*v),
+            Type::Captured(c) => vec![c.upper().clone()],
+            Type::Intersection(i) => i.explicit_components().to_vec(),
+            _ => return Vec::new(),
+        };
         let mut out = Vec::new();
-        for b in self.types().type_var_bounds(v) {
-            match b {
-                Type::TypeVar(inner) if depth < 32 => {
-                    out.extend(self.flat_bounds(inner, depth + 1))
-                }
-                other => out.push(other),
+        for b in bounds {
+            if depth < 32 && bounded_site(&b) {
+                out.extend(self.flat_bounds(&b, depth + 1));
+            } else {
+                out.push(b);
             }
         }
         out
@@ -5217,11 +5218,7 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
         let mut ids = model.methods_named(class, &name).unwrap_or_default();
         ids.retain(member);
         if ids.is_empty() {
-            let bounds = match site {
-                Type::TypeVar(v) => self.env.flat_bounds(*v, 0),
-                Type::Intersection(i) => i.explicit_components().to_vec(),
-                _ => Vec::new(),
-            };
+            let bounds = self.env.flat_bounds(site, 0);
             for b in &bounds {
                 if let Some(c) = self.env.site_class(b) {
                     let found = model.methods_named(c, &name).unwrap_or_default();
