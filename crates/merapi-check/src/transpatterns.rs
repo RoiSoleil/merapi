@@ -1535,14 +1535,14 @@ impl<'a, 't> Tp<'a, 't> {
         decls
     }
 
-    fn case_nesting(&self, c: &WCase) -> Option<(LocalId, Type, bool)> {
+    fn case_nesting(&self, c: &WCase) -> Option<(Option<LocalId>, Type, bool)> {
         if c.labels.len() != 1 || c.nested.is_some() {
             return None;
         }
         let (WLabel::Pat(p, Some(g)), _) = &c.labels[0] else {
             return None;
         };
-        let PatternKind::Binding(Some(b)) = p.kind else {
+        let PatternKind::Binding(b) = p.kind else {
             return None;
         };
         let first = match &**g {
@@ -1580,7 +1580,7 @@ impl<'a, 't> Tp<'a, 't> {
     fn process_cases(&mut self, input: Vec<WCase>, outer: TargetId) -> Vec<WCase> {
         let mut result: Vec<WCase> = Vec::new();
         let mut acc: Vec<WCase> = Vec::new();
-        let mut common: Option<(LocalId, Type)> = None;
+        let mut common: Option<(Option<LocalId>, Type)> = None;
         let mut previous_nullable = false;
         let mut previous_completes = false;
         for c in input {
@@ -1590,12 +1590,13 @@ impl<'a, 't> Tp<'a, 't> {
             let joins = match (&common, &info) {
                 (Some((cb, ct)), Some((b, t, _))) => {
                     same_symbol(ct, t)
+                        && cb.is_some() == b.is_some()
                         && !previous_nullable
                         && !nullable
                         && !previous_completes
                         && !completes
                         && acc.first().and_then(Self::nested_value).is_some_and(|a| {
-                            Self::nested_value(&c).is_some_and(|v| same_value(a, v, *cb, *b))
+                            Self::nested_value(&c).is_some_and(|v| same_value(a, v, cb.zip(*b)))
                         })
                 }
                 _ => false,
@@ -1635,7 +1636,7 @@ impl<'a, 't> Tp<'a, 't> {
     fn resolve_acc(
         &mut self,
         acc: Vec<WCase>,
-        common: Option<(LocalId, Type)>,
+        common: Option<(Option<LocalId>, Type)>,
         outer: TargetId,
     ) -> Vec<WCase> {
         let Some((cb, _)) = common.filter(|_| acc.len() > 1) else {
@@ -1652,9 +1653,12 @@ impl<'a, 't> Tp<'a, 't> {
             let Some((b, _, _)) = self.case_nesting(&a) else {
                 continue;
             };
-            replace_local_stmts(&mut a.stmts, b, cb);
-            if let Some(g) = &mut a.guard {
-                replace_local(g, b, cb);
+            let renamed = b.zip(cb);
+            if let Some((b, cb)) = renamed {
+                replace_local_stmts(&mut a.stmts, b, cb);
+                if let Some(g) = &mut a.guard {
+                    replace_local(g, b, cb);
+                }
             }
             let (WLabel::Pat(p, Some(g)), lpos) = a.labels.remove(0) else {
                 continue;
@@ -1674,10 +1678,12 @@ impl<'a, 't> Tp<'a, 't> {
             else {
                 continue;
             };
-            replace_local(&mut value, b, cb);
             let mut rest = rest;
-            if let Some(r) = &mut rest {
-                replace_guard(r, b, cb);
+            if let Some((b, cb)) = renamed {
+                replace_local(&mut value, b, cb);
+                if let Some(r) = &mut rest {
+                    replace_guard(r, b, cb);
+                }
             }
             if selector.is_none() {
                 selector = Some(*value);
@@ -2068,12 +2074,12 @@ fn fixup_continue(stmts: &mut [Stmt], target: TargetId, index: LocalId, value: i
     }
 }
 
-fn same_value(a: &Expr, b: &Expr, ab: LocalId, bb: LocalId) -> bool {
+fn same_value(a: &Expr, b: &Expr, renamed: Option<(LocalId, LocalId)>) -> bool {
     match (&a.kind, &b.kind) {
-        (ExprKind::Local(x), ExprKind::Local(y)) => x == y || (*x == ab && *y == bb),
-        (ExprKind::Guarded(x), ExprKind::Guarded(y)) => same_value(x, y, ab, bb),
+        (ExprKind::Local(x), ExprKind::Local(y)) => x == y || renamed == Some((*x, *y)),
+        (ExprKind::Guarded(x), ExprKind::Guarded(y)) => same_value(x, y, renamed),
         (ExprKind::CheckCast(x), ExprKind::CheckCast(y)) => {
-            a.ty == b.ty && same_value(x, y, ab, bb)
+            a.ty == b.ty && same_value(x, y, renamed)
         }
         (
             ExprKind::Invoke {
@@ -2088,7 +2094,7 @@ fn same_value(a: &Expr, b: &Expr, ab: LocalId, bb: LocalId) -> bool {
                 args: ay,
                 ..
             },
-        ) => mx == my && ax.is_empty() && ay.is_empty() && same_value(rx, ry, ab, bb),
+        ) => mx == my && ax.is_empty() && ay.is_empty() && same_value(rx, ry, renamed),
         _ => false,
     }
 }

@@ -509,6 +509,7 @@ basic/underscore-label-release8
 basic/underscore-variable-release8
 basic/uninferred-var-argument
 basic/unnamed-patterns-in-expressions
+basic/unnamed-record-patterns-grouped
 basic/unnamed-vars
 basic/var-locals
 basic/var-projection
