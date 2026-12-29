@@ -255,6 +255,11 @@ pub fn javac_args(config: &Config, merapi_flags: &[String]) -> Vec<String> {
             config.limit_modules.join(","),
         ]);
     }
+    if let Some(version) = &config.module_version
+        && config.process_annotations
+    {
+        out.extend(["--module-version".to_string(), version.clone()]);
+    }
     for (module, path) in &config.patch_modules {
         out.extend(["--patch-module".to_string(), format!("{module}={path}")]);
     }

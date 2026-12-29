@@ -41,6 +41,20 @@ const VALUE_OPTIONS: &[&str] = &[
     "-properties",
     "-annotationpath",
 ];
+const LONG_VALUE_OPTIONS: &[&str] = &[
+    "--add-exports",
+    "--add-modules",
+    "--add-reads",
+    "--limit-modules",
+    "--module-path",
+    "--module-source-path",
+    "--module-version",
+    "--patch-module",
+    "--processor-module-path",
+    "--release",
+    "--system",
+    "--upgrade-module-path",
+];
 pub const ENCODING: &str = "org.eclipse.jdt.core.encoding";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -699,6 +713,24 @@ pub fn path_entries(path: &str) -> Vec<String> {
         .collect()
 }
 
+fn check_module_version(version: &str) -> Result<(), String> {
+    if version.is_empty() {
+        return Err("Empty version string".to_string());
+    }
+    if !version.starts_with(|c: char| c.is_ascii_digit()) {
+        return Err(format!(
+            "{version}: Version string does not start with a number"
+        ));
+    }
+    let empty = version.split_once(['-', '+']).is_some_and(|(_, rest)| {
+        rest.is_empty() || rest.split_once('+').is_some_and(|(_, end)| end.is_empty())
+    });
+    match empty {
+        true => Err(format!("{version}: Empty pre-release")),
+        false => Ok(()),
+    }
+}
+
 fn optional_folders(folders: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for folder in std::env::split_paths(folders).filter(|f| !f.as_os_str().is_empty()) {
@@ -840,7 +872,7 @@ fn configure_with(
     args: Vec<String>,
     class_path_property: Option<String>,
 ) -> Result<Config, String> {
-    let args = expand(args)?;
+    let mut args = expand(args)?;
     let mut config = Config::new();
     let mut did_specify_compliance = false;
     let mut did_specify_source = false;
@@ -865,6 +897,12 @@ fn configure_with(
                 "configure.unexpectedCustomEncoding",
                 &[previous, encoding],
             ));
+        }
+        if let Some((option, value)) = args[index].split_once('=')
+            && LONG_VALUE_OPTIONS.contains(&option)
+        {
+            let split = [option.to_string(), value.to_string()];
+            args.splice(index..=index, split);
         }
         let mut arg = args[index].clone();
         let value = |index: &mut usize| -> Option<String> {
@@ -1101,7 +1139,11 @@ fn configure_with(
                     .patch_modules
                     .push((module, parts[1].trim().to_string()));
             }
-            "--module-version" => config.module_version = Some(next(&mut index, "")?),
+            "--module-version" => {
+                let version = next(&mut index, "")?;
+                check_module_version(&version)?;
+                config.module_version = Some(version);
+            }
             "-sourcepath" => {
                 if config.sourcepath.is_some() {
                     let mut message = arg.clone();

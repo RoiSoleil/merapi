@@ -7279,7 +7279,8 @@ fn ecj_upgrade_module_path_is_unrecognized_like_ecj() {
         let text = decode(&output.stderr) + &decode(&output.stdout);
         assert_eq!(exit_code(&output.status), Some(255), "{text}");
         assert!(
-            text.contains(&format!("Unrecognized option : {upgrade}")),
+            text.lines()
+                .any(|line| line == "Unrecognized option : --upgrade-module-path"),
             "{text}"
         );
         assert!(!work.path().join("out/Plain.class").exists(), "{text}");

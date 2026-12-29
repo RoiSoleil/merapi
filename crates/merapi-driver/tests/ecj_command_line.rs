@@ -508,3 +508,30 @@ fn logs_match_ecj() {
     let option = "\t\t<option key=\"org.eclipse.jdt.core.compiler.taskTags\" value=\"TODO\"/>\n";
     assert!(log.contains(option), "{log}");
 }
+
+#[test]
+fn long_options_take_their_value_after_an_equals_sign_like_ecj() {
+    let Some(work) = Work::new() else {
+        return;
+    };
+    work.write("module-info.java", "module m { }");
+    for (args, versioned) in [("", true), ("-proc:none", false)] {
+        let args = format!("{args} -d out --release=21 --module-version=4.5-x module-info.java");
+        assert_eq!(work.ecj(&args), (String::new(), String::new()));
+        let bytes = fs::read(work.dir.path().join("out/module-info.class")).unwrap();
+        assert_eq!(bytes[7], 65);
+        assert_eq!(bytes.windows(5).any(|w| w == b"4.5-x"), versioned);
+    }
+    let (_, errors) = work.ecj("-proc:none -d out --enable-preview=x module-info.java");
+    assert_eq!(errors, "Unrecognized option : --enable-preview=x\n");
+    for (version, reason) in [
+        ("a", "Version string does not start with a number"),
+        ("1-", "Empty pre-release"),
+        ("1+", "Empty pre-release"),
+        ("1-a+", "Empty pre-release"),
+    ] {
+        let args = format!("-21 -proc:none -d out --module-version {version} module-info.java");
+        let expected = format!("{version}: {reason}\n");
+        assert_eq!(work.ecj(&args), (String::new(), expected));
+    }
+}
