@@ -96,3 +96,8 @@ fn lambdas_have_the_visible_type_of_an_intersection() {
 fn references_with_a_captured_intersection_parameter_run() {
     runs("captured_reference", &["ecj", "javac"]);
 }
+
+#[test]
+fn early_lambdas_read_constants_of_the_outer_instance() {
+    runs("early_constant", &["ecj", "javac"]);
+}

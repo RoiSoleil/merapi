@@ -280,6 +280,21 @@ struct Rewriter<'a> {
     reads_target_first: bool,
     guard_dead_classes: bool,
     lambdas_before_lower: bool,
+    prologue: bool,
+}
+
+fn prologue_len(stmts: &[Stmt]) -> usize {
+    let calls_constructor = |s: &Stmt| {
+        matches!(&s.kind, StmtKind::Expr(e) if matches!(
+            &e.kind,
+            ExprKind::Invoke { kind: InvokeKind::Special, method, .. }
+                if method.name.as_str() == "<init>"
+        ))
+    };
+    stmts
+        .iter()
+        .position(calls_constructor)
+        .map_or(0, |i| i + 1)
 }
 
 fn erase(model: &Model, t: &Type) -> Type {
@@ -303,6 +318,10 @@ fn patch_descriptor(desc: Symbol, extra: &[Type], model: &Model) -> Symbol {
 impl<'a> Rewriter<'a> {
     fn is_subclass(&self, a: ClassId, b: ClassId) -> bool {
         a == b
+    }
+
+    fn lambdas_after_lower(&self) -> bool {
+        self.prune_dead && !self.lambdas_before_lower
     }
 
     fn class_type(&self, c: usize) -> Type {
@@ -1987,9 +2006,12 @@ impl Rewriter<'_> {
             return;
         }
         if e.constant.is_some()
-            && let ExprKind::Field { receiver, .. } = &e.kind
+            && let ExprKind::Field { receiver, .. } = &mut e.kind
             && matches!(receiver.kind, ExprKind::OuterThis { .. })
         {
+            if self.prologue && self.in_lambda > 0 && !self.lambdas_after_lower() {
+                self.expr(ctx, receiver);
+            }
             return;
         }
         match &mut e.kind {
@@ -2698,6 +2720,7 @@ pub fn lower_nest(
         reads_target_first: ecj,
         guard_dead_classes: javac >= GUARDED_CLASSES_SINCE,
         lambdas_before_lower: !ecj && javac < crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE,
+        prologue: false,
     };
     let mut ctor_params: Vec<CtorParams> = vec![Vec::new(); units.len()];
     let mut extended = Vec::new();
@@ -2826,14 +2849,21 @@ pub fn lower_nest(
             if let Some(body) = &mut m.body {
                 if legacy && !cps.is_empty() && !body.stmts.is_empty() {
                     let (call, rest) = body.stmts.split_at_mut(1);
+                    rw.prologue = true;
                     rw.stmts(&ctx, call);
+                    rw.prologue = false;
                     let ctx = Ctx {
                         captured_params: &[],
                         ..ctx
                     };
                     rw.stmts(&ctx, rest);
                 } else {
-                    rw.stmts(&ctx, &mut body.stmts);
+                    let early = prologue_len(&body.stmts);
+                    let (early, rest) = body.stmts.split_at_mut(early);
+                    rw.prologue = true;
+                    rw.stmts(&ctx, early);
+                    rw.prologue = false;
+                    rw.stmts(&ctx, rest);
                 }
             }
             for a in std::mem::take(&mut rw.aliases) {
