@@ -127,6 +127,7 @@ basic/exhaustive-component-type-arguments
 basic/exhaustive-deep-hierarchy
 basic/exhaustive-joined-selector
 basic/exhaustive-nested-record-patterns
+basic/exhaustive-reduced-records
 basic/explicit-type-arg-class-bound
 basic/expression-lambda-return-line
 basic/failcomplete-synthesized-interface

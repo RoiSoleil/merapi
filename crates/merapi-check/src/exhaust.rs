@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use merapi_model::{ClassId, Flags, Type};
 use merapi_span::Symbol;
 
@@ -7,23 +9,39 @@ use crate::ir::*;
 
 const DIAMOND_HIERARCHIES_SINCE: u32 = 26;
 const COVERED_PERMITTED_SINCE: u32 = 27;
+const REDUCED_RECORD_SOURCES_SINCE: u32 = 26;
+const REPLACED_NESTED_SOURCES_SINCE: u32 = 27;
 const MAX_SEALED_DEPTH: u32 = 1000;
 
 #[derive(Clone, Debug)]
 enum Pd {
-    Binding(Type),
+    Binding(Type, Sources),
     Record {
         class: ClassId,
         ty: Type,
         comps: Vec<Type>,
         nested: Vec<Pd>,
+        sources: Sources,
     },
+}
+
+type Sources = Option<Rc<[Pd]>>;
+
+impl Pd {
+    fn binding(ty: Type) -> Pd {
+        Pd::Binding(ty, None)
+    }
+
+    fn sources(&self) -> &[Pd] {
+        let (Pd::Binding(_, sources) | Pd::Record { sources, .. }) = self;
+        sources.as_deref().unwrap_or_default()
+    }
 }
 
 impl PartialEq for Pd {
     fn eq(&self, other: &Pd) -> bool {
         match (self, other) {
-            (Pd::Binding(a), Pd::Binding(b)) => a == b,
+            (Pd::Binding(a, _), Pd::Binding(b, _)) => a == b,
             (
                 Pd::Record { class, nested, .. },
                 Pd::Record {
@@ -103,12 +121,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         for (e, remaining) in &enums {
             if remaining.is_empty() {
-                add(&mut patterns, Pd::Binding(Type::class(*e)));
+                add(&mut patterns, Pd::binding(Type::class(*e)));
             }
         }
         if self.cx.sources.options.ecj.active && matches!(seltype, Type::Intersection(_)) {
             let covered = patterns.iter().any(|p| match p {
-                Pd::Binding(t) => {
+                Pd::Binding(t, _) => {
                     !enums.iter().any(|(e, _)| Some(*e) == t.class_id())
                         && self
                             .components(seltype)
@@ -127,7 +145,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut missing = self.missing_patterns(seltype, &patterns);
         let mut out: Vec<String> = Vec::new();
         for m in missing.drain(..) {
-            if let Pd::Binding(t) = &m
+            if let Pd::Binding(t, _) = &m
                 && let Some(c) = t.class_id()
                 && let Some((_, remaining)) = enums.iter().find(|(e, _)| *e == c)
             {
@@ -146,7 +164,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn pd_display(&self, p: &Pd) -> String {
         match p {
-            Pd::Binding(t) => {
+            Pd::Binding(t, _) => {
                 let shown = match t {
                     Type::TypeVar(_) => self.display(t),
                     _ => self.display(&self.types().erasure(t)),
@@ -214,9 +232,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 } else {
                     p.ty.clone()
                 };
-                Pd::Binding(self.erased(&ty))
+                Pd::binding(self.erased(&ty))
             }
-            PatternKind::Any => Pd::Binding(self.erased(sel)),
+            PatternKind::Any => Pd::binding(self.erased(sel)),
             PatternKind::Record { record, components } => {
                 let erased: Vec<Type> = components.iter().map(|c| self.erased(&c.ty)).collect();
                 let nested = components
@@ -226,7 +244,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         (Type::Primitive(from), Type::Primitive(to))
                             if self.syms().ecj && crate::types::prim_widens(*from, *to) =>
                         {
-                            Pd::Binding(t.clone())
+                            Pd::binding(t.clone())
                         }
                         _ => self.make_pd(t, &c.pattern),
                     })
@@ -239,6 +257,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         false => self.instantiated_components(&p.ty, *record, components),
                     },
                     nested,
+                    sources: None,
                 }
             }
         }
@@ -391,12 +410,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let existing: Vec<ClassId> = patterns
             .iter()
             .filter_map(|p| match p {
-                Pd::Binding(t) => t.class_id(),
+                Pd::Binding(t, _) => t.class_id(),
                 _ => None,
             })
             .collect();
         for one in patterns {
-            let Pd::Binding(one_ty) = one else {
+            let Pd::Binding(one_ty, _) = one else {
                 continue;
             };
             let mut to_add = Vec::new();
@@ -418,7 +437,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let permitted = self.all_permitted(clazz, sel);
                 let mut pending = permitted.clone();
                 for other in patterns {
-                    let Pd::Binding(ot) = other else {
+                    let Pd::Binding(ot, _) = other else {
                         continue;
                     };
                     pending.retain(|p| !self.sub_erasure(&Type::class(*p), ot));
@@ -447,7 +466,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 }
                 if pending.is_empty() {
-                    to_add.push(Pd::Binding(clazz_ty));
+                    to_add.push(Pd::binding(clazz_ty));
                 }
             }
             if !to_add.is_empty() {
@@ -469,16 +488,28 @@ impl<'a, 'c> Attr<'a, 'c> {
             if hashes {
                 return false;
             }
-            let Pd::Binding(cand) = &b[i] else {
+            let Pd::Binding(cand, _) = &b[i] else {
                 return false;
             };
             match &a[i] {
-                Pd::Binding(ex) => {
+                Pd::Binding(ex, _) => {
                     if !self.sub_erasure(ex, cand) {
                         return false;
                     }
                 }
-                Pd::Record { .. } => return false,
+                Pd::Record { .. } => {
+                    if self.cx.sources.options.javac < REDUCED_RECORD_SOURCES_SINCE {
+                        return false;
+                    }
+                    let mut pending: Vec<&Pd> = b[i].sources().iter().collect();
+                    loop {
+                        match pending.pop() {
+                            Some(replaced) if *replaced == a[i] => break,
+                            Some(replaced) => pending.extend(replaced.sources()),
+                            None => return false,
+                        }
+                    }
+                }
             }
         }
         true
@@ -544,6 +575,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let comp_ty = comps.get(m).cloned().unwrap_or(Type::Error);
                     updated = self.reduce_bindings(&comp_ty, &updated);
                     if !set_eq(&nested_set, &updated) {
+                        let sources: Sources = (self.cx.sources.options.javac
+                            >= REPLACED_NESTED_SOURCES_SINCE)
+                            .then(|| join.as_slice().into());
                         if hashes {
                             current.retain(|c| !join.contains(c));
                         }
@@ -557,6 +591,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     ty: ty.clone(),
                                     comps: comps.clone(),
                                     nested: nn,
+                                    sources: sources.clone(),
                                 },
                             );
                         }
@@ -592,6 +627,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ty,
             comps,
             nested,
+            ..
         } = p
         else {
             return p.clone();
@@ -610,14 +646,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             covered &= self.check_covered(&comps[i], std::slice::from_ref(&n));
         }
+        let sources = || Some(Rc::from([p.clone()]));
         if covered {
-            Pd::Binding(ty.clone())
+            Pd::Binding(ty.clone(), sources())
         } else if changed {
             Pd::Record {
                 class: *class,
                 ty: ty.clone(),
                 comps: comps.clone(),
                 nested: reduced,
+                sources: sources(),
             }
         } else {
             p.clone()
@@ -628,7 +666,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let bindings: Vec<ClassId> = patterns
             .iter()
             .filter_map(|p| match p {
-                Pd::Binding(t) => t.class_id(),
+                Pd::Binding(t, _) => t.class_id(),
                 _ => None,
             })
             .collect();
@@ -647,7 +685,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn bp_covered(&self, comp: &Type, p: &Pd) -> bool {
         match p {
-            Pd::Binding(t) => {
+            Pd::Binding(t, _) => {
                 let s = self.erased(comp);
                 let t = self.erased(t);
                 if t.is_primitive() && !s.is_primitive() {
@@ -732,7 +770,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn missing_patterns(&self, sel: &Type, base: &[Pd]) -> Vec<Pd> {
         let sel_e = self.erased(sel);
         let Some(c) = sel_e.class_id() else {
-            return vec![Pd::Binding(sel_e)];
+            return vec![Pd::binding(sel_e)];
         };
         if !self.is_sealed_abstract(c) {
             return self.expand_record(&sel_e, base);
@@ -749,27 +787,27 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         if missing.is_empty() {
-            return vec![Pd::Binding(sel_e)];
+            return vec![Pd::binding(sel_e)];
         }
         let all_leaves_missing = leaves
             .iter()
-            .all(|l| missing.contains(&Pd::Binding(Type::class(*l))));
+            .all(|l| missing.contains(&Pd::binding(Type::class(*l))));
         if all_leaves_missing && missing.len() == leaves.len() {
-            return vec![Pd::Binding(sel_e)];
+            return vec![Pd::binding(sel_e)];
         }
         missing
     }
 
     fn expand_record(&self, t: &Type, base: &[Pd]) -> Vec<Pd> {
         let Some(c) = t.class_id() else {
-            return vec![Pd::Binding(t.clone())];
+            return vec![Pd::binding(t.clone())];
         };
         let bases: Vec<&Pd> = base
             .iter()
             .filter(|p| matches!(p, Pd::Record { class, .. } if *class == c))
             .collect();
         let Some(Pd::Record { comps, ty, .. }) = bases.first().map(|p| (*p).clone()) else {
-            return vec![Pd::Binding(t.clone())];
+            return vec![Pd::binding(t.clone())];
         };
         let mut combos: Vec<Vec<Type>> = vec![Vec::new()];
         for comp in &comps {
@@ -808,12 +846,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     class: c,
                     ty: ty.clone(),
                     comps: comps.clone(),
-                    nested: combo.into_iter().map(Pd::Binding).collect(),
+                    nested: combo.into_iter().map(Pd::binding).collect(),
+                    sources: None,
                 });
             }
         }
         if out.is_empty() {
-            vec![Pd::Binding(t.clone())]
+            vec![Pd::binding(t.clone())]
         } else {
             self.collapse(out, &comps)
         }
@@ -846,14 +885,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                         .collect();
                     let covered = leaves.iter().all(|l| {
                         group.iter().any(|j| match &combos[*j] {
-                            Pd::Record { nested, .. } => nested[col] == Pd::Binding(l.clone()),
+                            Pd::Record { nested, .. } => nested[col] == Pd::binding(l.clone()),
                             _ => false,
                         })
                     });
                     if covered && group.len() > 1 {
                         let mut merged = combos[i].clone();
                         if let Pd::Record { nested, .. } = &mut merged {
-                            nested[col] = Pd::Binding(erased);
+                            nested[col] = Pd::binding(erased);
                         }
                         let mut next: Vec<Pd> = Vec::new();
                         for (j, c) in combos.iter().enumerate() {
