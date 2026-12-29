@@ -73,7 +73,7 @@ fn normalize(text: &str, keep_pool: bool) -> Vec<String> {
 
 fn javap_text(jdk: &jdk::Jdk, class: &Path) -> String {
     let output = Command::new(jdk.tool("javap"))
-        .args(["-v", "-p", "-c"])
+        .args(["-J-XX:-UsePerfData", "-v", "-p", "-c"])
         .arg(class)
         .output()
         .unwrap();
