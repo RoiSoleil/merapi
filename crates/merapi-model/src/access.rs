@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use merapi_span::Symbol;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +14,21 @@ pub enum AccessKind {
 pub struct AccessRules {
     pub entry: Symbol,
     pub rules: Vec<(AccessKind, String)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchKind {
+    Platform,
+    Classes,
+    LinkedClasses,
+    Sources,
+}
+
+#[derive(Clone, Debug)]
+pub struct SearchEntry {
+    pub path: PathBuf,
+    pub kind: SearchKind,
+    pub rules: Option<AccessRules>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

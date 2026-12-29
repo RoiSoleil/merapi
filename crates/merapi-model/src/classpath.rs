@@ -483,6 +483,34 @@ pub(crate) fn main_attribute(manifest: &[u8], name: &str) -> Option<String> {
     found
 }
 
+pub(crate) struct SourceArchive {
+    zip: Zip,
+    offsets: FxHashMap<Box<str>, u32>,
+}
+
+impl SourceArchive {
+    pub(crate) fn open(path: &Path) -> Option<SourceArchive> {
+        let zip = Zip::open(path).ok()?;
+        let mut offsets: FxHashMap<Box<str>, u32> = FxHashMap::default();
+        zip.scan_names(|offset, name| {
+            if name.ends_with(b".java") {
+                offsets.insert(decode_name(name).into(), offset);
+            }
+        })
+        .ok()?;
+        Some(SourceArchive { zip, offsets })
+    }
+
+    pub(crate) fn contains(&self, relative: &str) -> bool {
+        self.offsets.contains_key(relative)
+    }
+
+    pub(crate) fn read(&self, relative: &str) -> Option<Vec<u8>> {
+        let bytes = self.zip.read(*self.offsets.get(relative)?).ok()?;
+        Some(bytes.into_owned())
+    }
+}
+
 struct CachedView {
     release: Option<u32>,
     index: Arc<JarIndex>,

@@ -1,0 +1,232 @@
+use std::fs;
+use std::io::Write;
+use std::process::Command;
+
+use merapi_testkit::{Jdk, jdk};
+
+struct Work {
+    dir: tempfile::TempDir,
+    jdk: Jdk,
+}
+
+impl Work {
+    fn new() -> Option<Work> {
+        let Some(jdk) = jdk::latest() else {
+            assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+            return None;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        Some(Work { dir, jdk })
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn jar(&self, name: &str, entries: &[(&str, &[u8])]) {
+        let path = self.dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (entry, bytes) in entries {
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            zip.start_file(*entry, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    fn ecj(&self, args: &str) -> (String, String) {
+        let args = args.replace("JRT", "jdk/lib/jrt-fs.jar");
+        let args = args.replace('|', if cfg!(windows) { ";" } else { ":" });
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .arg("--mode=ecj")
+            .args(args.split_whitespace())
+            .current_dir(self.dir.path())
+            .env("JAVA_HOME", &self.jdk.home)
+            .env("CLASSPATH", ".")
+            .env("LC_ALL", "C.UTF-8")
+            .output()
+            .unwrap();
+        let shown = |bytes| self.shown(&String::from_utf8(bytes).unwrap());
+        (shown(output.stdout), shown(output.stderr))
+    }
+
+    fn class(&self, name: &str, source: &str) -> Vec<u8> {
+        self.write(&format!("lib/{name}.java"), source);
+        let (_, errors) = self.ecj(&format!("-8 -proc:none -cp lib -d classes lib/{name}.java"));
+        assert_eq!(errors, "");
+        fs::read(self.dir.path().join(format!("classes/{name}.class"))).unwrap()
+    }
+
+    fn shown(&self, text: &str) -> String {
+        let canonical = fs::canonicalize(self.dir.path()).unwrap();
+        let canonical = canonical.to_string_lossy();
+        let given = self.dir.path().to_string_lossy();
+        let plain = canonical.trim_start_matches(r"\\?\");
+        let text = text.replace("\r\n", "\n");
+        let text = text.replace(&*canonical, "ROOT").replace(plain, "ROOT");
+        text.replace(&*given, "ROOT").replace('\\', "/")
+    }
+
+    fn exists(&self, name: &str) -> bool {
+        self.dir.path().join(name).exists()
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn path_entries_are_searched_like_ecj() {
+    let Some(work) = Work::new() else {
+        return;
+    };
+    std::os::unix::fs::symlink(&work.jdk.home, work.dir.path().join("jdk")).unwrap();
+    let a = work.class("p/A", "package p; public class A { }");
+    let b = work.class("p/B", "package p; public class B { }");
+    let manifest = |jar: &str, text: &str| {
+        work.jar(jar, &[("META-INF/MANIFEST.MF", text.as_bytes())]);
+    };
+    work.jar("jars/a.jar", &[("p/A.class", &a)]);
+    work.jar(
+        "jars/sub/b.jar",
+        &[
+            ("META-INF/MANIFEST.MF", b"Class-Path: ../ab.jar ../a.jar\n"),
+            ("p/B.class", &b),
+        ],
+    );
+    work.jar("ext/b.jar", &[("p/B.class", &b)]);
+    work.jar(
+        "sources.jar",
+        &[("p/A.java", b"package p; public class A { }")],
+    );
+    manifest("jars/ab.jar", "Class-Path: a.jar sub/b.jar none.jar\n");
+    manifest(
+        "jars/twice.jar",
+        "Class-Path: a.jar\n\nClass-Path: sub/b.jar\n",
+    );
+    manifest("jars/unended.jar", "Class-Path: a.jar");
+    manifest("jars/empty.jar", "Class-Path: \n");
+    manifest("jars/glued.jar", "Class-Path:a.jar\n");
+    work.write("bad.jar", "not an archive");
+    work.write("X.java", "class X { p.A a; }");
+    work.write("Y.java", "class Y { p.A a; p.B b; }");
+    let missing = |file: &str, column: usize, name: &str| {
+        let line = fs::read_to_string(work.dir.path().join(file)).unwrap();
+        format!(
+            "----------\n1. ERROR in ROOT/{file} (at line 1)\n\t{line}\n\t{}{}\n{name}\n----------\n1 problem (1 error)\n",
+            " ".repeat(column),
+            "^".repeat(if name.starts_with("p.B") { 3 } else { 1 }),
+        )
+    };
+    let no_a = missing("X.java", 10, "p cannot be resolved to a type");
+    let no_b = missing("Y.java", 17, "p.B cannot be resolved to a type");
+    let invalid = |jar: &str| {
+        format!("invalid Class-Path header in manifest of jar file: ROOT/jars/{jar}.jar\n")
+    };
+    let restricted = |rule: &str| {
+        format!(
+            "----------\n1. WARNING in ROOT/X.java (at line 1)\n\tclass X {{ p.A a; }}\n\t          ^^^\nDiscouraged access: The type 'A' is not API (restriction on classpath entry '{rule}')\n----------\n1 problem (1 warning)\n"
+        )
+    };
+    for (args, expected) in [
+        ("-cp jars/ab.jar Y.java", String::new()),
+        ("-cp jars/sub/b.jar Y.java", String::new()),
+        ("-cp jars/ab.jar[~p/A] X.java", restricted("jars/ab.jar")),
+        ("-cp jars/ab.jar[+p/B] -cp jars/a.jar[~p/A] X.java", String::new()),
+        (
+            "-cp jars/twice.jar Y.java",
+            "multiple Class-Path headers in manifest of jar file: ROOT/jars/twice.jar\n".into(),
+        ),
+        ("-cp jars/unended.jar X.java", invalid("unended") + &no_a),
+        ("-cp jars/empty.jar X.java", invalid("empty") + &no_a),
+        ("-cp jars/glued.jar X.java", invalid("glued") + &no_a),
+        (
+            "-cp none:none.jar:bad.jar:jars/a.jar X.java",
+            "incorrect classpath: none\nFile provided via -classpath is not a valid jar: ROOT/bad.jar\n"
+                .into(),
+        ),
+        ("-cp . -extdirs jars:ext Y.java", String::new()),
+        ("-cp . -extdirs jars Y.java", no_b.clone()),
+        ("-cp . -endorseddirs jars:ext Y.java", String::new()),
+        (
+            "-cp . -extdirs jars/a.jar X.java",
+            "incorrect ext dir entry; ROOT/jars/a.jar must be a directory\n".to_string() + &no_a,
+        ),
+        ("-cp . -bootclasspath JRT:jars/a.jar X.java", String::new()),
+        ("-cp . -bootclasspath JRT:jars/ab.jar X.java", no_a.clone()),
+        ("-cp . -sourcepath sources.jar X.java", String::new()),
+    ] {
+        let (_, errors) = work.ecj(&format!("-8 -proc:none -d none {args}"));
+        assert_eq!(errors, expected, "{args}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn sources_go_to_the_directory_of_their_entry_like_ecj() {
+    let Some(work) = Work::new() else {
+        return;
+    };
+    std::os::unix::fs::symlink(&work.jdk.home, work.dir.path().join("jdk")).unwrap();
+    work.write("src/p/A.java", "package p; public class A { class I { } }");
+    work.write("main/X.java", "class X { p.A a; }");
+    for (args, written, absent) in [
+        (
+            "-sourcepath src[-d a] -d b main/X.java",
+            &["a/p/A.class", "a/p/A$I.class", "b/X.class"][..],
+            &["b/p"][..],
+        ),
+        (
+            "-sourcepath src[-d a] main/X.java",
+            &["a/p/A.class", "main/X.class"],
+            &["src/p/A.class"],
+        ),
+        (
+            "-cp src[-d a] -d none main/X.java",
+            &["a/p/A.class"],
+            &["main/X.class"],
+        ),
+        (
+            "-cp src[-d none] -d b main/X.java",
+            &["b/X.class"],
+            &["b/p", "src/p/A.class"],
+        ),
+        (
+            "-bootclasspath JRT:src[-d a] -d b main/X.java",
+            &["a/p/A.class", "b/X.class"],
+            &["b/p"],
+        ),
+        (
+            "-cp src -d b main[-d a]",
+            &["a/X.class", "b/p/A.class"],
+            &["a/p"],
+        ),
+        (
+            "-cp . -d b src[-d a] main",
+            &["a/p/A.class", "b/X.class"],
+            &["b/p"],
+        ),
+        (
+            "-cp . -d b src[-d none] main",
+            &["b/X.class"],
+            &["b/p", "src/p/A.class"],
+        ),
+    ] {
+        for name in ["a", "b"] {
+            let _ = fs::remove_dir_all(work.dir.path().join(name));
+        }
+        for name in ["main/X.class", "src/p/A.class", "src/p/A$I.class"] {
+            let _ = fs::remove_file(work.dir.path().join(name));
+        }
+        let (_, errors) = work.ecj(&format!("-8 -proc:none {args}"));
+        assert_eq!(errors, "", "{args}");
+        for name in written {
+            assert!(work.exists(name), "{args}: {name}");
+        }
+        for name in absent {
+            assert!(!work.exists(name), "{args}: {name}");
+        }
+    }
+}

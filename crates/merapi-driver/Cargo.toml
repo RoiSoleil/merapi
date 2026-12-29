@@ -39,3 +39,4 @@ workspace = true
 merapi-classfile = { path = "../merapi-classfile" }
 merapi-testkit = { path = "../merapi-testkit" }
 tempfile = "3.27.0"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }

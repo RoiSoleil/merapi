@@ -406,6 +406,7 @@ dependencies = [
  "rayon",
  "rustc-hash 2.1.4",
  "tempfile",
+ "zip",
 ]
 
 [[package]]

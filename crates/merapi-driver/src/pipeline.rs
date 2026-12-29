@@ -1283,6 +1283,7 @@ fn attempt(
         FxHashMap::default();
     let mut discovery: Option<FxHashSet<FileId>> = None;
     let mut exact_reads = false;
+    let mut invalid_archives_shown = false;
     let text_blocks = reporter
         .lint
         .is_enabled(merapi_check::lint::category_bit("text-blocks"));
@@ -1662,6 +1663,11 @@ fn attempt(
             Some(home) => Some(PathBuf::from(home)),
             None => Some(java_home.clone()),
         };
+        let boot = options
+            .ecj
+            .as_ref()
+            .and_then(|config| config.platform_home());
+        let system = boot.unwrap_or(system);
         if system_option.is_some()
             && options.ecj.is_none()
             && options.mode != merapi_diag::Mode::Ecj
@@ -1733,6 +1739,7 @@ fn attempt(
             options.class_path.clone()
         };
         let mut class_path = class_path;
+        let given = class_path.len();
         if generated_classes {
             class_path.push(
                 options
@@ -1784,6 +1791,16 @@ fn attempt(
             class_path.extend(module_path_classpath_entries(&module_options.module_path));
             module_options.module_path.clear();
         }
+        let search_path = options.ecj.as_ref().map_or_else(Vec::new, |config| {
+            let mut entries = config.search_entries();
+            let added = class_path.iter().skip(given);
+            entries.extend(added.map(|path| merapi_model::SearchEntry {
+                path: path.clone(),
+                kind: merapi_model::SearchKind::Classes,
+                rules: None,
+            }));
+            entries
+        });
         let mut model = match Model::new(ModelOptions {
             platform,
             class_path,
@@ -1799,11 +1816,7 @@ fn attempt(
             }),
             unnamed_reads_module_path: options.ecj.is_some() && source_level >= 9,
             ecj_class_reader: options.ecj.is_some(),
-            access: options
-                .ecj
-                .as_ref()
-                .map(|c| c.access_options())
-                .unwrap_or_default(),
+            search_path,
         }) {
             Ok(m) => m,
             Err(e) => {
@@ -1818,6 +1831,21 @@ fn attempt(
         }
         if symbol_file_ignored {
             model.ignore_symbol_file();
+        }
+        if let Some(config) = &options.ecj
+            && !std::mem::replace(&mut invalid_archives_shown, true)
+        {
+            for (path, _) in model.bad_class_path() {
+                let mut entries = config.search_path.iter();
+                if let Some(entry) = entries.find(|entry| Path::new(&entry.path) == path) {
+                    let _ = writeln!(
+                        reporter.out.stderr,
+                        "File provided via {} is not a valid jar: {}",
+                        entry.kind.option(),
+                        entry.absolute().display()
+                    );
+                }
+            }
         }
         if let Some(config) = &options.ecj
             && config.get("org.eclipse.jdt.core.compiler.processAnnotations") == crate::ecj::ENABLED
@@ -2399,7 +2427,13 @@ fn attempt(
             let file = if let Some(&file) = implicit_rewritten.get(&key) {
                 file
             } else {
-                match load_source(sources, charset, lang.ecj, &path) {
+                let archived = model.archived_source(&path).map(|bytes| {
+                    let text = charset.decode_ecj(&bytes);
+                    (sources.add(path.clone(), text), None)
+                });
+                let loaded =
+                    archived.map_or_else(|| load_source(sources, charset, lang.ecj, &path), Ok);
+                match loaded {
                     Ok((file, unmappable)) => {
                         implicit_diagnostics.extend(unmappable);
                         file
@@ -3780,6 +3814,28 @@ fn attempt(
             separate_names: true,
             ..opts
         };
+        let destinations: FxHashMap<FileId, &str> = match &options.ecj {
+            Some(config) if config.has_destinations() => {
+                let explicit: FxHashMap<FileId, &Option<String>> =
+                    files.iter().copied().zip(&config.destinations).collect();
+                todo.iter()
+                    .filter_map(|unit| {
+                        let destination = match explicit.get(&unit.file) {
+                            Some(destination) => destination.as_deref()?,
+                            None => {
+                                let source = sources.get(unit.file);
+                                let name = unit.name.as_str();
+                                let package = name.rsplit_once('/').map_or("", |(p, _)| p);
+                                let (index, _) = model.source_entry(source.path(), package)?;
+                                config.search_path.get(index)?.destination.as_deref()?
+                            }
+                        };
+                        Some((unit.file, destination))
+                    })
+                    .collect()
+            }
+            _ => FxHashMap::default(),
+        };
         let mut results: Vec<_> = todo
             .par_iter()
             .with_max_len(LARGEST_BLOCK)
@@ -3793,7 +3849,10 @@ fn attempt(
                     });
                 let name = names.and_then(|n| n.get(&unit.name)).copied();
                 let name = name.unwrap_or(unit.name);
-                let path = match &output_dir {
+                let destination = destinations.get(&unit.file).copied();
+                let no_output = destination.map_or(no_output, |d| d == "none");
+                let output_dir = destination.map(Path::new).or(output_dir.as_deref());
+                let path = match output_dir {
                     Some(dir) => match output_modules.get(&unit.file) {
                         Some(module) => dir.join(module).join(format!("{name}.class")),
                         None => dir.join(format!("{name}.class")),
@@ -3801,6 +3860,7 @@ fn attempt(
                     None => source
                         .path()
                         .parent()
+                        .filter(|parent| options.ecj.is_none() || parent.is_dir())
                         .unwrap_or(Path::new("."))
                         .join(format!(
                             "{}.class",

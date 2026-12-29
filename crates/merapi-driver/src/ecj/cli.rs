@@ -1,4 +1,4 @@
-use merapi_model::{AccessKind, AccessRules};
+use merapi_model::{AccessKind, AccessRules, SearchKind};
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -57,6 +57,67 @@ pub enum Action {
     Version,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathKind {
+    Boot,
+    Class,
+    Source,
+    Extension,
+    Endorsed,
+}
+
+impl PathKind {
+    pub fn option(self) -> &'static str {
+        match self {
+            PathKind::Boot => "-bootclasspath",
+            PathKind::Class => "-classpath",
+            PathKind::Source => "-sourcepath",
+            PathKind::Extension => "-extdirs",
+            PathKind::Endorsed => "-endorseddirs",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PathEntry {
+    pub path: String,
+    pub kind: PathKind,
+    pub linked: bool,
+    pub rules: Option<AccessRules>,
+    pub destination: Option<String>,
+}
+
+impl PathEntry {
+    fn new(path: String, kind: PathKind) -> PathEntry {
+        PathEntry {
+            path,
+            kind,
+            linked: false,
+            rules: None,
+            destination: None,
+        }
+    }
+
+    pub fn is_platform(&self) -> bool {
+        self.path.ends_with("jrt-fs.jar") && Path::new(&self.path).is_file()
+    }
+
+    pub fn absolute(&self) -> PathBuf {
+        let mut out = PathBuf::new();
+        let path = std::path::absolute(&self.path).unwrap_or_else(|_| PathBuf::from(&self.path));
+        for part in path.components() {
+            match part {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    out.pop();
+                }
+                part => out.push(part),
+            }
+        }
+        out
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub settings: Settings,
@@ -65,10 +126,8 @@ pub struct Config {
     pub encodings: Vec<Option<String>>,
     pub destination: Option<String>,
     pub classpaths: Vec<String>,
-    pub bootclasspaths: Vec<String>,
-    pub class_access: Vec<AccessRules>,
-    pub source_access: Vec<AccessRules>,
-    pub boot_access: Vec<AccessRules>,
+    pub search_path: Vec<PathEntry>,
+    pub destinations: Vec<Option<String>>,
     pub sourcepath: Option<String>,
     pub annotation_paths: Vec<String>,
     pub module_path: Option<String>,
@@ -115,10 +174,8 @@ impl Config {
             encodings: Vec::new(),
             destination: None,
             classpaths: Vec::new(),
-            bootclasspaths: Vec::new(),
-            class_access: Vec::new(),
-            source_access: Vec::new(),
-            boot_access: Vec::new(),
+            search_path: Vec::new(),
+            destinations: Vec::new(),
             sourcepath: None,
             annotation_paths: Vec::new(),
             module_path: None,
@@ -176,23 +233,36 @@ impl Config {
         self.destination.as_deref() == Some(NONE)
     }
 
-    pub fn access_options(&self) -> merapi_model::AccessOptions {
-        let by_path = |rules: &AccessRules| (PathBuf::from(rules.entry.as_str()), rules.clone());
-        let boot = |path: &String| {
-            let mut rules = self.boot_access.iter();
-            let rules = rules.find(|r| r.entry.as_str() == path);
-            (PathBuf::from(path), rules.cloned())
-        };
-        let sources = self.source_access.iter().chain(&self.class_access);
-        let boot_entries: &[String] = match self.boot_access.is_empty() {
-            true => &[],
-            false => &self.bootclasspaths,
-        };
-        merapi_model::AccessOptions {
-            class_path: self.class_access.iter().map(by_path).collect(),
-            source_path: sources.map(by_path).collect(),
-            boot_class_path: boot_entries.iter().map(boot).collect(),
+    pub fn search_entries(&self) -> Vec<merapi_model::SearchEntry> {
+        let entries = self.search_path.iter().map(|entry| {
+            let kind = match entry.kind {
+                PathKind::Source => SearchKind::Sources,
+                _ if entry.path.is_empty() || entry.is_platform() => SearchKind::Platform,
+                _ if entry.linked => SearchKind::LinkedClasses,
+                _ => SearchKind::Classes,
+            };
+            merapi_model::SearchEntry {
+                path: PathBuf::from(&entry.path),
+                kind,
+                rules: entry.rules.clone(),
+            }
+        });
+        entries.collect()
+    }
+
+    pub fn has_destinations(&self) -> bool {
+        let mut entries = self.search_path.iter().map(|entry| &entry.destination);
+        !self.has_module_source_path()
+            && (entries.any(Option::is_some) || self.destinations.iter().any(Option::is_some))
+    }
+
+    pub fn platform_home(&self) -> Option<Option<PathBuf>> {
+        let mut boot = self.search_path.iter().filter(|e| e.kind == PathKind::Boot);
+        if boot.clone().any(|entry| entry.path.is_empty()) {
+            return None;
         }
+        let jar = boot.find(|entry| entry.is_platform());
+        Some(jar.and_then(|jar| Some(Path::new(&jar.path).parent()?.parent()?.to_path_buf())))
     }
 
     pub fn has_module_source_path(&self) -> bool {
@@ -432,13 +502,11 @@ fn process_paths(args: &[String], index: &mut usize, current: &str) -> Result<St
     }
 }
 
-type RuledEntry = (String, Option<AccessRules>);
-
 fn ruled_entries(
     path: &str,
-    sources: bool,
+    kind: PathKind,
     pending: &mut Vec<String>,
-) -> Result<Vec<RuledEntry>, String> {
+) -> Result<Vec<PathEntry>, String> {
     #[derive(Clone, Copy, PartialEq)]
     enum State {
         Start,
@@ -467,13 +535,8 @@ fn ruled_entries(
     let mut rejected: Option<String> = None;
     let mut add = |name: &str, rules: &mut Vec<&str>, destination: &Option<String>| {
         let rules = std::mem::take(rules);
-        let archive = !Path::new(name).is_dir() && classpath_entry_accepted(name);
-        if destination.is_some() && !sources && archive {
+        if destination.is_some() && kind != PathKind::Source && is_archive_name(name) {
             rejected.get_or_insert(name.to_string());
-        }
-        if rules.is_empty() {
-            out.push((name.to_string(), None));
-            return;
         }
         let parsed = rules.iter().map(|rule| {
             let mut chars = rule.chars();
@@ -487,13 +550,17 @@ fn ruled_entries(
             let pattern = chars.as_str().to_string();
             (!pattern.is_empty()).then_some((kind, pattern))
         });
-        match parsed.collect() {
-            Some(rules) => {
+        match parsed.collect::<Option<Vec<_>>>() {
+            Some(rules) if classpath_entry_accepted(name) => {
                 let entry = merapi_span::Symbol::intern(name);
-                out.push((name.to_string(), Some(AccessRules { entry, rules })));
+                out.push(PathEntry {
+                    rules: (!rules.is_empty()).then_some(AccessRules { entry, rules }),
+                    destination: destination.clone(),
+                    ..PathEntry::new(name.to_string(), kind)
+                });
             }
-            None if name.is_empty() => {}
-            None => pending.push(bind("configure.incorrectClasspath", &[name])),
+            _ if name.is_empty() => {}
+            _ => pending.push(bind("configure.incorrectClasspath", &[name])),
         }
     };
     let mut state = Start;
@@ -617,9 +684,10 @@ fn java_class_path() -> Option<String> {
 }
 
 fn classpath_entry_accepted(entry: &str) -> bool {
-    if Path::new(entry).is_dir() {
-        return true;
-    }
+    Path::new(entry).is_dir() || is_archive_name(entry)
+}
+
+fn is_archive_name(entry: &str) -> bool {
     let Some(dot) = entry.rfind('.') else {
         return false;
     };
@@ -656,6 +724,79 @@ fn default_classpaths(property: Option<&str>, pending: &mut Vec<String>) -> Vec<
             }
         }
     }
+}
+
+fn library_entries(
+    dirs: Option<&[String]>,
+    kind: PathKind,
+    message: &str,
+    pending: &mut Vec<String>,
+) -> Vec<PathEntry> {
+    let mut out = Vec::new();
+    for dir in dirs.unwrap_or_default() {
+        if let Ok(files) = std::fs::read_dir(dir) {
+            let paths = files
+                .flatten()
+                .map(|file| file.path().display().to_string());
+            let mut paths: Vec<String> = paths.filter(|path| is_archive_name(path)).collect();
+            paths.sort();
+            out.extend(paths.into_iter().map(|path| PathEntry::new(path, kind)));
+        } else if Path::new(dir).is_file() {
+            let shown = std::path::absolute(dir).unwrap_or_else(|_| PathBuf::from(dir));
+            pending.push(bind(message, &[&shown.display().to_string()]));
+        }
+    }
+    out
+}
+
+fn with_linked_jars(entries: Vec<PathEntry>, pending: &mut Vec<String>) -> Vec<PathEntry> {
+    let mut initial = entries;
+    initial.reverse();
+    let mut known = rustc_hash::FxHashSet::default();
+    let mut out = Vec::new();
+    while let Some(entry) = initial.pop() {
+        let path = entry.absolute();
+        if !known.insert(path.clone()) {
+            continue;
+        }
+        let manifest = match path.is_file() && !entry.is_platform() {
+            true => super::manifest::read(&path),
+            false => None,
+        };
+        if let Some(manifest) = manifest {
+            let shown = path.display().to_string();
+            if !manifest.valid || manifest.sections == 1 && manifest.files.is_empty() {
+                pending.push(bind("configure.invalidClasspathSection", &[&shown]));
+            } else if manifest.sections > 1 {
+                pending.push(bind("configure.multipleClasspathSections", &[&shown]));
+            }
+            let parent = path.parent().unwrap_or(Path::new(""));
+            let linked = manifest.files.iter().map(|name| {
+                let separator = std::path::MAIN_SEPARATOR;
+                format!("{}{separator}{name}", parent.display())
+            });
+            let linked = linked.filter(|path| Path::new(path).is_file());
+            let linked = linked.map(|path| PathEntry {
+                path,
+                linked: true,
+                ..entry.clone()
+            });
+            let linked: Vec<PathEntry> = linked.collect();
+            initial.extend(linked.into_iter().rev());
+        }
+        out.push(entry);
+    }
+    out
+}
+
+fn normalized(entries: Vec<PathEntry>) -> Vec<PathEntry> {
+    let mut known = rustc_hash::FxHashSet::default();
+    let mut entries = entries;
+    entries.retain(|entry| {
+        let sources = entry.kind == PathKind::Source;
+        entry.path.is_empty() || known.insert((entry.absolute(), sources))
+    });
+    entries
 }
 
 pub fn configure(args: Vec<String>) -> Result<Config, String> {
@@ -740,6 +881,7 @@ fn configure_with(
         if arg.ends_with(".java") {
             config.files.push(arg);
             config.encodings.push(custom_encoding.take());
+            config.destinations.push(None);
             index += 1;
             continue;
         }
@@ -1103,6 +1245,9 @@ fn configure_with(
                 } else if arg.starts_with("-X") || arg.starts_with("-J") {
                 } else {
                     let directory = arg.strip_suffix("[-d").unwrap_or(&arg).to_string();
+                    if directory.len() != arg.len() && index + 1 >= args.len() {
+                        break;
+                    }
                     let destination = if directory.len() != arg.len() {
                         let v = next(&mut index, "")?;
                         match v.strip_suffix(']') {
@@ -1117,7 +1262,6 @@ fn configure_with(
                     } else {
                         None
                     };
-                    let _ = destination;
                     if !Path::new(&directory).is_dir() {
                         return Err(invalid("configure.unrecognizedOption", &[&directory]));
                     }
@@ -1127,6 +1271,7 @@ fn configure_with(
                     for file in found {
                         config.files.push(file);
                         config.encodings.push(custom_encoding.clone());
+                        config.destinations.push(destination.clone());
                     }
                     custom_encoding = None;
                 }
@@ -1219,42 +1364,50 @@ fn configure_with(
     if !disable_annotation_processing {
         config.put(&format!("{C}processAnnotations"), ENABLED);
     }
+    let mut pending = std::mem::take(&mut config.pending_errors);
+    let mut boot = Vec::new();
+    let older_release = config.release.is_some()
+        && crate::pipeline::find_java_home()
+            .and_then(|home| crate::pipeline::jdk_feature(&home))
+            .is_some_and(|feature| config.compliance_level() < feature);
+    if bootclasspaths.is_empty() || older_release {
+        boot.push(PathEntry::new(String::new(), PathKind::Boot));
+    } else {
+        for path in &bootclasspaths {
+            boot.extend(ruled_entries(path, PathKind::Boot, &mut pending)?);
+        }
+    }
+    let mut classes = Vec::new();
     if classpaths.is_empty() {
-        let property = class_path_property.as_deref();
-        let mut pending = std::mem::take(&mut config.pending_errors);
-        config.classpaths = default_classpaths(property, &mut pending);
-        config.pending_errors = pending;
+        let entries = default_classpaths(class_path_property.as_deref(), &mut pending);
+        let entries = entries.into_iter();
+        classes.extend(entries.map(|path| PathEntry::new(path, PathKind::Class)));
     } else {
         for path in &classpaths {
-            for (entry, rules) in ruled_entries(path, false, &mut config.pending_errors)? {
-                if !Path::new(&entry).exists() {
-                    config
-                        .pending_errors
-                        .push(bind("configure.incorrectClasspath", &[&entry]));
-                } else {
-                    config.classpaths.push(entry);
-                    config.class_access.extend(rules);
-                }
-            }
+            classes.extend(ruled_entries(path, PathKind::Class, &mut pending)?);
         }
     }
-    for path in &bootclasspaths {
-        for (entry, rules) in ruled_entries(path, false, &mut config.pending_errors)? {
-            if !Path::new(&entry).exists() {
-                config
-                    .pending_errors
-                    .push(bind("configure.incorrectClasspath", &[&entry]));
-            } else {
-                config.bootclasspaths.push(entry);
-                config.boot_access.extend(rules);
-            }
-        }
-    }
-    if let Some(path) = &config.sourcepath {
-        let entries = ruled_entries(path, true, &mut config.pending_errors)?;
-        let rules = entries.into_iter().filter_map(|(_, rules)| rules);
-        config.source_access.extend(rules);
-    }
+    let classes = with_linked_jars(classes, &mut pending);
+    let sources = match &config.sourcepath {
+        Some(path) => ruled_entries(path, PathKind::Source, &mut pending)?,
+        None => Vec::new(),
+    };
+    let extensions = library_entries(
+        config.extdirs.as_deref(),
+        PathKind::Extension,
+        "configure.incorrectExtDirsEntry",
+        &mut pending,
+    );
+    let endorsed = library_entries(
+        config.endorseddirs.as_deref(),
+        PathKind::Endorsed,
+        "configure.incorrectEndorsedDirsEntry",
+        &mut pending,
+    );
+    config.pending_errors = pending;
+    config.classpaths = classes.iter().map(|entry| entry.path.clone()).collect();
+    let entries = [endorsed, boot, extensions, sources, classes];
+    config.search_path = normalized(entries.into_iter().flatten().collect());
     if config.has_module_source_path() {
         let entries = path_entries(config.module_source_path.as_deref().unwrap_or_default());
         if config.destination.is_none() {
@@ -1294,9 +1447,9 @@ fn configure_with(
             .or(discovery_path)
             .or(class_path_property)
             .unwrap_or_default();
-        config.processor_path = ruled_entries(&path, false, &mut Vec::new())?
+        config.processor_path = ruled_entries(&path, PathKind::Class, &mut Vec::new())?
             .into_iter()
-            .map(|(entry, _)| entry)
+            .map(|entry| entry.path)
             .filter(|entry| Path::new(entry).exists())
             .collect();
         let source_output = config

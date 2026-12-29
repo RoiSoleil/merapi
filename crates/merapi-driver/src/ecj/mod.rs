@@ -1,4 +1,5 @@
 pub mod cli;
+mod manifest;
 pub mod report;
 pub mod syntax;
 #[rustfmt::skip]
@@ -223,20 +224,6 @@ pub fn javac_args(config: &Config, merapi_flags: &[String]) -> Vec<String> {
             "-sourcepath".to_string(),
             cli::path_entries(path).join(separator),
         ]);
-    }
-    if !config.bootclasspaths.is_empty() {
-        out.extend([
-            "-bootclasspath".to_string(),
-            config.bootclasspaths.join(separator),
-        ]);
-    }
-    for (flag, dirs) in [
-        ("-extdirs", &config.extdirs),
-        ("-endorseddirs", &config.endorseddirs),
-    ] {
-        if let Some(dirs) = dirs {
-            out.extend([flag.to_string(), dirs.join(separator)]);
-        }
     }
     if let Some(path) = &config.module_path {
         out.extend(["--module-path".to_string(), path.clone()]);

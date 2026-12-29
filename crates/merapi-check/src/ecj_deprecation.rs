@@ -441,7 +441,9 @@ impl Attr<'_, '_> {
             Some(index) => {
                 let file = sources.classes()[index].file;
                 let implicit = file >= sources.options.explicit_files;
-                implicit.then(|| model.source_access_restriction(&sources.files[file].path))?
+                let data = &sources.files[file];
+                implicit
+                    .then(|| model.source_access_restriction(&data.path, data.package.as_str()))?
             }
             None => model.class_access_restriction(class),
         }
