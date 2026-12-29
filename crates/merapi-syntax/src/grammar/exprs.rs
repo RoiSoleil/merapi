@@ -775,6 +775,7 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
                 if let Some(ty) = ty
                     && p.at(AMP)
                 {
+                    p.suspect_ecj(matches!(ty.kind(), PRIMITIVE_TYPE | ARRAY_TYPE));
                     let i = ty.precede(p);
                     while p.eat(AMP) {
                         parse_type(p);
@@ -786,8 +787,14 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
                 with_expr_completion(p, |p| unary(p, ctx));
                 return Some(m.complete(p, CAST_EXPR));
             }
-            ParensResult::ExplicitLambda if p.ecj => return Some(lambda(p, true, true)),
-            ParensResult::ImplicitLambda if p.ecj => return Some(lambda(p, true, false)),
+            ParensResult::ExplicitLambda if p.ecj => {
+                suspect_operand(p);
+                return Some(lambda(p, true, true));
+            }
+            ParensResult::ImplicitLambda if p.ecj => {
+                suspect_operand(p);
+                return Some(lambda(p, true, false));
+            }
             ParensResult::ExplicitLambda => lambda(p, true, true),
             ParensResult::ImplicitLambda => lambda(p, true, false),
             ParensResult::Parens => {
@@ -850,6 +857,7 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
         }
         IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW => {
             if !ctx.no_lambda && p.nth_at(1, ARROW) {
+                suspect_operand(p);
                 let cm = lambda(p, false, false);
                 if p.ecj {
                     return Some(cm);
@@ -911,6 +919,13 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
     }
     let cm = term3_rest(p, cm);
     Some(postfix(p, cm))
+}
+
+fn suspect_operand(p: &mut Parser<'_>) {
+    p.suspect_ecj(matches!(
+        p.prev_kind(),
+        PLUS | MINUS | STAR | SLASH | PERCENT | AMP | PIPE | CARET | AMP2 | PIPE2 | EQ2 | NEQ
+    ));
 }
 
 fn postfix(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {

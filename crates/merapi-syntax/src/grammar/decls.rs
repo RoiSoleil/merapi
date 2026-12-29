@@ -2779,6 +2779,9 @@ pub(crate) fn member_rest(
     member_prev: Option<merapi_span::TextRange>,
 ) {
     let anonymous_body = ctx.kind == BodyKind::Class && ctx.name.is_none();
+    if ctx.kind == BodyKind::Annotation {
+        p.suspect_ecj(p.last_modifier_flags & modifier_flag(DEFAULT_KW) != 0);
+    }
     let has_type_params = p.at(LT);
     if has_type_params {
         type_parameters(p);
@@ -2802,6 +2805,7 @@ pub(crate) fn member_rest(
             (_, Some(name)) => names_equal(p.nth_text(0), name),
             (_, None) => false,
         };
+        p.suspect_ecj(has_type_params && p.prev_kind() != GT);
         let mut missing_ret = false;
         if !matches_class {
             if p.ecj
