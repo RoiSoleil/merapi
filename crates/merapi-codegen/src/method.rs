@@ -1129,7 +1129,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn check_string_expr(&mut self, e: &Expr) {
         if let Some(c) = e.constant.as_ref().filter(|c| c.is_too_long()) {
-            self.check_string(crate::string_pos(self.source.text(), e), c);
+            self.check_string(e.pos, c);
         }
     }
 

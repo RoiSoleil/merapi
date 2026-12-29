@@ -176,7 +176,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if switch {
             return "compiler.misc.type.none".to_string();
         }
-        merapi_diag::raw_position(u32::from(crate::attr::pref(node.syntax())))
+        merapi_diag::raw_position(u32::from(self.pref_of(node.syntax())))
     }
 
     pub(crate) fn fork(&self) -> Attr<'a, 'c> {
@@ -1379,7 +1379,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn return_pos(&self, e: &ast::Expr) -> u32 {
         u32::from(match self.syms().ecj {
             true => start(e.syntax()),
-            false => crate::attr::pref(strip_parens(e).syntax()),
+            false => self.pref_of(strip_parens(e).syntax()),
         })
     }
 
@@ -2129,8 +2129,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         }
         let positions = vec![
-            u32::from(crate::attr::pref(self.javac_unwrapped(&t).syntax())),
-            u32::from(crate::attr::pref(self.javac_unwrapped(&e).syntax())),
+            u32::from(self.pref_of(self.javac_unwrapped(&t).syntax())),
+            u32::from(self.pref_of(self.javac_unwrapped(&e).syntax())),
         ];
         let branches = vec![a, b];
         let bad_branch = self.conditional_bad_branch(c, &branches, &positions);

@@ -305,6 +305,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) find_local: Option<TextSize>,
     pub(crate) find_probe: Option<Type>,
     pub(crate) suppress_ctor_errors: bool,
+    pub(crate) folded_chain: std::cell::Cell<Option<(TextRange, bool)>>,
 }
 
 fn labels_loop(l: &ast::LabeledStmt) -> bool {
@@ -460,6 +461,59 @@ pub(crate) fn pref(node: &SyntaxNode) -> TextSize {
     }
 }
 
+fn is_string_literal(e: &ast::Expr) -> bool {
+    matches!(e, ast::Expr::Literal(l) if matches!(l.kind(), Some(STRING_LITERAL | TEXT_BLOCK)))
+}
+
+fn plus(e: Option<ast::Expr>) -> Result<ast::BinaryExpr, Option<ast::Expr>> {
+    match e {
+        Some(ast::Expr::BinaryExpr(b)) if b.op() == Some(PLUS) => Ok(b),
+        other => Err(other),
+    }
+}
+
+fn outer_plus(b: &ast::BinaryExpr) -> Option<ast::BinaryExpr> {
+    ast::BinaryExpr::cast(b.syntax().parent()?).filter(|outer| outer.op() == Some(PLUS))
+}
+
+fn has_adjacent_strings(mut chain: ast::BinaryExpr) -> bool {
+    let mut before = false;
+    loop {
+        let literal = chain.rhs().as_ref().is_some_and(is_string_literal);
+        if literal && before {
+            return true;
+        }
+        before = literal;
+        chain = match plus(chain.lhs()) {
+            Ok(inner) => inner,
+            Err(first) => return before && first.as_ref().is_some_and(is_string_literal),
+        };
+    }
+}
+
+fn folded_operand(b: &ast::BinaryExpr) -> Option<ast::Expr> {
+    let mut operand = b.rhs()?;
+    if !is_string_literal(&operand) {
+        return Some(operand);
+    }
+    let next = outer_plus(b).and_then(|outer| outer.rhs());
+    if next.as_ref().is_some_and(is_string_literal) {
+        return None;
+    }
+    let mut left = b.lhs();
+    loop {
+        let (previous, rest) = match plus(left) {
+            Ok(inner) => (inner.rhs(), inner.lhs()),
+            Err(first) => (first, None),
+        };
+        match previous.filter(is_string_literal) {
+            Some(literal) => operand = literal,
+            None => return Some(operand),
+        }
+        left = rest;
+    }
+}
+
 impl<'a, 'c> Attr<'a, 'c> {
     #[cold]
     fn untargeted_variable(&mut self, from: usize, at: Span, name: Symbol) {
@@ -505,6 +559,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             in_prologue: false,
             early_owner: None,
             early_restricted: false,
+            folded_chain: std::cell::Cell::new(None),
             case_label_uses: Vec::new(),
             case_label_refs: Vec::new(),
             case_label_exprs: Vec::new(),
@@ -702,7 +757,39 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn span_of(&self, node: &SyntaxNode) -> Span {
-        node_span(self.cx.file, pref(node), node)
+        node_span(self.cx.file, self.pref_of(node), node)
+    }
+
+    pub(crate) fn pref_of(&self, node: &SyntaxNode) -> TextSize {
+        let folded = match ast::BinaryExpr::cast(node.clone()) {
+            Some(b) if b.op() == Some(PLUS) && !self.syms().ecj && self.in_folded_chain(&b) => {
+                folded_operand(&b)
+            }
+            _ => None,
+        };
+        folded.map_or_else(|| pref(node), |operand| start(operand.syntax()))
+    }
+
+    fn in_folded_chain(&self, b: &ast::BinaryExpr) -> bool {
+        let range = b.syntax().text_range();
+        if let Some((chain, folded)) = self.folded_chain.get()
+            && chain.start() == range.start()
+            && chain.end() >= range.end()
+        {
+            return folded;
+        }
+        let mut top = b.clone();
+        while let Some(outer) = outer_plus(&top) {
+            top = outer;
+        }
+        let operand = top
+            .syntax()
+            .parent()
+            .is_some_and(|p| matches!(p.kind(), BINARY_EXPR | INSTANCEOF_EXPR));
+        let chain = top.syntax().text_range();
+        let folded = !operand && has_adjacent_strings(top);
+        self.folded_chain.set(Some((chain, folded)));
+        folded
     }
 
     pub(crate) fn has_errors_since(&self, mark: usize) -> bool {
@@ -2995,7 +3082,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let shown = [types.display(elem), types.display(var_param)];
         let pos = list
             .and_then(|l| l.args().last())
-            .map_or(last.pos, |a| pref(a.syntax()));
+            .map_or(last.pos, |a| self.pref_of(a.syntax()));
         let at = Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
         self.diags.push(
             Diagnostic::warning(crate::lint_messages::INEXACT_NON_VARARGS_CALL)

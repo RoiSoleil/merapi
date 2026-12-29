@@ -283,7 +283,7 @@ impl Attr<'_, '_> {
                             continue;
                         };
                         let v = self.value(&e);
-                        let pos = pref(e.syntax());
+                        let pos = self.pref_of(e.syntax());
                         let at = self.span_of(e.syntax());
                         let is_var_ref = matches!(
                             v.kind,

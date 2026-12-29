@@ -461,7 +461,7 @@ fn generate_class(
             value.constant.as_ref().is_some_and(Const::is_too_long)
         };
         if let Some(value) = values.find(long) {
-            limits.push((0, string_pos(source.text(), value), Limit::String));
+            limits.push((0, value.pos, Limit::String));
         }
     }
     for mi in gen_order(unit, opts.javac) {
@@ -961,44 +961,6 @@ fn generate_class(
     let result = cb.finish_javac_order(w, &extra);
     RESOLVE_CACHE.with(|cell| *cell.borrow_mut() = resolve_cache);
     result.map_err(|error| write_failure(&cb, error))
-}
-
-fn string_pos(source: &str, e: &merapi_check::ir::Expr) -> TextSize {
-    let plus = usize::from(e.pos);
-    TextSize::from(folded_start(source, plus).unwrap_or(plus) as u32)
-}
-
-fn folded_start(source: &str, plus: usize) -> Option<usize> {
-    let left_literal = |at: usize| literal_start(source.get(..at)?.trim_end());
-    let plus_before = |at: usize| {
-        let left = source.get(..at)?.trim_end().strip_suffix('+')?;
-        (!left.ends_with('+')).then_some(left.len())
-    };
-    let right = source.get(plus..)?.strip_prefix('+')?.trim_start();
-    let mut first = left_literal(plus)?;
-    if !right.starts_with('"') {
-        left_literal(plus_before(first)?)?;
-        return Some(source.len() - right.len());
-    }
-    while let Some(start) = plus_before(first).and_then(left_literal) {
-        first = start;
-    }
-    Some(first)
-}
-
-fn literal_start(text: &str) -> Option<usize> {
-    let quote = match text.ends_with("\"\"\"") {
-        true => "\"\"\"",
-        false => "\"",
-    };
-    let mut rest = text.strip_suffix(quote)?;
-    loop {
-        rest = &rest[..rest.rfind(quote)?];
-        let escapes = rest.len() - rest.trim_end_matches('\\').len();
-        if escapes % 2 == 0 {
-            return Some(rest.len());
-        }
-    }
 }
 
 fn write_failure(cb: &ClassBuilder, error: WriteError) -> Failure {

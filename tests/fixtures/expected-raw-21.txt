@@ -125,6 +125,7 @@ basic/field-init-decl-line
 basic/fields-compound
 basic/final-constant-locals-not-stored
 basic/flow-targets
+basic/folded-string-lines
 basic/foreach-captured-element
 basic/foreach-intersection-wildcard-formal-bound
 basic/foreach-typevar-wildcard-formal-bound
@@ -940,6 +941,7 @@ errors/flat-binary-name-member
 errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
+errors/folded-string-positions
 errors/foreach-typevar-implicit-lambda
 errors/foreach-typevar-wildcard-reiterated
 errors/foreach-typevar-wildcard-unsubstituted-bound

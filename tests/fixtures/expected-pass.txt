@@ -136,6 +136,7 @@ basic/fields-compound
 basic/final-constant-locals-not-stored
 basic/flexible-ctor
 basic/flow-targets
+basic/folded-string-lines
 basic/foreach-captured-element
 basic/foreach-intersection-wildcard-formal-bound
 basic/foreach-typevar-wildcard-formal-bound
@@ -998,6 +999,7 @@ errors/flexible-ctor-errors
 errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
+errors/folded-string-positions
 errors/foreach-typevar-implicit-lambda
 errors/foreach-typevar-wildcard-reiterated
 errors/foreach-typevar-wildcard-unsubstituted-bound
