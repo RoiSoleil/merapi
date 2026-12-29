@@ -1138,6 +1138,12 @@ impl<'a> Attr<'a, '_> {
             )
         });
         if local
+            && self.syms().ecj
+            && let Some(e) = self.implicit_this_from(o, ctor_call || self.in_prologue, None, pos)
+        {
+            return Some(e);
+        }
+        if local
             && self.cx.sources.options.javac >= 27
             && let Some(span) = at
         {

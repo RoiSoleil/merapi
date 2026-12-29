@@ -121,3 +121,8 @@ fn lambdas_are_deserialized_by_their_instantiated_type() {
 fn annotations_of_the_receiver_are_written_once() {
     runs("receiver_annotations", &["ecj", "javac"]);
 }
+
+#[test]
+fn local_classes_take_the_innermost_compatible_instance() {
+    runs("local_class_outer", &["ecj"]);
+}
