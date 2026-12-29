@@ -291,6 +291,9 @@ impl ClassBuilder {
                     error @ (WriteError::CodeTooLarge
                     | WriteError::TooMany("local slots" | "stack slots")),
                 ) => self.limits.push((index, error)),
+                Err(WriteError::BadConstant(_)) if pool.overflowed() => {
+                    return Err(WriteError::PoolOverflow);
+                }
                 other => other?,
             }
         }

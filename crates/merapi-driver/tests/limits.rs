@@ -349,3 +349,15 @@ fn the_generation_stops_after_a_class_beyond_a_limit() {
     let (_, _, written) = compile(&jdk.home, "ecj", &source);
     assert_eq!(written, ["A.class", "C$K.class", "E.class"]);
 }
+
+#[test]
+fn a_pool_filled_by_the_code_is_reported_like_javac() {
+    let arrays = list(7, " ", |a| {
+        let values = list(5000, ",", |i| format!("{}.5", a * 5000 + i));
+        format!("double[] m{a}() {{ return new double[] {{{values}}}; }}")
+    });
+    check(
+        &format!("class C {{ {arrays} }}"),
+        &[("too many constants", "class")],
+    );
+}
