@@ -278,13 +278,14 @@ fn diagnose(
         let (root, repaired) = reparse(&repairs);
         diagnostics = repaired;
         let source = source.repaired(&repairs);
-        let count = repairs.len();
+        let mut cut = false;
         for (start, end) in touched {
             if let Some(at) = parse::broken_at(&source, start, end) {
                 partial::keep(&root, start, end, at, &mut repairs);
+                cut = true;
             }
         }
-        if repairs.len() != count {
+        if cut {
             diagnostics = reparse(&repairs).1;
         }
     }

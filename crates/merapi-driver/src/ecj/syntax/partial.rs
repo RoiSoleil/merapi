@@ -76,7 +76,9 @@ pub fn keep(root: &SyntaxNode, start: u32, end: u32, at: u32, repairs: &mut Vec<
         RepairPlace::After(place) => {
             !(start..=end).contains(&place) || kept.iter().any(|k| k.0 < place && place <= k.1)
         }
-        RepairPlace::Over(..) => true,
+        RepairPlace::Over(from, to) => {
+            from < start || to > end || kept.iter().any(|k| k.0 <= from && to <= k.1)
+        }
     });
     let mut from = start;
     kept.push((end, end));
