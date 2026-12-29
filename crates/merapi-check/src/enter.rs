@@ -5855,7 +5855,15 @@ impl Sources {
              -> bool {
                 let node = tref.syntax();
                 let Some(id) = ty.class_id() else {
-                    if let Type::TypeVar(_) | Type::Primitive(_) = ty {
+                    if let Type::TypeVar(_) = ty
+                        && self.options.ecj.active
+                    {
+                        d.push(
+                            Diagnostic::error(messages::ECJ_TYPE_PARAMETER_AS_SUPERTYPE)
+                                .arg(node.text().to_string().trim())
+                                .at(Span::new(file.file, crate::unused::trimmed_range(node))),
+                        );
+                    } else if let Type::TypeVar(_) | Type::Primitive(_) = ty {
                         d.push(scope.type_found_req(ty, "class", node));
                     } else if let Type::Array(_) = ty {
                         let pos = crate::annotate::type_tree_pos(node);

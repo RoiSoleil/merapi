@@ -1,3 +1,4 @@
+mod checks;
 mod diagnose;
 mod lex;
 mod modifiers;
@@ -40,6 +41,8 @@ fn replaced(d: &Diagnostic) -> bool {
         && !OWN_CHECKS.contains(&d.key)
         && (d.key.ecj.starts_with("Syntax error")
             || d.key == messages::PREMATURE_EOF
+            || d.key == messages::ASSERT_AS_IDENTIFIER
+            || d.key == messages::ENUM_AS_IDENTIFIER
             || merapi_syntax::lexical(d.key))
 }
 
@@ -188,7 +191,7 @@ fn diagnose(
                 .any(|&(start, end)| (start..end).contains(&at))
         })
     };
-    if found.problems.is_empty() {
+    if found.problems.is_empty() && found.checked.is_empty() {
         let (_, repaired) = reparse(&[]);
         let kept = repaired.into_iter();
         return kept
@@ -201,7 +204,7 @@ fn diagnose(
         .filter(|d| d.key == messages::RESTRICTED_TYPE_NOT_ALLOWED_ARRAY);
     let arrays: Vec<Diagnostic> = arrays.cloned().collect();
     let known: Vec<_> = diagnostics.iter().map(|d| (d.key, place(d))).collect();
-    let mut repairs: Vec<Repair> = Vec::new();
+    let mut repairs: Vec<Repair> = found.adapted;
     let closes = |start: u32, edit: &Edit| {
         edit.over && edit.start == start && edit.tokens.is_empty() && source.emptily_closed(start)
     };
@@ -296,6 +299,7 @@ fn diagnose(
     let mut all: Vec<Diagnostic> = found
         .problems
         .into_iter()
+        .chain(found.checked)
         .map(|p| {
             let mut d = error(p.key, p.start, p.end);
             d.args = p.args;

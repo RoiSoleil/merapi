@@ -2885,7 +2885,7 @@ fn attempt(
                         .iter()
                         .filter(|d| {
                             d.severity == merapi_diag::Severity::Error
-                                && d.key.ecj.starts_with("Syntax error")
+                                && merapi_syntax::breaks_the_syntax(d.key)
                                 && d.key != merapi_syntax::messages::INSERT_CLOSING_SCOPE
                                 && !(d.key == merapi_syntax::messages::INSERT_TO_COMPLETE
                                     && matches!(
@@ -2901,7 +2901,7 @@ fn attempt(
                 parsed_cache.iter().flat_map(|(file, (_, diagnostics))| {
                     diagnostics.iter().filter_map(|d| {
                         if d.severity == merapi_diag::Severity::Error
-                            && (d.key.ecj.starts_with("Syntax error")
+                            && (merapi_syntax::breaks_the_syntax(d.key)
                                 || d.key == merapi_syntax::messages::PREMATURE_EOF)
                         {
                             d.primary.as_ref().map(|l| {

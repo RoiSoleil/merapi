@@ -3511,6 +3511,11 @@ pub const ECJ_INSTANCEOF_TYPE_PARAMETER: MessageKey = ecj_only(
     "Cannot perform instanceof check against type parameter {0}. Use its erasure {1} instead since further generic type information will be erased at runtime",
 );
 
+pub const ECJ_TYPE_PARAMETER_AS_SUPERTYPE: MessageKey = ecj_only(
+    "M3075",
+    "Cannot refer to the type parameter {0} as a supertype",
+);
+
 const fn ecj_only(code: &'static str, text: &'static str) -> MessageKey {
     MessageKey {
         code,

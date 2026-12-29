@@ -1,6 +1,9 @@
 use std::sync::OnceLock;
 
+use merapi_syntax::Repair;
+
 use super::Problem;
+use super::checks::{Checks, Part};
 use super::diagnose::{DiagnoseParser, Edit};
 use super::lex::{Interval, LexStream};
 use super::modifiers::{bodiless, modifier};
@@ -77,6 +80,7 @@ struct Pass {
     outcome: Outcome,
     bodies: Vec<Body>,
     at: u32,
+    checks: Checks,
 }
 
 fn pass(src: &Source, first: Token, start: u32, limit: u32, diet: bool) -> Pass {
@@ -90,6 +94,8 @@ fn pass(src: &Source, first: Token, start: u32, limit: u32, diet: bool) -> Pass 
     let mut bodies = Vec::new();
     let mut end_name = "end of initializer";
     let mut modifiers: Vec<u8> = Vec::new();
+    let mut checks = Checks::default();
+    let mut parts: Vec<Part> = Vec::new();
     let mut interfaces: Vec<bool> = Vec::new();
     let mut ignored = false;
     let outcome = 'terminals: loop {
@@ -105,7 +111,16 @@ fn pass(src: &Source, first: Token, start: u32, limit: u32, diet: bool) -> Pass 
         } else if act == ACCEPT_ACTION {
             break Outcome::Accepted;
         } else {
+            let (at, end) = (scanner.start, scanner.end);
+            if token == t::VOID {
+                checks.void(src, at, end);
+            }
             let read = scanner.next(&Running(tables, &stack));
+            parts.push(Part {
+                start: at,
+                end,
+                pattern: false,
+            });
             if let Some((start, end)) = scanner.jumped.take() {
                 bodies.push(Body {
                     start,
@@ -139,6 +154,26 @@ fn pass(src: &Source, first: Token, start: u32, limit: u32, diet: bool) -> Pass 
             act = tables.nt_action(stack.at(stack.top), tables.lhs(act));
             stack.unstacked = act;
             let kept = modifiers.len() - (tables.pops(rule) + 1) as usize;
+            let (below, own) = parts.split_at(kept);
+            checks.reduce(src, rule, own, below);
+            let part = match &parts[kept..] {
+                [] => Part {
+                    start: scanner.start,
+                    end: scanner.start,
+                    pattern: false,
+                },
+                [only] => Part {
+                    pattern: only.pattern || matches!(rule, 456 | 457),
+                    ..*only
+                },
+                [first, .., last] => Part {
+                    start: first.start,
+                    end: last.end,
+                    pattern: rule == 457 || rule == 453 && last.pattern,
+                },
+            };
+            parts.truncate(kept);
+            parts.push(part);
             let own = match tables.rule(rule) {
                 name if name.starts_with("Modifiers") => {
                     modifiers[kept..].iter().fold(0, |all, m| all | m)
@@ -184,6 +219,7 @@ fn pass(src: &Source, first: Token, start: u32, limit: u32, diet: bool) -> Pass 
         outcome,
         bodies,
         at: scanner.start,
+        checks,
     }
 }
 
@@ -206,6 +242,8 @@ pub struct Found {
     pub failed: Vec<(u32, u32)>,
     pub dropped: Vec<(u32, u32)>,
     pub problems: Vec<Problem>,
+    pub checked: Vec<Problem>,
+    pub adapted: Vec<Repair>,
     pub edits: Vec<Edit>,
     pub ignored: Vec<(u32, u32)>,
     pub untyped: Option<Vec<(u32, u32)>>,
@@ -240,8 +278,14 @@ impl Found {
         }
     }
 
+    fn check(&mut self, read: &mut Pass) {
+        self.checked.append(&mut read.checks.problems);
+        self.adapted.append(&mut read.checks.repairs);
+    }
+
     fn body(&mut self, src: &Source, body: &Body, max: usize) {
-        let read = pass(src, t::TWIDDLE, body.start, body.end, false);
+        let mut read = pass(src, t::TWIDDLE, body.start, body.end, false);
+        self.check(&mut read);
         match read.outcome {
             Outcome::Accepted => {}
             Outcome::Lexical(problem) => {
@@ -270,12 +314,15 @@ pub fn unit(src: &Source, max: usize) -> Option<Found> {
         failed: Vec::new(),
         dropped: Vec::new(),
         problems: Vec::new(),
+        checked: Vec::new(),
+        adapted: Vec::new(),
         edits: Vec::new(),
         ignored: Vec::new(),
         untyped: None,
         bodies: Vec::new(),
     };
-    let whole = pass(src, t::PLUS_PLUS, 0, src.end(), true);
+    let mut whole = pass(src, t::PLUS_PLUS, 0, src.end(), true);
+    found.check(&mut whole);
     let bodies = match whole.outcome {
         Outcome::Accepted => whole.bodies,
         Outcome::Lexical(problem) => {

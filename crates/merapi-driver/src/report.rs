@@ -586,7 +586,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         let file = |d: &Diagnostic| d.primary.as_ref().map(|l| l.span.file);
         crate::ecj::syntax::repeated(d)
             && self.ecj_buffered_errors().iter().any(|(other, _)| {
-                other.key.ecj.starts_with("Syntax error") && file(other) == file(d)
+                merapi_syntax::breaks_the_syntax(other.key) && file(other) == file(d)
             })
     }
 

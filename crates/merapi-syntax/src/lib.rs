@@ -304,6 +304,12 @@ pub fn lexical(key: MessageKey) -> bool {
     .contains(&key)
 }
 
+pub fn breaks_the_syntax(key: MessageKey) -> bool {
+    key.ecj.starts_with("Syntax error")
+        && key != messages::TYPE_ANNOTATIONS_ILLEGAL_HERE
+        && key != messages::ILLEGAL_MODIFIERS_FOR_ELIDED_TYPE
+}
+
 pub fn debug_tree(node: &SyntaxNode) -> String {
     let mut out = String::new();
     let mut depth = 0usize;

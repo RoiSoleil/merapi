@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::OnceLock;
 
 use merapi_syntax::{LexError, Lexed, Repair, SyntaxKind as K, lexical};
@@ -28,6 +28,13 @@ struct Raw {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct Lexeme {
+    pub kind: Token,
+    pub start: u32,
+    pub end: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct Comment {
     pub start: u32,
     pub end: u32,
@@ -49,6 +56,7 @@ pub struct Source<'a> {
     pub text: &'a str,
     faults: Vec<LexError>,
     raws: Vec<Raw>,
+    lexemes: OnceCell<Vec<Lexeme>>,
     comments: Vec<Comment>,
     newlines: Vec<u32>,
     pub options: Options,
@@ -450,6 +458,7 @@ impl<'a> Source<'a> {
             text,
             faults: errors,
             raws,
+            lexemes: OnceCell::new(),
             comments,
             newlines: newlines.map(|(i, _)| i as u32).collect(),
             options,
@@ -458,6 +467,32 @@ impl<'a> Source<'a> {
             work: Cell::new(0),
             nested: Cell::new(0),
         }
+    }
+
+    pub fn lexemes(&self, start: u32, end: u32) -> &[Lexeme] {
+        let all = self.lexemes.get_or_init(|| {
+            let raws = self.raws.iter();
+            raws.map(|r| Lexeme {
+                kind: r.kind,
+                start: r.start,
+                end: r.end,
+            })
+            .collect()
+        });
+        let from = self.index(start);
+        &all[from..self.index(end).max(from)]
+    }
+
+    pub fn slice(&self, start: u32, end: u32) -> &'a str {
+        &self.text[start as usize..end as usize]
+    }
+
+    pub fn left(&self, at: u32) -> Option<Token> {
+        self.raws[..self.index(at)].last().map(|r| r.kind)
+    }
+
+    pub fn before(&self, at: u32) -> u32 {
+        self.raws[..self.index(at)].last().map_or(at, |r| r.start)
     }
 
     pub fn fault(&self, start: u32, end: u32) -> Option<&LexError> {

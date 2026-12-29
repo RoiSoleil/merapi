@@ -37,7 +37,7 @@ pub fn problem_from(diagnostic: &Diagnostic, mandatory: bool, seq: usize) -> Opt
         range: label.span.range,
         message,
         mandatory,
-        syntax: diagnostic.key.ecj.starts_with("Syntax error"),
+        syntax: merapi_syntax::breaks_the_syntax(diagnostic.key),
         key: diagnostic.key,
         seq,
     })

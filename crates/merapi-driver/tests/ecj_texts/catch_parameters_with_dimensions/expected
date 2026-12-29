@@ -1,0 +1,33 @@
+false
+----------
+1. ERROR in A.java (at line 4)
+	catch (Exception e[]) { }
+	       ^^^^^^^^^^^^^
+No exception of type Exception[] can be thrown; an exception type must be a subclass of Throwable
+----------
+2. ERROR in A.java (at line 5)
+	catch (RuntimeException[] e) { }
+	       ^^^^^^^^^^^^^^^^^^
+No exception of type RuntimeException[] can be thrown; an exception type must be a subclass of Throwable
+----------
+3. ERROR in A.java (at line 6)
+	catch (java.io.IOException[] e[][]) { Missing b; }
+	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+No exception of type IOException[][][] can be thrown; an exception type must be a subclass of Throwable
+----------
+4. ERROR in A.java (at line 6)
+	catch (java.io.IOException[] e[][]) { Missing b; }
+	                                      ^^^^^^^
+Missing cannot be resolved to a type
+----------
+5. ERROR in A.java (at line 7)
+	catch (Error | Exception e[]) { }
+	       ^^^^^^^^^^^^^^^^^^^^^
+Illegal attempt to create arrays of union types
+----------
+6. ERROR in A.java (at line 8)
+	catch (ClassCastException[] | IllegalStateException e) { }
+	       ^^^^^^^^^^^^^^^^^^^^
+No exception of type ClassCastException[] can be thrown; an exception type must be a subclass of Throwable
+----------
+6 problems (6 errors)

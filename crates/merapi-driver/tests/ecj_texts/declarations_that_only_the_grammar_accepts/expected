@@ -1,0 +1,113 @@
+false
+----------
+1. ERROR in A.java (at line 2)
+	public A, @Deprecated static B { }, C;
+	       ^
+Illegal modifier for the enum constant A; no modifier is allowed
+----------
+2. ERROR in A.java (at line 2)
+	public A, @Deprecated static B { }, C;
+	                             ^
+Illegal modifier for the enum constant B; no modifier is allowed
+----------
+3. ERROR in A.java (at line 3)
+	void m() { Missing a; }
+	           ^^^^^^^
+Missing cannot be resolved to a type
+----------
+4. ERROR in A.java (at line 5)
+	@interface I extends Object {
+	           ^
+Annotation type declaration cannot have an explicit superclass
+----------
+5. ERROR in A.java (at line 7)
+	I() { }
+	^^^
+Annotation type declaration cannot have a constructor
+----------
+6. ERROR in A.java (at line 8)
+	c();
+	^^^
+Return type for the method is missing
+----------
+7. ERROR in A.java (at line 9)
+	@Deprecated d();
+	            ^^^
+Return type for the method is missing
+----------
+8. ERROR in A.java (at line 11)
+	@interface J implements Runnable { int f(); }
+	           ^
+Annotation type declaration cannot have explicit superinterfaces
+----------
+9. ERROR in A.java (at line 13)
+	R throws Exception, Error { Missing b; }
+	^^^^^^^^^^^^^^^^^^^^^^^^^
+Throws clause not allowed for canonical constructor R
+----------
+10. ERROR in A.java (at line 13)
+	R throws Exception, Error { Missing b; }
+	                            ^^^^^^^
+Missing cannot be resolved to a type
+----------
+11. ERROR in A.java (at line 16)
+	C { Missing c; }
+	^
+A compact constructor is allowed only in record classes
+----------
+12. ERROR in A.java (at line 16)
+	C { Missing c; }
+	    ^^^^^^^
+Missing cannot be resolved to a type
+----------
+13. ERROR in A.java (at line 17)
+	void m(int a, C this) { }
+	                ^^^^
+Only the first formal parameter may be declared explicitly as 'this'
+----------
+14. ERROR in A.java (at line 18)
+	void n(C this, int b, C C.this) { }
+	                          ^^^^
+Only the first formal parameter may be declared explicitly as 'this'
+----------
+15. ERROR in A.java (at line 20)
+	java.util.function.Function<String, String> f = (final x) -> x;
+	                                                       ^
+Syntax error, modifiers and annotations are not allowed for the lambda parameter x as its type is elided
+----------
+16. ERROR in A.java (at line 21)
+	java.util.function.Function<String, String> g = (String this) -> null;
+	                                                        ^^^^
+Lambda expressions cannot declare a this parameter
+----------
+17. ERROR in A.java (at line 22)
+	int[][] h = new int[][3], i = new int[2][][4];
+	                      ^
+Cannot specify an array dimension after an empty dimension
+----------
+18. ERROR in A.java (at line 22)
+	int[][] h = new int[][3], i = new int[2][][4];
+	                              ^^^^^^^^^^^^^^^
+Type mismatch: cannot convert from int[][][] to int[][]
+----------
+19. ERROR in A.java (at line 22)
+	int[][] h = new int[][3], i = new int[2][][4];
+	                                           ^
+Cannot specify an array dimension after an empty dimension
+----------
+20. ERROR in A.java (at line 23)
+	Missing d;
+	^^^^^^^
+Missing cannot be resolved to a type
+----------
+21. ERROR in A.java (at line 26)
+	class D<X> extends X { }
+	                   ^
+Cannot refer to the type parameter X as a supertype
+----------
+22. ERROR in A.java (at line 27)
+	class G<X> { class H implements X { } }
+	                                ^
+Cannot refer to the type parameter X as a supertype
+----------
+22 problems (22 errors)

@@ -1,0 +1,13 @@
+false
+----------
+1. ERROR in A.java (at line 4)
+	case Integer i when i > 1, null -> 1;
+	                           ^^^^
+Cannot mix pattern with other case labels
+----------
+2. ERROR in A.java (at line 4)
+	case Integer i when i > 1, null -> 1;
+	                           ^^^^
+A null case label has to be either the only expression in a case label or the first expression followed only by a default
+----------
+2 problems (2 errors)

@@ -1,0 +1,73 @@
+false
+----------
+1. ERROR in A.java (at line 2)
+	import static java.lang.@T Math.max;
+	                        ^^
+Syntax error, type annotations are illegal here
+----------
+2. ERROR in A.java (at line 3)
+	import java.util.@T(1) concurrent.*;
+	                 ^^
+Syntax error, type annotations are illegal here
+----------
+3. ERROR in A.java (at line 5)
+	int f = @T A.g;
+	        ^^
+Syntax error, type annotations are illegal here
+----------
+4. ERROR in A.java (at line 7)
+	int h = @T A.g + 1, i = @T A.m(2);
+	        ^^
+Syntax error, type annotations are illegal here
+----------
+5. ERROR in A.java (at line 7)
+	int h = @T A.g + 1, i = @T A.m(2);
+	                        ^^
+Syntax error, type annotations are illegal here
+----------
+6. ERROR in A.java (at line 9)
+	Object o = @T int.class, p = A @T [].class, q = int @T @U [].class;
+	           ^^
+Syntax error, type annotations are illegal here
+----------
+7. ERROR in A.java (at line 9)
+	Object o = @T int.class, p = A @T [].class, q = int @T @U [].class;
+	                               ^^
+Syntax error, type annotations are illegal here
+----------
+8. ERROR in A.java (at line 9)
+	Object o = @T int.class, p = A @T [].class, q = int @T @U [].class;
+	                                                    ^^^^^
+Syntax error, type annotations are illegal here
+----------
+9. ERROR in A.java (at line 10)
+	Object r() { return @T A.this; }
+	                    ^^
+Syntax error, type annotations are illegal here
+----------
+10. ERROR in A.java (at line 13)
+	a.@T g = 1;
+	  ^^
+Syntax error, type annotations are illegal here
+----------
+11. WARNING in A.java (at line 13)
+	a.@T g = 1;
+	     ^
+The static field A.g should be accessed in a static way
+----------
+12. ERROR in A.java (at line 14)
+	a = @T(value = 2) A.this;
+	    ^^
+Syntax error, type annotations are illegal here
+----------
+13. ERROR in A.java (at line 15)
+	Missing b;
+	^^^^^^^
+Missing cannot be resolved to a type
+----------
+14. ERROR in A.java (at line 18)
+	sealed interface S permits @T P { }
+	                           ^^
+Syntax error, type annotations are illegal here
+----------
+14 problems (13 errors, 1 warning)

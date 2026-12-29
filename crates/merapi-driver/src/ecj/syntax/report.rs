@@ -15,7 +15,7 @@ pub struct Problem {
     pub end: u32,
 }
 
-const fn ecj(code: &'static str, text: &'static str) -> MessageKey {
+pub const fn ecj(code: &'static str, text: &'static str) -> MessageKey {
     MessageKey {
         code,
         merapi: text,
