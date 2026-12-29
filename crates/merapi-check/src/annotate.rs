@@ -3677,7 +3677,16 @@ fn collect_annotations(
             if let Some(recv) = list.receiver() {
                 let recv_mods = recv.syntax().children().find_map(ast::Modifiers::cast);
                 let ra = attr.annotate(recv_mods.as_ref(), DeclKind::Parameter, "this");
-                let recv_ty = cx.this_type.clone();
+                let recv_ty = match (m, &cx.this_type) {
+                    (ast::Member::ConstructorDecl(_), Type::Class(c)) => {
+                        c.outer.clone().or_else(|| {
+                            let outer = cx.sources.outer_class(cx.types.model, c.class)?;
+                            Some(Type::class(outer))
+                        })
+                    }
+                    _ => None,
+                };
+                let recv_ty = recv_ty.unwrap_or_else(|| cx.this_type.clone());
                 let rt = recv.syntax().children().find_map(ast::Type::cast);
                 let at = rt.as_ref().map(|t| start(t.syntax())).unwrap_or(pos);
                 let mut ts = ra.types;

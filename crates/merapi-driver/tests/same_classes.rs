@@ -39,13 +39,22 @@ fn same_classes(name: &str) {
                     .output()
                     .unwrap();
                 let errors = String::from_utf8_lossy(&output.stderr);
-                assert!(output.status.success(), "JDK {}: {errors}", jdk.feature);
-                classes(&out)
+                match output.status.success() {
+                    true => Ok(classes(&out)),
+                    false => Err(errors.replace('\r', "")),
+                }
             };
             let expected = compile(Command::new(jdk.javac()), "javac");
             let mut merapi = Command::new(env!("CARGO_BIN_EXE_merapi"));
             merapi.arg("--mode=javac");
             let actual = compile(merapi, "merapi");
+            let (expected, actual) = match (expected, actual) {
+                (Ok(expected), Ok(actual)) => (expected, actual),
+                (expected, actual) => {
+                    assert_eq!(expected, actual, "JDK {}", jdk.feature);
+                    continue;
+                }
+            };
             assert!(expected.keys().eq(actual.keys()), "JDK {}", jdk.feature);
             for (class, bytes) in &expected {
                 if actual[class] != *bytes {
@@ -101,4 +110,9 @@ fn explicit_casts_keep_the_checks_of_javac() {
 #[test]
 fn receivers_with_several_bounds_are_cast_to_the_declaring_class() {
     same_classes("BoundedReceivers");
+}
+
+#[test]
+fn receivers_of_constructors_keep_their_annotations() {
+    same_classes("ReceiverAnnotations");
 }
