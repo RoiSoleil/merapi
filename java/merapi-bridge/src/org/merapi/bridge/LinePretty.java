@@ -24,6 +24,7 @@ final class LinePretty extends Pretty {
     private final int[] lineStarts;
     private int line;
     private final int lastLine;
+    private JCTree.JCBlock block;
     private List<? extends JCTree> blockStats;
     private long blockEnd = -1;
     boolean explicit;
@@ -159,6 +160,9 @@ final class LinePretty extends Pretty {
 
     @Override
     public void printStat(JCTree tree) throws IOException {
+        if (block != null && tree != null && Reemitter.implicitSuper(block, tree)) {
+            return;
+        }
         if (tree != null) {
             reach(TreeInfo.getStartPos(tree));
         }
@@ -279,12 +283,15 @@ final class LinePretty extends Pretty {
     @Override
     public void visitBlock(JCTree.JCBlock tree) {
         List<? extends JCTree> saved = blockStats;
+        JCTree.JCBlock savedBlock = block;
+        block = tree;
         long savedEnd = blockEnd;
         blockStats = tree.stats;
         blockEnd = TreeInfo.endPos(tree);
         try {
             super.visitBlock(tree);
         } finally {
+            block = savedBlock;
             blockStats = saved;
             blockEnd = savedEnd;
         }

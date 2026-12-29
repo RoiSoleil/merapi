@@ -1681,6 +1681,7 @@ processing/edit-trees-fallback-error
 processing/edit-trees-groups
 processing/edit-trees-header-comment
 processing/edit-trees-implicit
+processing/enum-constant-bodies
 processing/implicit-discovery
 processing/implicit-discovery-quiet
 processing/messager

@@ -1,9 +1,11 @@
 package org.merapi.bridge;
 
+import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.ModifiersTree;
+import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.JavacTask;
@@ -61,6 +63,25 @@ final class Reemitter implements TaskListener {
         }
     }
 
+    static boolean implicitSuper(JCTree.JCBlock block, JCTree statement) {
+        return statement.pos == block.pos
+                && statement instanceof JCTree.JCExpressionStatement expression
+                && expression.expr instanceof JCTree.JCMethodInvocation call
+                && call.args.isEmpty()
+                && call.meth instanceof JCTree.JCIdent name
+                && name.name.contentEquals("super");
+    }
+
+    private static List<? extends StatementTree> written(BlockTree tree) {
+        JCTree.JCBlock block = (JCTree.JCBlock) tree;
+        for (JCTree.JCStatement statement : block.stats) {
+            if (implicitSuper(block, statement)) {
+                return block.stats.stream().filter(s -> !implicitSuper(block, s)).toList();
+            }
+        }
+        return block.stats;
+    }
+
     private static final class Shape extends TreeScanner<Void, Void> {
         long hash = 17;
 
@@ -70,6 +91,12 @@ final class Reemitter implements TaskListener {
 
         void mix(long value) {
             hash = (hash ^ value) * 0x100000001b3L;
+        }
+
+        @Override
+        public Void visitBlock(BlockTree block, Void unused) {
+            scan(written(block), null);
+            return null;
         }
 
         @Override
@@ -97,6 +124,12 @@ final class Reemitter implements TaskListener {
 
         void mix(long value) {
             hash = (hash ^ value) * 0x100000001b3L;
+        }
+
+        @Override
+        public Void visitBlock(BlockTree block, Void unused) {
+            scan(written(block), null);
+            return null;
         }
 
         @Override
@@ -168,7 +201,9 @@ final class Reemitter implements TaskListener {
             shape.mix(System.identityHashCode(method.thrown));
             shape.mix(System.identityHashCode(method.body));
             if (method.body != null) {
-                shape.mix(System.identityHashCode(method.body.stats));
+                var stats = method.body.stats;
+                boolean added = stats.nonEmpty() && implicitSuper(method.body, stats.head);
+                shape.mix(System.identityHashCode(added ? stats.tail : stats));
             }
         } else if (tree instanceof JCTree.JCVariableDecl variable) {
             shape.mix(variable.mods.flags);
