@@ -383,6 +383,9 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         if target.is_primitive() || self.assignable(&e.ty, &target) {
             return e;
         }
+        if !self.types.syms.ecj && is_functional(&e) {
+            return e;
+        }
         self.cast(e, target)
     }
 
@@ -971,6 +974,14 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             | StmtKind::Empty
             | StmtKind::LocalClass { .. } => {}
         }
+    }
+}
+
+fn is_functional(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Lambda(_) | ExprKind::MethodRef(_) => true,
+        ExprKind::Seq { then, .. } => is_functional(then),
+        _ => false,
     }
 }
 

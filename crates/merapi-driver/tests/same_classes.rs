@@ -121,3 +121,8 @@ fn receivers_of_constructors_keep_their_annotations() {
 fn classes_in_the_lambdas_of_a_prologue_do_not_capture_this() {
     same_classes("PrologueClasses");
 }
+
+#[test]
+fn functional_arguments_have_no_cast() {
+    same_classes("FunctionalArguments");
+}
