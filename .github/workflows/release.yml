@@ -24,8 +24,10 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
+            container: almalinux:9
             target: linux-x86_64
           - os: ubuntu-24.04-arm
+            container: almalinux:9
             target: linux-aarch64
           - os: macos-latest
             target: macos-aarch64
@@ -35,8 +37,13 @@ jobs:
           - os: windows-latest
             target: windows-x86_64
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     steps:
+      - if: matrix.container
+        run: dnf install -y gcc git tar gzip findutils binutils
       - uses: actions/checkout@v5
+      - if: matrix.container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Check the version and the notes of the tag
         if: github.ref_type == 'tag' && matrix.target == 'linux-x86_64'
         run: |
@@ -80,6 +87,16 @@ jobs:
               cp "target/release-jni/$jni" "natives/${{ matrix.target }}/"
             fi
           done
+      - name: Check the glibc of the Linux files
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          for file in target/release/merapi target/release-jni/libmerapi_jni.so; do
+            newest=$(objdump -T "$file" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 1)
+            echo "$file: $newest"
+            [ "$(printf '%s\n' GLIBC_2.34 "$newest" | sort -V | tail -n 1)" = GLIBC_2.34 ] ||
+              { echo "::error::$file needs $newest, newer than GLIBC_2.34"; exit 1; }
+          done
       - name: Package (Unix)
         if: runner.os != 'Windows'
         shell: bash
@@ -88,6 +105,8 @@ jobs:
           mkdir -p "dist/$name"
           cp target/release/merapi "dist/$name/"
           ln -s merapi "dist/$name/javac"
+          mkdir "dist/$name/bin"
+          ln -s ../merapi "dist/$name/bin/merapi"
           cp scripts/merapi-jdk.sh README.md LICENSE NOTICE THIRD-PARTY-LICENSES.txt "dist/$name/"
           mkdir -p "dist/$name/lib"
           cp target/java/merapi-api.jar "dist/$name/lib/"
@@ -104,6 +123,8 @@ jobs:
           New-Item -ItemType Directory -Force "dist/$name" | Out-Null
           Copy-Item target/release/merapi.exe "dist/$name/merapi.exe"
           Copy-Item target/release/merapi.exe "dist/$name/javac.exe"
+          New-Item -ItemType Directory -Force "dist/$name/bin" | Out-Null
+          Copy-Item target/release/merapi.exe "dist/$name/bin/merapi.exe"
           Copy-Item README.md "dist/$name/"
           Copy-Item LICENSE, NOTICE, THIRD-PARTY-LICENSES.txt "dist/$name/"
           New-Item -ItemType Directory -Force "dist/$name/lib" | Out-Null

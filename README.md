@@ -50,10 +50,11 @@ Building from source requires Rust 1.100.1 or later. The workspace uses the stab
 
 ## Install
 
-Download the archive for your platform from the [releases page](https://github.com/RoiSoleil/merapi/releases) and unpack it: either a release or [`latest`](https://github.com/RoiSoleil/merapi/releases/tag/latest), rebuilt from the newest commit of `main` on every push. Check it with the `SHA256SUMS` file of the same page: `sha256sum --check --ignore-missing SHA256SUMS` on Linux, `shasum -a 256 --check --ignore-missing SHA256SUMS` on macOS, and on Windows compare its line with the hash of `Get-FileHash <archive>`. The programs are not signed. The archive contains:
+Download the archive for your platform from the [releases page](https://github.com/RoiSoleil/merapi/releases) and unpack it: either a release or [`latest`](https://github.com/RoiSoleil/merapi/releases/tag/latest), rebuilt from the newest commit of `main` on every push. Check it with the `SHA256SUMS` file of the same page: `sha256sum --check --ignore-missing SHA256SUMS` on Linux, `shasum -a 256 --check --ignore-missing SHA256SUMS` on macOS, and on Windows compare its line with the hash of `Get-FileHash <archive>`. The programs are not signed. On Linux, Merapi needs glibc 2.34 or later, as in Ubuntu 22.04, Debian 12 and RHEL 9; the native library of `merapi-maven` too. The archive contains:
 
 - `merapi` (`merapi.exe`): the compiler;
 - `javac` (`javac.exe`): the same compiler under the name `javac`, which selects `--mode=javac`;
+- `bin/merapi` (`bin/merapi.exe`): the compiler again, for tools such as SDKMAN that put `bin` on the `PATH`;
 - `merapi-jdk.sh` (Linux and macOS): a script that builds a "JDK" whose `javac` is Merapi, for build tools that want a full JDK;
 - `lib/merapi-maven.jar`: the `merapi` compiler of the Maven compiler plug-in, with native libraries for the platforms built by the release workflow;
 - `lib/merapi-api.jar` and `lib/libmerapi_jni.so` (`libmerapi_jni.dylib`, `merapi_jni.dll`): Merapi as a `javax.tools.JavaCompiler` named `merapi`, for tools that load compilers through `ServiceLoader`;
