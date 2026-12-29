@@ -142,6 +142,8 @@ The rungs are taken from ecj-non-regression-test's `projects.json`, so each one 
 
 In 1.0, `--mode=ecj` follows the options, rules and messages of ECJ but still writes javac-shaped bytecode. The 1.1.0 mode writes ECJ's bytecode: lambda and synthetic accessor names, line tables, stack frames, constant pool layout, switch maps and the rest of what the JDT Core tests compare. One reported use case is remote debugging in Eclipse, where deployed classes have to be compiled by ECJ to avoid `schema change not supported`.
 
+Other candidates for 1.1.0 or later: incremental compilation (a parse-tree cache across compilations and recompilation of dependent classes, as noted under M9), the Gradle JDK script on Windows, and tests with maven-compiler-plugin 4.
+
 ### Milestone results
 
 The figures below record individual runs at each milestone. For current limitations see the [README](README.md#known-limitations); for the real-project benchmark see M12. The earlier jtreg and JDT counts are historical, not a current list of failing tests.
