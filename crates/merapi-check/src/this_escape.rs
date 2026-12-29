@@ -902,6 +902,7 @@ impl<'a> Analyzer<'a> {
             | ExprKind::Box { expr: a, .. }
             | ExprKind::Unbox { expr: a, .. }
             | ExprKind::NullCheck(a)
+            | ExprKind::SelectorCheck(a)
             | ExprKind::Guarded(a) => self.expr(a),
             ExprKind::Seq { first, then } => {
                 self.expr(first);

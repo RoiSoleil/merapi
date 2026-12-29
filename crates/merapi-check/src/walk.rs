@@ -24,6 +24,7 @@ impl Expr {
             | ExprKind::Box { expr: a, .. }
             | ExprKind::Unbox { expr: a, .. }
             | ExprKind::NullCheck(a)
+            | ExprKind::SelectorCheck(a)
             | ExprKind::Guarded(a)
             | ExprKind::IncDec { target: a, .. } => f(a),
             ExprKind::ArrayElement { array: a, index: b }
@@ -116,6 +117,7 @@ impl Expr {
             | ExprKind::Box { expr: a, .. }
             | ExprKind::Unbox { expr: a, .. }
             | ExprKind::NullCheck(a)
+            | ExprKind::SelectorCheck(a)
             | ExprKind::Guarded(a)
             | ExprKind::IncDec { target: a, .. } => f(a),
             ExprKind::ArrayElement { array: a, index: b }

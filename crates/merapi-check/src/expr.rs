@@ -29,6 +29,7 @@ fn ecj_expr_null(e: &Expr) -> bool {
         ExprKind::Field { receiver, .. }
         | ExprKind::ArrayLength(receiver)
         | ExprKind::NullCheck(receiver)
+        | ExprKind::SelectorCheck(receiver)
         | ExprKind::Guarded(receiver) => ecj_expr_null(receiver),
         ExprKind::ArrayElement { array, .. } => ecj_expr_null(array),
         ExprKind::Invoke { receiver, args, .. } => {

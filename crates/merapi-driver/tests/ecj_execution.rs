@@ -101,3 +101,8 @@ fn references_with_a_captured_intersection_parameter_run() {
 fn early_lambdas_read_constants_of_the_outer_instance() {
     runs("early_constant", &["ecj", "javac"]);
 }
+
+#[test]
+fn null_receivers_have_the_message_of_ecj() {
+    runs("null_receivers", &["ecj"]);
+}

@@ -506,7 +506,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 let v = self.expr(v, None);
                 **a = self.cast(v, e.ty.clone());
             }
-            ExprKind::NullCheck(a) | ExprKind::Guarded(a) => {
+            ExprKind::NullCheck(a) | ExprKind::SelectorCheck(a) | ExprKind::Guarded(a) => {
                 self.sub_erased(a);
                 self.erase_in_place(&mut e.ty);
             }

@@ -777,7 +777,9 @@ impl<'u> Assign<'u> {
             | ExprKind::AssertionsDisabled
             | ExprKind::OuterThis { .. }
             | ExprKind::Captured { .. } => {}
-            ExprKind::NullCheck(inner) | ExprKind::Guarded(inner) => self.scan_expr(inner),
+            ExprKind::NullCheck(inner)
+            | ExprKind::SelectorCheck(inner)
+            | ExprKind::Guarded(inner) => self.scan_expr(inner),
             ExprKind::Bootstrap(call) => {
                 for a in &call.args {
                     self.scan_expr(a);

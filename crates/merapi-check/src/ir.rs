@@ -302,6 +302,7 @@ pub enum ExprKind {
     MethodRef(Box<MethodRef>),
     Indy(Box<Indy>),
     NullCheck(Box<Expr>),
+    SelectorCheck(Box<Expr>),
     Switch(Box<SwitchStmt>),
     Let {
         stmts: Vec<Stmt>,

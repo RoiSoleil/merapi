@@ -3277,6 +3277,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     self.null_check(e.pos);
                 }
             }
+            ExprKind::SelectorCheck(inner) => {
+                self.gen_expr(inner);
+                if self.constant_of(inner).is_none() {
+                    self.duplicate(e.pos);
+                    self.reject_null(false);
+                }
+            }
             ExprKind::Local(id) => {
                 self.load_local_id(*id);
                 self.record_annos_here(e);
@@ -3831,23 +3838,36 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             && self.refs.prunes_expr(cond, dropped)
     }
 
-    fn null_check(&mut self, pos: TextSize) {
+    fn reject_null(&mut self, get_class: bool) {
+        if get_class {
+            let i = self
+                .pool
+                .method_ref("java/lang/Object", "getClass", "()Ljava/lang/Class;");
+            let class = Symbol::intern("java/lang/Class");
+            self.op_const(Opcode::Invokevirtual, i, 1, Some(VT::Ref(class)));
+        } else {
+            let i = self.require_non_null_ref();
+            let obj = self.object_symbol();
+            self.op_const(Opcode::Invokestatic, i, 1, Some(VT::Ref(obj)));
+        }
+        self.op(Opcode::Pop, 1, None);
+    }
+
+    fn duplicate(&mut self, pos: TextSize) {
         self.resolve_pending();
         let top = self.state.top().cloned().unwrap_or(VT::Null);
         self.op(Opcode::Dup, 0, Some(top));
         self.stat_begin(pos);
-        let i = self.require_non_null_ref();
-        let obj = self.object_symbol();
-        self.op_const(Opcode::Invokestatic, i, 1, Some(VT::Ref(obj)));
-        self.op(Opcode::Pop, 1, None);
+    }
+
+    fn null_check(&mut self, pos: TextSize) {
+        self.duplicate(pos);
+        self.reject_null(self.opts.ecj);
     }
 
     fn null_check_consuming(&mut self, pos: TextSize) {
         self.stat_begin(pos);
-        let i = self.require_non_null_ref();
-        let obj = self.object_symbol();
-        self.op_const(Opcode::Invokestatic, i, 1, Some(VT::Ref(obj)));
-        self.op(Opcode::Pop, 1, None);
+        self.reject_null(self.opts.ecj);
     }
 
     fn inline_constant_cond(&mut self, e: &'u Expr) -> Option<Cond> {

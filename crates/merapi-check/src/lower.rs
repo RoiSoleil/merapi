@@ -2049,7 +2049,8 @@ impl Rewriter<'_> {
             | ExprKind::Convert { expr: a, .. }
             | ExprKind::Box { expr: a, .. }
             | ExprKind::InstanceOf { expr: a, .. }
-            | ExprKind::NullCheck(a) => self.expr(ctx, a),
+            | ExprKind::NullCheck(a)
+            | ExprKind::SelectorCheck(a) => self.expr(ctx, a),
             ExprKind::Unbox { expr: a, .. } => {
                 let boxed = a.ty.clone();
                 self.expr(ctx, a);

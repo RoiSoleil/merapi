@@ -196,7 +196,9 @@ impl<'u, 't> Exc<'u, 't> {
                     }
                 }
             }
-            ExprKind::NullCheck(a) | ExprKind::Guarded(a) => self.expr(a),
+            ExprKind::NullCheck(a) | ExprKind::SelectorCheck(a) | ExprKind::Guarded(a) => {
+                self.expr(a)
+            }
             ExprKind::Bootstrap(call) => {
                 for a in &call.args {
                     self.expr(a);

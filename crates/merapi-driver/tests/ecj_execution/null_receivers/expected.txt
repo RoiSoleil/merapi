@@ -1,0 +1,3 @@
+Cannot invoke "Object.getClass()" because "m" is null
+Cannot invoke "Object.getClass()" because "m" is null
+null

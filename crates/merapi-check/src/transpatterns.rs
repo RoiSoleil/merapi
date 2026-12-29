@@ -1216,7 +1216,11 @@ impl<'a, 't> Tp<'a, 't> {
         let needs_null_check = !has_null && !seltype.is_primitive();
         let init = if needs_null_check {
             let ty = selector.ty.clone();
-            Expr::new(ExprKind::NullCheck(Box::new(selector)), ty, sw.info.paren)
+            let kind = match self.types.syms.ecj {
+                true => ExprKind::SelectorCheck(Box::new(selector)),
+                false => ExprKind::NullCheck(Box::new(selector)),
+            };
+            Expr::new(kind, ty, sw.info.paren)
         } else {
             selector
         };

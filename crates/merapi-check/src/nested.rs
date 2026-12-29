@@ -519,6 +519,7 @@ pub fn walk_expr(e: &Expr, write: bool, f: &mut dyn FnMut(&Expr, bool)) {
         | ExprKind::InstanceOf { expr: a, .. }
         | ExprKind::PatternTest { expr: a, .. }
         | ExprKind::NullCheck(a)
+        | ExprKind::SelectorCheck(a)
         | ExprKind::Guarded(a) => walk_expr(a, false, f),
         ExprKind::Switch(sw) => {
             walk_expr(&sw.selector, false, f);
