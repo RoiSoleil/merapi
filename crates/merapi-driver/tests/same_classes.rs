@@ -116,3 +116,8 @@ fn receivers_with_several_bounds_are_cast_to_the_declaring_class() {
 fn receivers_of_constructors_keep_their_annotations() {
     same_classes("ReceiverAnnotations");
 }
+
+#[test]
+fn classes_in_the_lambdas_of_a_prologue_do_not_capture_this() {
+    same_classes("PrologueClasses");
+}

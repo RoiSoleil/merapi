@@ -931,6 +931,7 @@ impl<'a> Attr<'a, '_> {
             class: self.cx.sources.classes()[index].id,
             refs,
             outer_this: self.cx.sources.classes()[index].has_outer_this
+                && !self.cx.sources.classes()[index].early
                 || !self.is_static
                     && !self.in_prologue
                     && self.cx.sources.is_enum(index)
@@ -1201,6 +1202,14 @@ impl<'a> Attr<'a, '_> {
             .map(|o| sources.classes()[o].id)
             == Some(self.cx.class)
         {
+            if !self.syms().ecj
+                && sources.options.javac < LOCAL_CLASSES_IN_PROLOGUE_SINCE
+                && sources.classes()[index].kind == NestKind::Local
+                && let Some(at) = at
+            {
+                self.this_unavailable(true, at);
+                return None;
+            }
             let level = self.cx.outers.iter().find(|l| l.class == target);
             return match level {
                 Some(l) if l.instance && !self.is_static => Some(Expr::new(
@@ -2939,6 +2948,8 @@ impl<'a> Attr<'a, '_> {
         }
     }
 }
+
+const LOCAL_CLASSES_IN_PROLOGUE_SINCE: u32 = 24;
 
 impl Attr<'_, '_> {
     pub fn this_at(&self, node: &SyntaxNode) -> Span {

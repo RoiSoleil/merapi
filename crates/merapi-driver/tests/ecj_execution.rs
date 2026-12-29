@@ -200,3 +200,8 @@ fn the_first_class_path_entry_wins_over_a_newer_source() {
 fn explicit_type_arguments_compare_the_declared_signatures() {
     runs("explicit_type_arguments", &["ecj"]);
 }
+
+#[test]
+fn local_classes_of_early_lambdas_do_not_capture_this() {
+    runs("early_local_class", &["ecj"]);
+}
