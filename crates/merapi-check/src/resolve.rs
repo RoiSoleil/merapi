@@ -256,6 +256,44 @@ impl Cand {
         self.unsolved_params & 1 << at == 0
     }
 
+    pub(crate) fn translated_params(
+        &self,
+        types: &crate::types::Types<'_>,
+        site: Option<&Type>,
+    ) -> Box<[Type]> {
+        let mut params: Box<[Type]> = self.params.iter().cloned().collect();
+        if self.unsolved_params == 0 {
+            return params;
+        }
+        let model = types.model;
+        let Some(info) = self.method.and_then(|m| model.method(m)) else {
+            return params;
+        };
+        for (i, (param, declared)) in params.iter_mut().zip(info.params.iter()).enumerate() {
+            if self.solves_param(i) {
+                continue;
+            }
+            let (mut element, mut dims) = (declared, 0);
+            while let Type::Array(e) = element {
+                (element, dims) = (e, dims + 1);
+            }
+            while let Type::TypeVar(v) = element
+                && let Some(var) = model.type_var_info(*v)
+                && matches!(var.owner, merapi_model::TypeVarOwner::Method(_))
+                && let Some(bound) = var.bounds().next()
+            {
+                element = bound;
+            }
+            let bound = site.map(|site| types.member_type(site, self.owner, element));
+            let mut erased = types.erasure(bound.as_ref().unwrap_or(element));
+            for _ in 0..dims {
+                erased = Type::array(erased);
+            }
+            *param = erased;
+        }
+        params
+    }
+
     pub fn is_static(&self) -> bool {
         self.flags.contains(Flags::STATIC)
     }
@@ -265,15 +303,17 @@ impl Cand {
     }
 
     pub fn vararg_param_ref(&self, i: usize) -> Option<&Type> {
-        let n = self.params.len();
-        if i + 1 < n {
-            return self.params.get(i);
-        }
-        match self.params.last() {
-            Some(Type::Array(c)) => Some(c),
-            Some(t) => Some(t),
-            None => None,
-        }
+        vararg_param(&self.params, i)
+    }
+}
+
+fn vararg_param(params: &[Type], i: usize) -> Option<&Type> {
+    if i + 1 < params.len() {
+        return params.get(i);
+    }
+    match params.last() {
+        Some(Type::Array(c)) => Some(c),
+        last => last,
     }
 }
 
@@ -5429,10 +5469,16 @@ impl Attr<'_, '_> {
         self.error(messages::REF_AMBIGUOUS, at, &args);
     }
 
-    pub fn convert_args(&self, c: &Cand, phase: u8, args: Vec<Expr>, pos: TextSize) -> Vec<Expr> {
+    pub fn convert_args(
+        &self,
+        params: &[Type],
+        phase: u8,
+        args: Vec<Expr>,
+        pos: TextSize,
+    ) -> Vec<Expr> {
         if phase < 3 {
             let mut args = args;
-            for (a, p) in args.iter_mut().zip(c.params.iter()) {
+            for (a, p) in args.iter_mut().zip(params.iter()) {
                 if a.ty == *p || a.is_error() || matches!(p, Type::Error) {
                     continue;
                 }
@@ -5441,11 +5487,11 @@ impl Attr<'_, '_> {
             }
             return args;
         }
-        let n = c.params.len();
+        let n = params.len();
         let mut out = Vec::with_capacity(n);
         let mut rest = Vec::new();
         for (i, a) in args.into_iter().enumerate() {
-            let a = match c.vararg_param_ref(i) {
+            let a = match vararg_param(params, i) {
                 Some(p) => self.coerce(a, p),
                 None => a,
             };
@@ -5455,7 +5501,7 @@ impl Attr<'_, '_> {
                 rest.push(a);
             }
         }
-        let array_ty = c.params.last().cloned().unwrap_or(Type::Error);
+        let array_ty = params.last().cloned().unwrap_or(Type::Error);
         out.push(Expr::new(
             ExprKind::ArrayLiteral { elements: rest },
             array_ty,

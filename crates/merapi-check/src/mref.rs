@@ -4529,7 +4529,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Phase::Varargs => 3,
         };
         let param_types: Box<[Type]> = cand.params.iter().cloned().collect();
-        let args = self.convert_args(&cand, phase, args, pos);
+        let args = self.convert_args(&param_types, phase, args, pos);
         let receiver_class = receiver
             .as_ref()
             .and_then(|r| self.types().erasure(&r.ty).class_id());

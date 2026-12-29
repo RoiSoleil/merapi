@@ -85,3 +85,9 @@ fn constructors_of_local_classes_keep_their_annotations() {
 fn outer_instances_have_the_names_of_javac() {
     same_classes("OuterInstanceNames");
 }
+
+#[test]
+fn arguments_of_nested_calls_have_the_casts_of_javac() {
+    same_classes("NestedCallCasts");
+    same_classes("LambdaCallCasts");
+}

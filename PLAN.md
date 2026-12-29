@@ -188,7 +188,6 @@ In `javac` mode:
 - A constructor with more than 255 words of parameters, `this` and the captured variables included, is refused with "too many parameters": a local class that captures 254 variables in an instance method, or an enum constructor with 253 parameters. `Gen.genMethod` does not count these synthetic parameters, so `javac` writes a class that the JVM rejects. When this class is never used, the program of `javac` runs; Merapi refuses to compile it.
 - Merapi accepts methods a little larger than `javac` when they have long jumps: a `switch` of 2686 cases of the form `case N: x += M; System.out.println(x); break;`, against 2529. When a jump exceeds 32767 bytes, `Gen.genMethod` generates the whole method again with wide jumps (`Code.fatcode`). Merapi `e7ab36e8d`, `javac` 27.
 - `List<Integer> m(int q) { return q > 1 ? switch (q) { default -> new ArrayList<>() { }; } : null; }`: an anonymous class with a diamond, result of a `switch` which is a branch of a conditional, is refused with "not implemented yet", in both modes.
-- With JDK 21, `javac` omits some casts to an inferred type in a lambda, and Merapi writes them, as `javac` 27 does: a `Map<String, String>` which holds an `Integer` through a raw type gives a `ClassCastException` where the program of `javac` 21 goes on.
 
 In `ecj` mode, the anonymous classes have numbers in the order of the text, and ECJ can give others: it gives none to the classes in dead code, so `getClass().getName()` can differ. This belongs to the bytecode of ECJ (1.1.0).
 

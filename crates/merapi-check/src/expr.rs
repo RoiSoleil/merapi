@@ -4544,7 +4544,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
         }
         let polymorphic = cand.flags.contains(Flags::SIGNATURE_POLYMORPHIC);
-        let mut param_types: Box<[Type]> = cand.params.iter().cloned().collect();
+        let mut param_types = cand.translated_params(self.types(), Some(&site_ty));
         let args = if polymorphic {
             let (params, ret) = self.polymorphic_signature(&cand, &args, node);
             param_types = params.into();
@@ -4556,7 +4556,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             self.warn_inexact_varargs(&cand, phase, &args, args_node.as_ref());
             self.warn_unsafe_varargs_args(&cand, phase, &args);
-            self.convert_args(&cand, phase, args, pos)
+            self.convert_args(&param_types, phase, args, pos)
         };
         let super_call = matches!(site, Site::Super);
         if super_call
@@ -8365,7 +8365,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.warn_unchecked_call(&cand, raw, anon_at);
                     }
                 }
-                let param_types: Box<[Type]> = cand.params.iter().cloned().collect();
+                let param_types = cand.translated_params(self.types(), None);
                 if self.cx.sources.options.ecj.active
                     && let Some(ts) = targs
                     && let Some((inferred, param, bound)) = self.ecj_bound_mismatch(
@@ -8508,7 +8508,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.identity_type_args(cand.method, list, targs);
                 }
                 self.warn_unsafe_varargs_args(&cand, phase, &args);
-                let args = self.convert_args(&cand, phase, args, pos);
+                let args = self.convert_args(&param_types, phase, args, pos);
                 let member = MemberRef {
                     owner: site,
                     name: cand.name,
