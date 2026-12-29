@@ -3189,25 +3189,21 @@ fn attempt(
             for (((class_index, a), flow), ecj_diags) in
                 attributed.iter().zip(&flows).zip(&ecj_warnings)
             {
-                let error =
-                    |d: &&Diagnostic| reporter.ecj_severity(d) == merapi_diag::Severity::Error;
                 let tainted = use_index.as_ref().map(|(_, tainted)| tainted);
-                let mut attributed_errors = a.diagnostics.iter().filter(error);
-                let mut flow_errors = flow
-                    .iter()
-                    .flat_map(|(f, w)| f.iter().chain(w))
-                    .filter(error);
-                let mut other_errors = a
+                let has_error = a
                     .annotate_diagnostics
                     .iter()
                     .chain(&a.validate_diagnostics)
                     .chain(ecj_diags)
-                    .filter(error);
-                let has_error = other_errors.next().is_some()
-                    || attributed_errors
-                        .any(|d| tainted.is_none_or(|t| ecj_attribution_shown(t, &sources_db, d)))
-                    || flow_errors
-                        .any(|d| tainted.is_none_or(|t| ecj_flow_shown(t, &sources_db, d)));
+                    .any(|d| reporter.ecj_reports_error(d))
+                    || a.diagnostics.iter().any(|d| {
+                        tainted.is_none_or(|t| ecj_attribution_shown(t, &sources_db, d))
+                            && reporter.ecj_reports_error(d)
+                    })
+                    || flow.iter().flat_map(|(f, w)| f.iter().chain(w)).any(|d| {
+                        tainted.is_none_or(|t| ecj_flow_shown(t, &sources_db, d))
+                            && reporter.ecj_reports_error(d)
+                    });
                 if has_error {
                     ecj_error_files
                         .insert(sources_db.files[sources_db.classes()[*class_index].file].file);

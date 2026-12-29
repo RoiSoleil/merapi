@@ -739,10 +739,14 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         }
     }
 
-    pub(crate) fn ecj_severity(&self, d: &Diagnostic) -> Severity {
-        match &self.ecj {
-            Some(ecj) => ecj.severity(d).unwrap_or(d.severity),
-            None => d.severity,
+    pub(crate) fn ecj_reports_error(&mut self, d: &Diagnostic) -> bool {
+        let tree = d
+            .primary
+            .as_ref()
+            .and_then(|l| self.trees.get(&l.span.file));
+        match &mut self.ecj {
+            Some(ecj) => ecj.reports_error(d, tree),
+            None => d.severity == Severity::Error,
         }
     }
 

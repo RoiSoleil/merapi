@@ -411,41 +411,47 @@ impl EcjReport {
             .collect()
     }
 
-    fn suppressed(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) -> bool {
+    fn suppressors(
+        &mut self,
+        d: &Diagnostic,
+        tree: Option<&merapi_check::Green>,
+    ) -> Vec<(FileId, TextRange)> {
         let (Some(label), Some(tree)) = (&d.primary, tree) else {
-            return false;
+            return Vec::new();
         };
         let problem = problem_for_template(d.key.ecj);
         if problem.is_some_and(|p| p.option.is_none()) {
-            return false;
+            return Vec::new();
         }
         let token = problem.and_then(|p| p.token).or(d.lint);
         let at = label.span.range.start();
         let file = label.span.file;
-        let ranges = self
-            .suppressions
+        self.suppressions
             .entry(file)
-            .or_insert_with(|| suppression_ranges(tree));
-        let mut matched = false;
-        for (range, tokens) in ranges.iter() {
-            if !range.contains(at) {
-                continue;
-            }
-            for (t, tok_range) in tokens {
-                let hit = match token {
-                    Some(token) => t == token || t == "all",
-                    None => t == "all",
-                };
-                if hit {
-                    self.used_suppressions.insert((file, *tok_range));
-                    matched = true;
-                }
-            }
-            if matched {
-                break;
-            }
-        }
-        matched
+            .or_insert_with(|| suppression_ranges(tree))
+            .iter()
+            .filter(|(range, _)| range.contains(at))
+            .map(|(_, tokens)| {
+                tokens
+                    .iter()
+                    .filter(|(t, _)| t == "all" || token.is_some_and(|token| t == token))
+                    .map(|(_, range)| (file, *range))
+                    .collect::<Vec<_>>()
+            })
+            .find(|found| !found.is_empty())
+            .unwrap_or_default()
+    }
+
+    fn suppressed(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) -> bool {
+        let suppressors = self.suppressors(d, tree);
+        let found = !suppressors.is_empty();
+        self.used_suppressions.extend(suppressors);
+        found
+    }
+
+    pub fn reports_error(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) -> bool {
+        self.severity(d) == Some(Severity::Error)
+            && !(self.suppressible(d, Severity::Error) && !self.suppressors(d, tree).is_empty())
     }
 
     pub fn load_suppressions(&mut self, file: FileId, tree: &merapi_check::Green) {
