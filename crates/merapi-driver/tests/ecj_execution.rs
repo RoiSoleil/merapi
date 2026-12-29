@@ -126,3 +126,72 @@ fn annotations_of_the_receiver_are_written_once() {
 fn local_classes_take_the_innermost_compatible_instance() {
     runs("local_class_outer", &["ecj"]);
 }
+
+#[test]
+fn the_first_class_path_entry_wins_over_a_newer_source() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    for dir in ["first", "second", "both"] {
+        std::fs::create_dir(root.join(dir)).unwrap();
+    }
+    let source = |n: u32| format!("public class X {{ public static final int N = {n}; }}\n");
+    let merapi = |mode: &str, out: &str, args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .args([
+                &format!("--mode={mode}"),
+                "-proc:none",
+                "-nowarn",
+                "-d",
+                out,
+            ])
+            .args(args)
+            .env("JAVA_HOME", &jdk.home)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{text}");
+    };
+    std::fs::write(root.join("X.java"), source(1)).unwrap();
+    merapi("ecj", "first", &["-21", "X.java"]);
+    merapi("ecj", "both", &["-21", "X.java"]);
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    for class in ["first/X.class", "both/X.class"] {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(root.join(class))
+            .unwrap();
+        file.set_modified(old).unwrap();
+    }
+    std::fs::write(root.join("second/X.java"), source(2)).unwrap();
+    std::fs::write(root.join("both/X.java"), source(2)).unwrap();
+    let main =
+        "public class Main { public static void main(String[] a) { System.out.print(X.N); } }\n";
+    std::fs::write(root.join("Main.java"), main).unwrap();
+    let path = |entries: &[&str]| {
+        std::env::join_paths(entries)
+            .unwrap()
+            .into_string()
+            .unwrap()
+    };
+    for (mode, entries, expected) in [
+        ("ecj", &["first", "second"][..], "1"),
+        ("ecj", &["second", "first"][..], "2"),
+        ("ecj", &["both"][..], "2"),
+        ("javac", &["first", "second"][..], "2"),
+    ] {
+        let out = tempfile::tempdir_in(root).unwrap();
+        let out = out.path().to_str().unwrap();
+        merapi(mode, out, &["-cp", &path(entries), "Main.java"]);
+        let run = Command::new(jdk.java())
+            .args(["-cp", out, "Main"])
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&run.stdout);
+        assert_eq!(shown, expected, "{mode} {entries:?}");
+    }
+}

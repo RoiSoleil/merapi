@@ -4234,14 +4234,7 @@ impl Model {
     }
 
     fn source_precedes(&self, source: &std::path::Path, class: usize, name: &str) -> bool {
-        if !self.restricts_access() {
-            return false;
-        }
-        let mut entries = self.class_path[..self.unnamed_entries].iter();
-        let holder = entries.position(|e| match e {
-            Entry::Directory(dir) => source.starts_with(dir.path()),
-            Entry::Jar(_) => false,
-        });
+        let holder = self.source_holder(source);
         let rules = self.access.class_path.get(class).and_then(Option::as_ref);
         let of_class = rules.and_then(|r| r.violated(name));
         let of_source = self.source_access_restriction(source);
@@ -4254,7 +4247,27 @@ impl Model {
             tried.kind == AccessKind::ForbiddenUnlessBetter
                 && other.is_none_or(|other| other.rank() < tried.rank())
         });
-        holder != Some(class) && first != replaced
+        first != replaced
+    }
+
+    fn source_holder(&self, source: &std::path::Path) -> Option<usize> {
+        let mut entries = self.class_path[..self.unnamed_entries].iter();
+        entries.position(|e| match e {
+            Entry::Directory(dir) => source.starts_with(dir.path()),
+            Entry::Jar(_) => false,
+        })
+    }
+
+    fn source_chosen(&self, source: &std::path::Path, class: Option<usize>, name: &str) -> bool {
+        match class {
+            Some(i)
+                if self.ecj_class_reader
+                    && (self.explicit_source_path || self.source_holder(source) != Some(i)) =>
+            {
+                self.source_precedes(source, i, name)
+            }
+            _ => self.source_wins(source, class.map(|i| &self.class_path[i]), name),
+        }
     }
 
     pub fn restricts_access(&self) -> bool {
@@ -4350,8 +4363,7 @@ impl Model {
         if module.kind == ModuleKind::Unnamed {
             let found = self.unnamed_entry(name);
             if let Some(source) = self.find_source(name)
-                && (self.source_wins(&source, found.map(|i| &self.class_path[i]), name)
-                    || found.is_some_and(|i| self.source_precedes(&source, i, name)))
+                && self.source_chosen(&source, found, name)
             {
                 return (ClassSource::Missing, Some(source));
             }
