@@ -4493,9 +4493,7 @@ impl Types<'_> {
         };
         let mut found = scopes.into_iter().filter_map(redeclared);
         let first = found.next()?;
-        found
-            .all(|m| self.is_subclass(first.class, m.class))
-            .then_some(first)
+        (self.ecj || found.all(|m| self.is_subclass(first.class, m.class))).then_some(first)
     }
 
     fn is_abstract(&self, m: MethodId) -> bool {

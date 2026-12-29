@@ -3973,7 +3973,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             .unwrap_or(method);
         lookup.method = Some(method);
         if method.class != self.syms().object
-            || self.cx.sources.options.javac < crate::expr::INTERFACE_OBJECT_METHODS_SINCE
+            || !self.syms().ecj
+                && self.cx.sources.options.javac < crate::expr::INTERFACE_OBJECT_METHODS_SINCE
             || self.intersection_site(&lookup.site)
             || !self
                 .model()
@@ -4143,6 +4144,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Some(method)
         } else if owner_is_interface
             && matches!(lookup.kind, Kind::Bound | Kind::Unbound)
+            && !self.syms().ecj
             && self.cx.sources.options.javac >= DESERIALIZED_OBJECT_METHODS_SINCE
         {
             let types = self.types().mt;

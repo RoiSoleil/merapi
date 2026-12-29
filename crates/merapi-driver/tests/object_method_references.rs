@@ -61,6 +61,21 @@ public class Main {
 }
 "#;
 
+const ECJ: &str = "\
+list 5 java/lang/Object java.io.InvalidObjectException
+path 5 java/lang/Object java.io.InvalidObjectException
+sequence 5 java/lang/Object java.io.InvalidObjectException
+collection 5 java/lang/Object java.io.InvalidObjectException
+plain 5 java/lang/Object printed
+named 5 java/lang/Object java.io.InvalidObjectException
+inherited 5 java/lang/Object java.io.InvalidObjectException
+both 5 java/lang/Object java.io.InvalidObjectException
+class 5 java/lang/Object o
+size 9 java/util/List 1
+bound 5 java/lang/Object [b]
+text 5 java/lang/Object 99
+";
+
 fn run(java: &Path, classes: &Path) -> String {
     let output = Command::new(java)
         .arg("-cp")
@@ -74,7 +89,7 @@ fn run(java: &Path, classes: &Path) -> String {
 }
 
 #[test]
-fn serialized_references_to_object_methods_are_read_back_like_javac() {
+fn serialized_references_to_object_methods_are_read_back_like_the_compiler_of_the_mode() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
         return;
@@ -92,7 +107,7 @@ fn serialized_references_to_object_methods_are_read_back_like_javac() {
     assert!(status.success());
     let expected = run(&jdk.java(), &expected_classes);
     assert!(expected.contains("size 9 java/util/List 1"), "{expected}");
-    for mode in ["--mode=javac", "--mode=ecj"] {
+    for (mode, expected) in [("--mode=javac", expected.as_str()), ("--mode=ecj", ECJ)] {
         let classes = work.path().join(mode);
         let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
         command.arg(mode).env("JAVA_HOME", &jdk.home);
