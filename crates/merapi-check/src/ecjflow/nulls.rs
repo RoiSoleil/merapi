@@ -33,7 +33,7 @@ pub struct NullOptions {
     pub nullable: Vec<String>,
     pub nonnull_by_default: Vec<String>,
     pub syntactic_fields: bool,
-    pub annotation_paths: Vec<String>,
+    pub external: std::sync::Arc<merapi_model::AnnotationFiles>,
     pub inherit: bool,
     pub pessimistic_free_type_variables: bool,
     pub missing_default_ignored: bool,
@@ -577,19 +577,23 @@ impl<'a> Nulls<'a> {
     }
 
     fn external_annotation(&self, owner: ClassId, key: &str) -> Option<String> {
-        if self.env.options.annotation_paths.is_empty() {
+        if !self.env.options.external.configured() {
             return None;
         }
         if let Some(e) = self.external.borrow().get(&owner) {
             return e.as_ref().and_then(|m| m.get(key).cloned());
         }
         let name = self.model.class_name(owner);
-        let parsed = self.env.options.annotation_paths.iter().find_map(|root| {
-            let path = std::path::Path::new(root).join(format!("{}.eea", name.as_str()));
-            std::fs::read_to_string(path)
-                .ok()
-                .map(|t| Rc::new(parse_external(&t)))
-        });
+        let index = self.sources.class_index(owner);
+        let file = index.map(|i| self.sources.classes()[i].file);
+        let text = match file.is_some_and(|f| f >= self.sources.options.explicit_files) {
+            true => None,
+            false => {
+                let files = &self.env.options.external;
+                files.read(name.as_str(), file.is_some())
+            }
+        };
+        let parsed = text.and_then(|text| parse_external(&text, name.as_str()).map(Rc::new));
         let found = parsed.as_ref().and_then(|m| m.get(key).cloned());
         self.external.borrow_mut().insert(owner, parsed);
         found
@@ -1528,8 +1532,8 @@ impl<'a> Nulls<'a> {
             }
         }
         let mut has_external = false;
-        if !self.env.units.contains_key(&owner) {
-            let raw = if m.generic_signature {
+        if self.env.options.external.configured() {
+            let raw = if m.generic_signature || self.env.units.contains_key(&owner) {
                 self.model.method_signature(m)
             } else {
                 m.descriptor.as_str().to_string()
@@ -1811,8 +1815,8 @@ impl<'a> Nulls<'a> {
                 }
             }
         }
-        if !self.env.units.contains_key(&owner) {
-            let raw = if f.generic_signature {
+        if self.env.options.external.configured() {
+            let raw = if f.generic_signature || self.env.units.contains_key(&owner) {
                 f.ty.signature(self.model)
             } else {
                 f.descriptor.as_str().to_string()
@@ -2036,7 +2040,16 @@ impl<'a> Nulls<'a> {
         }
     }
 
+    pub fn misses_external_file(&self, c: ClassId) -> bool {
+        let files = &self.env.options.external;
+        files.configured() && (files.covers_directories() || !self.model.in_directory(c))
+    }
+
     fn binary_annotated(&self, c: ClassId) -> bool {
+        self.external_annotation(c, "");
+        if self.external.borrow().get(&c).is_some_and(Option::is_some) {
+            return true;
+        }
         if self.class_default(c) != 0 {
             return true;
         }
@@ -2060,7 +2073,7 @@ impl<'a> Nulls<'a> {
         mn: &MethodNulls,
         map: &[(TypeVarId, NType)],
         receiver_tag: u8,
-    ) -> Option<(String, String)> {
+    ) -> Option<(String, String, bool)> {
         if self.env.units.contains_key(&owner) || mn.ret.tag & MASK != 0 {
             return None;
         }
@@ -2101,7 +2114,7 @@ impl<'a> Nulls<'a> {
         } else {
             format!("{}<{}>", self.short_class_name(owner), names.join(","))
         };
-        Some((declaring, original))
+        Some((declaring, original, self.misses_external_file(owner)))
     }
 
     pub fn boxed(&self, keyword: &str) -> Option<NType> {
@@ -2762,7 +2775,25 @@ impl<'a> Nulls<'a> {
         }
     }
 
-    pub fn method_readable(&self, c: ClassId, name: Symbol, params: &[Type], ctor: bool) -> String {
+    fn source_name(&self, t: &NType) -> String {
+        match &t.kind {
+            NKind::Class { class, .. } => match self.model.complete(*class) {
+                Ok(info) => info.simple_name.to_string(),
+                Err(_) => simple(self.model.class_name(*class).as_str()),
+            },
+            NKind::Array(component) => format!("{}[]", self.source_name(component)),
+            NKind::Wildcard(..) => self.render_plain(t, true),
+            _ => self.render_plain(t, false),
+        }
+    }
+
+    pub fn method_readable(
+        &self,
+        c: ClassId,
+        name: Symbol,
+        params: &[NType],
+        ctor: bool,
+    ) -> String {
         let n = if ctor {
             self.model
                 .complete(c)
@@ -2771,10 +2802,7 @@ impl<'a> Nulls<'a> {
         } else {
             name.to_string()
         };
-        let ps: Vec<String> = params
-            .iter()
-            .map(|p| self.render_plain(&self.from_type(p), false))
-            .collect();
+        let ps: Vec<String> = params.iter().map(|p| self.source_name(p)).collect();
         format!("{n}({})", ps.join(", "))
     }
 }
@@ -3501,9 +3529,12 @@ fn dim_tags(t: &NType) -> Vec<u8> {
     out
 }
 
-fn parse_external(text: &str) -> FxHashMap<String, String> {
+fn parse_external(text: &str, class: &str) -> Option<FxHashMap<String, String>> {
     let tail = |l: &str| -> String { l.split_whitespace().next().unwrap_or("").to_string() };
     let lines: Vec<&str> = text.lines().collect();
+    if tail(lines.first()?.strip_prefix("class ")?) != class {
+        return None;
+    }
     let mut map = FxHashMap::default();
     let mut i = 1;
     while i < lines.len() && lines[i].starts_with(" <") {
@@ -3534,7 +3565,7 @@ fn parse_external(text: &str) -> FxHashMap<String, String> {
             map.insert(format!("{selector}:{raw}"), annotated);
         }
     }
-    map
+    Some(map)
 }
 
 fn external_mark(s: &[u8], i: &mut usize) -> Option<u8> {

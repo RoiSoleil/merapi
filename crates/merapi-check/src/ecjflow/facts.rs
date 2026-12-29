@@ -110,7 +110,7 @@ pub struct NullCall {
     pub decl_tag: u8,
     pub param_decl_tags: Vec<u8>,
     pub readable: String,
-    pub legacy: Option<(String, String)>,
+    pub legacy: Option<(String, String, bool)>,
     pub generic: bool,
     pub bound_problems: Vec<(String, String)>,
     pub poly: bool,
@@ -2746,20 +2746,7 @@ impl Collect<'_> {
             ExprKind::Invoke { method, .. } | ExprKind::New { ctor: method, .. } => {
                 let ctor = matches!(e.kind, ExprKind::New { .. });
                 if let Some((params, ret, mn)) = self.null_call_types(e) {
-                    let declared: Vec<Type> = n
-                        .model
-                        .complete(mn.owner)
-                        .ok()
-                        .and_then(|i| {
-                            i.methods
-                                .iter()
-                                .find(|m| {
-                                    m.name == method.name && m.descriptor == method.descriptor
-                                })
-                                .map(|m| m.params.to_vec())
-                        })
-                        .unwrap_or_default();
-                    let readable = n.method_readable(mn.owner, method.name, &declared, ctor);
+                    let readable = n.method_readable(mn.owner, method.name, &params, ctor);
                     let legacy = if let ExprKind::Invoke { kind, receiver, .. } = &e.kind
                         && !matches!(kind, InvokeKind::Static)
                     {

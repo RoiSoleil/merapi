@@ -489,11 +489,11 @@ pub(crate) struct SourceArchive {
 }
 
 impl SourceArchive {
-    pub(crate) fn open(path: &Path) -> Option<SourceArchive> {
+    pub(crate) fn open(path: &Path, suffix: &str) -> Option<SourceArchive> {
         let zip = Zip::open(path).ok()?;
         let mut offsets: FxHashMap<Box<str>, u32> = FxHashMap::default();
         zip.scan_names(|offset, name| {
-            if name.ends_with(b".java") {
+            if name.ends_with(suffix.as_bytes()) {
                 offsets.insert(decode_name(name).into(), offset);
             }
         })
@@ -508,6 +508,54 @@ impl SourceArchive {
     pub(crate) fn read(&self, relative: &str) -> Option<Vec<u8>> {
         let bytes = self.zip.read(*self.offsets.get(relative)?).ok()?;
         Some(bytes.into_owned())
+    }
+}
+
+enum AnnotationRoot {
+    Directory(PathBuf),
+    Archive(SourceArchive),
+}
+
+#[derive(Default)]
+pub struct AnnotationFiles {
+    roots: Vec<AnnotationRoot>,
+    all_classes: bool,
+}
+
+impl std::fmt::Debug for AnnotationFiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnnotationFiles").finish_non_exhaustive()
+    }
+}
+
+impl AnnotationFiles {
+    pub fn open<'a>(paths: impl Iterator<Item = &'a Path>, all_classes: bool) -> AnnotationFiles {
+        let roots = paths.filter_map(|path| match path.is_dir() {
+            true => Some(AnnotationRoot::Directory(path.to_path_buf())),
+            false => SourceArchive::open(path, ".eea").map(AnnotationRoot::Archive),
+        });
+        AnnotationFiles {
+            roots: roots.collect(),
+            all_classes,
+        }
+    }
+
+    pub fn configured(&self) -> bool {
+        self.all_classes || !self.roots.is_empty()
+    }
+
+    pub fn covers_directories(&self) -> bool {
+        self.all_classes
+    }
+
+    pub fn read(&self, class: &str, source: bool) -> Option<String> {
+        let file = format!("{class}.eea");
+        let bytes = self.roots.iter().find_map(|root| match root {
+            AnnotationRoot::Directory(dir) => std::fs::read(dir.join(&file)).ok(),
+            AnnotationRoot::Archive(_) if source && !self.all_classes => None,
+            AnnotationRoot::Archive(archive) => archive.read(&file),
+        })?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 }
 

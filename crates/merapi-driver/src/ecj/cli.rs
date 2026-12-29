@@ -130,6 +130,7 @@ pub struct Config {
     pub destinations: Vec<Option<String>>,
     pub sourcepath: Option<String>,
     pub annotation_paths: Vec<String>,
+    pub annotations_from_classpath: bool,
     pub module_path: Option<String>,
     pub module_source_path: Option<String>,
     pub extdirs: Option<Vec<String>>,
@@ -178,6 +179,7 @@ impl Config {
             destinations: Vec::new(),
             sourcepath: None,
             annotation_paths: Vec::new(),
+            annotations_from_classpath: false,
             module_path: None,
             module_source_path: None,
             extdirs: None,
@@ -255,6 +257,15 @@ impl Config {
             }
         });
         entries.collect()
+    }
+
+    pub fn external_annotations(&self) -> merapi_model::AnnotationFiles {
+        let entries = self.search_path.iter().filter(|entry| {
+            self.annotations_from_classpath && !entry.path.is_empty() && !entry.is_platform()
+        });
+        let entries = entries.map(|entry| Path::new(&entry.path));
+        let paths = self.annotation_paths.iter().map(Path::new).chain(entries);
+        merapi_model::AnnotationFiles::open(paths, self.annotations_from_classpath)
     }
 
     pub fn has_destinations(&self) -> bool {
@@ -1213,9 +1224,16 @@ fn configure_with(
                 if v.is_empty() || v.starts_with('-') {
                     return Err(invalid("configure.missingAnnotationPath", &[&v]));
                 }
-                config
-                    .annotation_paths
-                    .extend(v.split(':').filter(|p| !p.is_empty()).map(str::to_string));
+                if v == "CLASSPATH" {
+                    config.annotations_from_classpath = true;
+                    index += 1;
+                    continue;
+                }
+                config.annotation_paths.extend(
+                    v.split(if cfg!(windows) { ';' } else { ':' })
+                        .filter(|p| !p.is_empty())
+                        .map(str::to_string),
+                );
             }
             _ => {
                 if let Some(version) = arg.strip_prefix('-').and_then(option_string_to_version) {

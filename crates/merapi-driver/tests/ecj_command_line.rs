@@ -322,3 +322,84 @@ fn unwritten_classes_are_reported_like_ecj() {
         assert_eq!(errors, expected);
     }
 }
+
+#[test]
+fn external_annotations_match_ecj() {
+    let Some(work) = Work::new() else {
+        return;
+    };
+    for name in ["NonNull", "Nullable"] {
+        work.write(
+            &format!("annotations/org/eclipse/jdt/annotation/{name}.java"),
+            &format!(
+                "package org.eclipse.jdt.annotation; import java.lang.annotation.*; @Target(ElementType.TYPE_USE) public @interface {name} {{ }}"
+            ),
+        );
+    }
+    let class = "package p; public class L<T> { public T t; public T get() { return t; } public String m(String s) { return s; } }";
+    let source = class
+        .replace("package p", "package q")
+        .replace("class L<T>", "class S<T>");
+    let binary = work.class("p/L", class);
+    work.jar("lib.jar", &[("p/L.class", &binary)]);
+    work.write("sources/q/S.java", &source);
+    let file = |name: &str| {
+        format!(
+            "class {name}\nm\n (Ljava/lang/String;)Ljava/lang/String;\n (L1java/lang/String;)L0java/lang/String;\n"
+        )
+    };
+    work.write("eea/p/L.eea", &file("p/L"));
+    work.write("eea/q/S.eea", &file("q/S"));
+    work.write("wrong/p/L.eea", &file("p/M"));
+    work.jar(
+        "eea.jar",
+        &[
+            ("p/L.eea", file("p/L").as_bytes()),
+            ("q/S.eea", file("q/S").as_bytes()),
+        ],
+    );
+    work.write(
+        "X.java",
+        "import org.eclipse.jdt.annotation.*;\nclass X {\nint a(p.L<String> l) { return l.m(null).length(); }\nint b(q.S<String> s) { return s.m(null).length(); }\n@NonNull String c(p.L<@NonNull String> l) { return l.get(); }\n}\n",
+    );
+    for (args, expected) in [
+        ("-cp lib.jar", ["INFO 5"].as_slice()),
+        (
+            "-cp lib.jar -annotationpath eea",
+            &["WARNING 3", "WARNING 3"],
+        ),
+        (
+            "-cp lib.jar -annotationpath eea SOURCE",
+            &["WARNING 3", "WARNING 3", "WARNING 4", "WARNING 4"],
+        ),
+        (
+            "-cp lib.jar -annotationpath eea.jar SOURCE",
+            &["WARNING 3", "WARNING 3"],
+        ),
+        ("-cp lib.jar -annotationpath wrong", &["WARNING 5"]),
+        ("-cp classes -annotationpath wrong", &["INFO 5"]),
+        ("-cp classes -annotationpath CLASSPATH", &["WARNING 5"]),
+        (
+            "-cp lib.jar|eea.jar -annotationpath CLASSPATH",
+            &["WARNING 3", "WARNING 3"],
+        ),
+        (
+            "-cp eea|lib.jar -annotationpath CLASSPATH SOURCE",
+            &["WARNING 3", "WARNING 3", "WARNING 4", "WARNING 4"],
+        ),
+    ] {
+        let (_, errors) = work.ecj(&format!(
+            "-21 -proc:none -d none -sourcepath annotations|sources -warn:+nullAnnot,null {args} X.java"
+        ).replace("SOURCE", "sources/q/S.java"));
+        let mut found = Vec::new();
+        for line in errors
+            .lines()
+            .filter(|line| line.contains(" in ROOT/X.java"))
+        {
+            let (kind, place) = line.split_once(" in ROOT/X.java (at line ").unwrap();
+            let kind = kind.rsplit(' ').next().unwrap();
+            found.push(format!("{kind} {}", place.trim_end_matches(')')));
+        }
+        assert_eq!(found, expected, "{args}\n{errors}");
+    }
+}

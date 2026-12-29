@@ -2931,7 +2931,7 @@ fn attempt(
                         syntactic_fields: c.get(
                             "org.eclipse.jdt.core.compiler.problem.syntacticNullAnalysisForFields",
                         ) == "enabled",
-                        annotation_paths: c.annotation_paths.clone(),
+                        external: std::sync::Arc::new(c.external_annotations()),
                         inherit: c
                             .get("org.eclipse.jdt.core.compiler.annotation.inheritNullAnnotations")
                             == "enabled",

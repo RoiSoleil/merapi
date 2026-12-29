@@ -15,6 +15,7 @@ pub mod types;
 
 pub use access::{AccessKind, AccessRestriction, AccessRules, SearchEntry, SearchKind};
 pub use classfile_lint::{ClassfileFinding, ClassfileLintOptions, ClassfileWalkState};
+pub use classpath::AnnotationFiles;
 pub use classpath::exact_file;
 pub use error::{BadClassDetail, Error, ErrorKind, Result};
 pub use flags::Flags;

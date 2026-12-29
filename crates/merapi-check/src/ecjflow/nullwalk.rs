@@ -1241,7 +1241,7 @@ impl<'a> Walker<'a> {
         let Some(call) = self.null_call(&s) else {
             return;
         };
-        let Some((declaring, original)) = &call.legacy else {
+        let Some((declaring, original, external)) = &call.legacy else {
             return;
         };
         let Some(n) = self.nulls else {
@@ -1250,7 +1250,9 @@ impl<'a> Walker<'a> {
         let mut d = merapi_diag::Diagnostic::warning(em::NONNULL_TYPE_VARIABLE_FROM_LEGACY)
             .at(merapi_span::Span::new(self.file_id(), expr_range(&s)));
         d.args = vec![n.nonnull_name.clone(), declaring.clone(), original.clone()];
-        d.severity = merapi_diag::Severity::Info;
+        if !*external {
+            d.severity = merapi_diag::Severity::Info;
+        }
         self.push_diagnostic(d);
     }
 
@@ -1987,8 +1989,8 @@ impl<'a> Walker<'a> {
                     } else {
                         em::REDUNDANT_CHECK_ON_NON_NULL_MESSAGE_SEND
                     };
-                    let short = short_readable(&call.readable);
-                    self.report(key, &[&short], trimmed_range(e));
+                    let readable = call.readable.clone();
+                    self.report(key, &[&readable], trimmed_range(e));
                 }
                 Some(true)
             }
@@ -2022,52 +2024,6 @@ impl<'a> Walker<'a> {
             _ => None,
         }
     }
-}
-
-fn short_readable(readable: &str) -> String {
-    let Some((name, rest)) = readable.split_once('(') else {
-        return readable.to_string();
-    };
-    let params = rest.trim_end_matches(')');
-    let mut out = Vec::new();
-    let mut depth = 0;
-    let mut cur = String::new();
-    for ch in params.chars() {
-        match ch {
-            '<' => {
-                depth += 1;
-                cur.push(ch);
-            }
-            '>' => {
-                depth -= 1;
-                cur.push(ch);
-            }
-            ',' if depth == 0 => {
-                out.push(std::mem::take(&mut cur));
-            }
-            _ => cur.push(ch),
-        }
-    }
-    if !cur.trim().is_empty() {
-        out.push(cur);
-    }
-    let shorten = |s: &str| -> String {
-        let mut r = String::new();
-        let mut word = String::new();
-        for ch in s.trim().chars() {
-            if ch.is_alphanumeric() || ch == '_' || ch == '$' || ch == '.' {
-                word.push(ch);
-            } else {
-                r.push_str(word.rsplit('.').next().unwrap_or(&word));
-                word.clear();
-                r.push(ch);
-            }
-        }
-        r.push_str(word.rsplit('.').next().unwrap_or(&word));
-        r
-    };
-    let ps: Vec<String> = out.iter().map(|p| shorten(p)).collect();
-    format!("{name}({})", ps.join(", "))
 }
 
 fn name_text(n: &SyntaxNode) -> Option<String> {

@@ -575,7 +575,7 @@ impl Model {
                 None if entry.path.is_dir() => {
                     Some(SearchSources::Directory(Directory::new(entry.path.clone())))
                 }
-                None => SourceArchive::open(&entry.path).map(SearchSources::Archive),
+                None => SourceArchive::open(&entry.path, ".java").map(SearchSources::Archive),
             };
             Search {
                 class,
@@ -4312,6 +4312,15 @@ impl Model {
         };
         let rules = entry.rules.as_ref()?;
         rules.violated(self.class_name(class).as_str())
+    }
+
+    pub fn in_directory(&self, class: ClassId) -> bool {
+        match self.source(class) {
+            ClassSource::ClassPath(i) => {
+                matches!(self.class_path[*i as usize], Entry::Directory(_))
+            }
+            _ => false,
+        }
     }
 
     pub fn source_entry(&self, file: &std::path::Path, package: &str) -> Option<(usize, String)> {
