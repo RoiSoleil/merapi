@@ -133,6 +133,7 @@ pub struct ParseOptions {
     pub reject_module_decl: bool,
     pub no_yield_statements: bool,
     pub no_var_type: bool,
+    pub no_records: bool,
     pub string_templates: bool,
     pub no_value_classes: bool,
     pub value_restricted: bool,
@@ -150,6 +151,7 @@ impl ParseOptions {
             reject_module_decl: false,
             no_yield_statements: false,
             no_var_type: false,
+            no_records: false,
             string_templates: false,
             no_value_classes: false,
             value_restricted: false,
@@ -202,6 +204,7 @@ fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
         p.reject_module_decl = options.reject_module_decl;
         p.no_yield_statements = options.no_yield_statements;
         p.no_var_type = options.no_var_type;
+        p.no_records = options.no_records;
         p.string_templates = options.string_templates;
         p.no_value_classes = options.no_value_classes;
         p.value_restricted = options.value_restricted;

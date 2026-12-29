@@ -1,0 +1,28 @@
+false
+----------
+1. WARNING in A.java (at line 2)
+	class record { }
+	      ^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 15
+----------
+2. WARNING in A.java (at line 3)
+	static record a(int i, int j) {
+	       ^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 15
+----------
+3. WARNING in A.java (at line 4)
+	record r = new A().new record();
+	^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 15
+----------
+4. WARNING in A.java (at line 7)
+	record b(int i) { return null; }
+	^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 15
+----------
+5. ERROR in A.java (at line 9)
+	Missing c;
+	^^^^^^^
+Missing cannot be resolved to a type
+----------
+5 problems (1 error, 4 warnings)
