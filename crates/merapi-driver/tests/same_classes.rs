@@ -27,13 +27,13 @@ fn same_classes(name: &str) {
     }
     let mut differences = Vec::new();
     for jdk in jdks {
-        for debug in ["-g:none", "-g"] {
+        for option in ["-g:none", "-g", "-parameters"] {
             let work = tempfile::tempdir().unwrap();
             let compile = |mut command: Command, out: &str| {
                 let out = work.path().join(out);
                 let output = command
                     .env("JAVA_HOME", &jdk.home)
-                    .args(["-nowarn", debug, "-d"])
+                    .args(["-nowarn", option, "-d"])
                     .arg(&out)
                     .arg(&source)
                     .output()
@@ -49,7 +49,7 @@ fn same_classes(name: &str) {
             assert!(expected.keys().eq(actual.keys()), "JDK {}", jdk.feature);
             for (class, bytes) in &expected {
                 if actual[class] != *bytes {
-                    differences.push(format!("JDK {} {debug} {class}", jdk.feature));
+                    differences.push(format!("JDK {} {option} {class}", jdk.feature));
                 }
             }
         }
@@ -74,4 +74,9 @@ fn serializable_lambdas_have_the_names_of_javac() {
 #[test]
 fn serializable_lambdas_are_named_after_the_final_numbers_of_classes() {
     same_classes("RenumberedCaptures");
+}
+
+#[test]
+fn constructors_of_local_classes_keep_their_annotations() {
+    same_classes("ConstructorAnnotations");
 }

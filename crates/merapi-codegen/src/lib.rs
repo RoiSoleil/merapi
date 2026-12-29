@@ -811,11 +811,15 @@ fn generate_class(
             mb.set_code(code);
         }
         mb.attributes.extend(method_default);
-        if m.flags.contains(Flags::DEPRECATED) {
+        let deprecated = m.flags.contains(Flags::DEPRECATED);
+        if deprecated && opts.ecj {
             mb.attributes.push(Attr::Deprecated);
         }
         if let Some(params) = method_parameters {
             mb.attributes.push(Attr::MethodParameters(params));
+        }
+        if deprecated && !opts.ecj {
+            mb.attributes.push(Attr::Deprecated);
         }
         if let Some(i) = signature {
             mb.attributes.push(Attr::Signature(i));
@@ -1313,6 +1317,7 @@ fn method_annotations<'u>(
     unit: &'u ClassUnit,
     m: &merapi_check::ir::MethodUnit,
 ) -> Option<&'u merapi_check::annotate::MemberAnnotations> {
+    let record = unit.flags.contains(Flags::RECORD);
     if m.flags.contains(Flags::BRIDGE) {
         let (_, _, target) = unit
             .annotations
@@ -1324,12 +1329,12 @@ fn method_annotations<'u>(
         }
         return unit
             .annotations
-            .method(target.name, target.descriptor, m.pos);
+            .method(target.name, target.descriptor, m.pos, record);
     }
     if m.flags.contains(Flags::SYNTHETIC) {
         return None;
     }
-    unit.annotations.method(m.name, m.descriptor, m.pos)
+    unit.annotations.method(m.name, m.descriptor, m.pos, record)
 }
 
 fn enter_class_name(

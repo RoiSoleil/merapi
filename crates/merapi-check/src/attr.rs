@@ -4855,7 +4855,7 @@ pub fn attribute_with<'a>(
             if let Some(m) = owners[at]
                 .1
                 .as_ref()
-                .and_then(|a| a.method(target.name, target.descriptor, decl_pos))
+                .and_then(|a| a.method(target.name, target.descriptor, decl_pos, false))
             {
                 annotations
                     .inherited

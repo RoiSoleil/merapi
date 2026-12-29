@@ -151,15 +151,14 @@ impl ClassAnnotations {
         name: Symbol,
         descriptor: Symbol,
         pos: TextSize,
+        record: bool,
     ) -> Option<&MemberAnnotations> {
-        self.members
-            .iter()
-            .find(|m| !m.field && m.name == name && m.descriptor == descriptor)
-            .or_else(|| {
-                self.members.iter().find(|m| {
-                    !m.field && m.name == name && m.pos == pos && name.as_str() == "<init>"
-                })
-            })
+        let mut members = self.members.iter().filter(|m| !m.field && m.name == name);
+        if name.as_str() != "<init>" {
+            return members.find(|m| m.descriptor == descriptor);
+        }
+        let placed = members.clone().find(|m| m.pos == pos);
+        placed.or_else(|| members.find(|m| record && m.descriptor == descriptor))
     }
 
     pub fn inherited(&self, name: Symbol, descriptor: Symbol) -> Option<&MemberAnnotations> {
@@ -3818,7 +3817,11 @@ fn collect_annotations(
 }
 
 fn minfo_pos(m: &ast::Member) -> TextSize {
-    start(m.syntax())
+    let name = match m {
+        ast::Member::ConstructorDecl(d) => d.name(),
+        _ => None,
+    };
+    name.map_or_else(|| start(m.syntax()), |t| t.text_range().start())
 }
 
 fn hide_after_deprecated(attr: &mut Attr<'_, '_>, package: &ast::PackageDecl, mark: usize) {
