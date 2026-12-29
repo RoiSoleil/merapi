@@ -25,6 +25,7 @@ struct Inner {
     backend: Backend,
     preview: bool,
     current_release: bool,
+    symbol_file: bool,
 }
 
 enum Backend {
@@ -88,6 +89,14 @@ fn known_releases(java_home: &Path, releases: Vec<u32>) -> Vec<u32> {
     }
 }
 
+fn is_hidden_package(package: &str) -> bool {
+    static HIDDEN: OnceLock<Vec<&str>> = OnceLock::new();
+    HIDDEN
+        .get_or_init(|| include_str!("hidden_packages.txt").lines().collect())
+        .binary_search(&package)
+        .is_ok()
+}
+
 fn split_package(internal: &str) -> &str {
     internal.rfind('/').map_or("", |slash| &internal[..slash])
 }
@@ -119,6 +128,17 @@ impl Platform {
             inner.current_release = true;
         }
         self
+    }
+
+    pub fn with_symbol_file(mut self) -> Platform {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.symbol_file = true;
+        }
+        self
+    }
+
+    fn hides(&self, package: &str) -> bool {
+        self.inner.symbol_file && is_hidden_package(package)
     }
 
     pub fn release(java_home: impl AsRef<Path>, release: u32) -> Result<Platform> {
@@ -174,6 +194,7 @@ impl Platform {
                 backend,
                 preview: false,
                 current_release: false,
+                symbol_file: false,
             }),
         }
     }
@@ -280,8 +301,9 @@ impl Platform {
                         has_resources = true;
                     }
                 }
-                if has_resources {
-                    out.push(package.replace('.', "/"));
+                let package = package.replace('.', "/");
+                if has_resources && !self.hides(&package) {
+                    out.push(package);
                 }
             }
         } else if let Some((_, index)) = self.index()? {
@@ -329,6 +351,9 @@ impl Platform {
 
     pub fn classes(&self, module: Option<&str>, package: &str) -> Result<Vec<String>> {
         let mut out = Vec::new();
+        if module.is_none() && self.hides(package) {
+            return Ok(out);
+        }
         if let Backend::Image {
             image,
             modules: filter,
@@ -435,6 +460,9 @@ impl Platform {
     }
 
     pub fn find_class(&self, internal_name: &str) -> Result<Option<ClassData<'_>>> {
+        if self.hides(split_package(internal_name)) {
+            return Ok(None);
+        }
         if let Backend::Image { image, modules } = &self.inner.backend {
             let package = split_package(internal_name).replace('/', ".");
             let entries = image.package_link_entries(&package)?;

@@ -1679,12 +1679,24 @@ fn attempt(
             return reporter.finish();
         }
         let from_release = release.is_some_and(|r| r < jdk);
+        let javac = options.ecj.is_none() && options.mode != merapi_diag::Mode::Ecj;
+        let symbol_file_ignored = javac
+            && options
+                .flags
+                .iter()
+                .any(|f| f == "-XDignore.symbol.file" || f.starts_with("-XDignore.symbol.file="));
+        let symbol_file = source_level < 9
+            && javac
+            && !symbol_file_ignored
+            && options.modules.boot_class_path.is_empty();
         let platform = match (release, &system) {
             (Some(r), _) if r < jdk => Platform::release(&java_home, r).map(Some),
             (_, Some(home)) => Platform::current_with_preview(home, lang.value_classes())
                 .map(|p| {
                     if release.is_some() {
                         p.as_current_release()
+                    } else if symbol_file {
+                        p.with_symbol_file()
                     } else {
                         p
                     }
@@ -1803,6 +1815,9 @@ fn attempt(
         };
         if source_level < 9 {
             model.disable_modules();
+        }
+        if symbol_file_ignored {
+            model.ignore_symbol_file();
         }
         if let Some(config) = &options.ecj
             && config.get("org.eclipse.jdt.core.compiler.processAnnotations") == crate::ecj::ENABLED

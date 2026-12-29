@@ -312,6 +312,7 @@ pub struct Model {
     pub(crate) superclass_chains: RwLock<FxHashMap<ClassId, Arc<[ClassId]>>>,
     hidden_packages: RwLock<FxHashMap<Symbol, bool>>,
     platform_packages: OnceLock<Box<[Symbol]>>,
+    symbol_file_ignored: bool,
     classes: AppendVec<ClassEntry>,
     complete_hierarchies: ClassSet,
     complete_headers: ClassSet,
@@ -655,6 +656,7 @@ impl Model {
             superclass_chains: RwLock::new(FxHashMap::default()),
             hidden_packages: RwLock::new(FxHashMap::default()),
             platform_packages: OnceLock::new(),
+            symbol_file_ignored: false,
             classes: AppendVec::new(),
             complete_hierarchies: ClassSet::new(),
             complete_headers: ClassSet::new(),
@@ -705,6 +707,14 @@ impl Model {
 
     pub fn disable_modules(&mut self) {
         self.modular = false;
+    }
+
+    pub fn ignore_symbol_file(&mut self) {
+        self.symbol_file_ignored = true;
+    }
+
+    pub fn symbol_file_ignored(&self) -> bool {
+        self.symbol_file_ignored
     }
 
     pub fn is_internal_platform_package(&self, package: Symbol) -> bool {
