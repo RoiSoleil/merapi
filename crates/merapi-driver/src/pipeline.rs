@@ -2405,6 +2405,14 @@ fn attempt(
             .collect();
         reporter.times.mark("attribute");
         ensure_constants!(sources_db);
+        if !null_annotations.is_empty() {
+            for file in &sources_db.files {
+                let package = file.package.as_str();
+                if !package.is_empty() {
+                    let _ = model.find(&format!("{package}/package-info"));
+                }
+            }
+        }
         let mut added = FxHashSet::default();
         let mut all_enter = true;
         for (name, path) in model.requested_sources() {
