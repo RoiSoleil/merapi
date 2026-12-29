@@ -273,7 +273,6 @@ struct Alias {
 
 struct Rewriter<'a> {
     in_lambda: u32,
-    in_constructor_call: bool,
     lambda_locals: (u32, u32),
     lambda_extras: Vec<Vec<LocalId>>,
     alias_base: u32,
@@ -440,7 +439,7 @@ impl Rewriter<'_> {
         };
         let mut outer_param = ctx.outer_param;
         if self.lambdas_before_lower && self.in_lambda > 0 {
-            if outer_param.is_some() && self.in_constructor_call {
+            if outer_param.is_some() && self.prologue {
                 return self.outer_alias(ctx, target, pos);
             }
             outer_param = None;
@@ -2180,15 +2179,12 @@ impl Rewriter<'_> {
                 ..
             } => {
                 let constructor_call = method.name.as_str() == "<init>";
-                let enclosing = self.in_constructor_call;
-                self.in_constructor_call |= constructor_call;
                 if let Some(r) = receiver {
                     self.expr(ctx, r);
                 }
                 for a in args.iter_mut() {
                     self.expr(ctx, a);
                 }
-                self.in_constructor_call = enclosing;
                 if constructor_call {
                     let extra = self.captured_args(ctx, method.owner, e.pos);
                     if !extra.is_empty() {
@@ -2758,7 +2754,6 @@ pub fn lower_nest(
         .collect();
     let mut rw = Rewriter {
         in_lambda: 0,
-        in_constructor_call: false,
         lambda_locals: (0, 0),
         lambda_extras: Vec::new(),
         alias_base: 0,
