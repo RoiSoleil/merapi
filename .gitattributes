@@ -1,4 +1,5 @@
 tests/fixtures/** text=auto eol=lf
+crates/merapi-driver/tests/ecj_texts/** text=auto eol=lf
 crates/merapi-driver/tests/ecj_texts/*/expected -whitespace
 crates/merapi-driver/tests/ecj_execution/** text=auto eol=lf
 crates/merapi-driver/tests/ecj_execution/*/expected.txt -whitespace
