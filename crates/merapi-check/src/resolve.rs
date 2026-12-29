@@ -3252,6 +3252,15 @@ impl Attr<'_, '_> {
                             {
                                 continue;
                             }
+                            if let (Some(mt), Some(old)) = (self.types().mt, out[i].method)
+                                && self.unrelated_abstract(
+                                    (info, &mt.method_type(site_ty, id)),
+                                    (&out[i], &mt.method_type(site_ty, old)),
+                                    id.class,
+                                )
+                            {
+                                continue;
+                            }
                             if fallback.is_none() {
                                 fallback = Some(i);
                             }
@@ -3275,10 +3284,14 @@ impl Attr<'_, '_> {
                         let (Some(mt), Some(old)) = (self.types().mt, out[i].method) else {
                             return true;
                         };
-                        mt.override_equivalent(
-                            &mt.method_type(site_ty, id),
-                            &mt.method_type(site_ty, old),
-                        )
+                        let new_type = mt.method_type(site_ty, id);
+                        let old_type = mt.method_type(site_ty, old);
+                        mt.override_equivalent(&new_type, &old_type)
+                            && !self.unrelated_abstract(
+                                (info, &new_type),
+                                (&out[i], &old_type),
+                                id.class,
+                            )
                     })
                 })
             });
@@ -3711,6 +3724,32 @@ impl Attr<'_, '_> {
                 }
             }
         }
+    }
+
+    pub(crate) fn one_more_specific(
+        &self,
+        (owner1, params1): (ClassId, &[Type]),
+        (owner2, params2): (ClassId, &[Type]),
+    ) -> bool {
+        let types = self.types();
+        let sub = |a: &[Type], b: &[Type]| a.iter().zip(b).all(|(x, y)| types.is_subtype(x, y));
+        params1 != params2
+            && sub(params1, params2) != sub(params2, params1)
+            && !types.is_subclass(owner1, owner2)
+            && !types.is_subclass(owner2, owner1)
+    }
+
+    fn unrelated_abstract(
+        &self,
+        (new, new_type): (&MethodInfo, &merapi_types::MethodType),
+        (old, old_type): (&Cand, &merapi_types::MethodType),
+        class: ClassId,
+    ) -> bool {
+        new.flags.contains(Flags::ABSTRACT)
+            && old.flags.contains(Flags::ABSTRACT)
+            && !new_type.is_generic()
+            && !old_type.is_generic()
+            && self.one_more_specific((class, &new_type.params), (old.owner, &old_type.params))
     }
 
     fn interface_lookup(

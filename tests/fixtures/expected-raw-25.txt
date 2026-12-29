@@ -192,6 +192,7 @@ basic/inherited-member-type-access
 basic/inherited-member-type-diamond
 basic/inherited-member-type-outer
 basic/inherited-member-type-owner
+basic/inherited-raw-and-generic-methods
 basic/inherited-static-member-of-outer-class
 basic/inner-class-outer-while-entering
 basic/inner-classes-of-parameterized-supertypes
@@ -1032,6 +1033,7 @@ errors/inherit-final-keeps-supertype
 errors/inherited-default-implementations
 errors/inherited-inner-class-in-own-header
 errors/inherited-method-clashes
+errors/inherited-raw-and-generic-methods
 errors/inherited-return-conflicts-newest-first
 errors/initializer-complete
 errors/inner-constructor-reference-without-this

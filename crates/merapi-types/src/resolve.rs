@@ -4279,8 +4279,12 @@ impl Types<'_> {
                 Best::Ambiguous(vec![m2, m1])
             }
         };
-        let m1_more = self.signature_more_specific(args, s1, s2, phase);
-        let m2_more = self.signature_more_specific(args, s2, s1, phase);
+        let more = |a, b| {
+            self.signature_more_specific(args, a, b, phase)
+                || self.ecj && self.ecj_poly_more_specific(args, a, b, phase)
+        };
+        let m1_more = more(s1, s2);
+        let m2_more = more(s2, s1);
         if m1_more && m2_more {
             let mt1 = self.method_type(site, m1);
             let mt2 = self.method_type(site, m2);
@@ -4315,6 +4319,13 @@ impl Types<'_> {
             let a2 = abstractish(f2);
             if self.ecj && a1 != a2 && !self.same_erased_params(m1, m2) {
                 return ambiguity();
+            }
+            if self.ecj
+                && a1
+                && a2
+                && let Some(merged) = self.merged_abstract(&[m1, m2], site)
+            {
+                return Best::Found(merged);
             }
             let d1 = f1.contains(Flags::DEFAULT);
             if self.ecj && !a1 && !a2 && d1 != f2.contains(Flags::DEFAULT) {
@@ -4570,6 +4581,34 @@ impl Types<'_> {
                 let ea = self.erasure(a);
                 let eb = self.erasure(b);
                 ea.exact_eq(&eb)
+            })
+    }
+
+    fn ecj_poly_more_specific(
+        &self,
+        actuals: &[ArgType],
+        s1: &CallSig<'_>,
+        s2: &CallSig<'_>,
+        phase: Phase,
+    ) -> bool {
+        let standalone = |arg: &ArgType| matches!(arg, ArgType::Standalone(_));
+        if phase.varargs()
+            || !s1.tvars.is_empty()
+            || !s2.tvars.is_empty()
+            || actuals.len() != s1.params.len()
+            || actuals.len() != s2.params.len()
+            || actuals.iter().all(standalone)
+        {
+            return false;
+        }
+        let from = self.subst_all(s1.params.as_ref(), s1.member_from(), &s1.to);
+        let to = self.subst_all(s2.params.as_ref(), s2.member_from(), &s2.to);
+        actuals
+            .iter()
+            .zip(from.iter().zip(to.iter()))
+            .all(|(arg, (s, t))| match standalone(arg) {
+                true => self.is_subtype(s, t),
+                false => self.is_subtype_unchecked(s, t, &mut Warner::new()),
             })
     }
 

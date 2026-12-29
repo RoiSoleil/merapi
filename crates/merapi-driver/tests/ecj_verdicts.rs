@@ -14056,3 +14056,42 @@ fn bodies_of_local_enum_constants_are_analysed_like_ecj() {
         assert_eq!(found, expected, "{} {text}", jdk.feature);
     }
 }
+
+#[test]
+fn inherited_raw_and_generic_methods_like_ecj() {
+    let poly = [
+        "new HashMap<>()",
+        "Map.of()",
+        "new HashMap<>(m)",
+        "id(m)",
+        "id(new HashMap<>())",
+        "b ? m : new HashMap<>()",
+        "new HashMap<>() { }",
+        "r",
+    ];
+    let plain = [
+        "m",
+        "null",
+        "new HashMap<String, String>()",
+        "(Map<String, String>) m",
+    ];
+    for (receiver, declared) in [("C", ""), ("T", "<T extends A<String, String> & B> ")] {
+        for (arguments, accepted) in [(&poly[..], false), (&plain[..], true)] {
+            for argument in arguments {
+                let source = format!(
+                    "import java.util.*;
+                    interface A<K, V> {{ List<V> get(Map<K, V> m); }}
+                    interface B {{ ArrayList get(Map m); }}
+                    interface C extends A<String, String>, B {{ }}
+                    class X {{
+                        static <T> T id(T t) {{ return t; }}
+                        {declared}void f({receiver} c, Map<String, String> m, Map r, boolean b) {{
+                            String s = c.get({argument}).get(0);
+                        }}
+                    }}"
+                );
+                verdict("21", &source, accepted);
+            }
+        }
+    }
+}

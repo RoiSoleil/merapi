@@ -3592,6 +3592,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 .zip(&erased)
                                 .all(|(a, b)| self.types().erasure(a) == *b)
                             && (targs.is_none() || self.same_declared_params(&v.ty, x, f))
+                            && !(x.flags.contains(Flags::ABSTRACT)
+                                && f.flags.contains(Flags::ABSTRACT)
+                                && self.method_tvars(x.method).is_empty()
+                                && self.method_tvars(f.method).is_empty()
+                                && self
+                                    .one_more_specific((f.owner, &f.params), (x.owner, &x.params)))
                     });
                     equivalents.extend(dup);
                     match dup {
