@@ -195,7 +195,7 @@ impl Attr<'_, '_> {
         let positions: Vec<TextSize> = list
             .iter()
             .flat_map(|l| l.args())
-            .map(|a| crate::attr::pref(a.syntax()))
+            .map(|a| self.pref_of(a.syntax()))
             .collect();
         let marks: Vec<bool> = (0..m.params.len())
             .map(|i| i < 64 && m.identity_params & (1 << i) != 0)

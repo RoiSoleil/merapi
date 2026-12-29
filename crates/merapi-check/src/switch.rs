@@ -531,11 +531,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             None if collect => {
                 let (v, arg, poly) = self.arg_of(e);
                 let error = self.ecj_arg_error(e, &v, &arg, poly.is_some());
-                let source = self.javac_unwrapped(e);
+                let pos = self.pref_of(self.javac_unwrapped(e).syntax());
                 let arg = self.branch_arg(e, &v, arg);
                 if let Some(args) = self.yields.last_mut().and_then(|cx| cx.args.as_mut()) {
                     args.push((
-                        u32::from(pref(source.syntax())),
+                        u32::from(pos),
                         crate::lambda::placeholder_key(e),
                         arg,
                         error,
@@ -549,10 +549,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         let reference_result = expected.is_none()
             && !self.cx.sources.options.ecj.active
             && self.reference_result(e, &value);
+        let pos = self.pref_of(e.syntax());
         if let Some(cx) = self.yields.last_mut() {
             cx.reference_result |= reference_result;
             cx.found
-                .push((pref(e.syntax()), value.ty.clone(), value.constant.clone()));
+                .push((pos, value.ty.clone(), value.constant.clone()));
         }
         value
     }
@@ -999,7 +1000,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     &cnode,
                                     start(node),
                                 ) {
-                                    labels.push((c, pref(e.syntax())));
+                                    labels.push((c, self.pref_of(e.syntax())));
                                     let name = match strip_parens(&e) {
                                         ast::Expr::NameExpr(n) => n.name(),
                                         ast::Expr::FieldAccess(f) => f.name(),
@@ -1061,7 +1062,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 cpos,
                                 &cnode,
                             ) {
-                                labels.push((c, pref(e.syntax())));
+                                labels.push((c, self.pref_of(e.syntax())));
                             }
                         }
                         ast::CaseLabel::CasePattern(cp) => {

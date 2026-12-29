@@ -10637,7 +10637,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn binary(&mut self, b: &ast::BinaryExpr) -> Expr {
         let node = b.syntax();
-        let pos = pref(node);
+        let pos = self.pref_of(node);
         let (Some(l), Some(r), Some(op)) = (b.lhs(), b.rhs(), b.op()) else {
             return Expr::error(pos);
         };
@@ -11297,11 +11297,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let [then, otherwise] = branches;
         let parens = [&cond, &then, &otherwise].map(|(node, value)| self.kept_paren(node, value));
-        for (node, value) in [then, otherwise] {
-            if is_folded_literal(node.syntax()) {
-                value.move_to(start(node.syntax()));
-            }
-        }
         parens.iter().any(Option::is_some).then(|| Box::new(parens))
     }
 
@@ -12505,20 +12500,4 @@ fn element_of(ty: &Type) -> &Type {
         element = e;
     }
     element
-}
-
-fn is_folded_literal(node: &SyntaxNode) -> bool {
-    node.kind() == BINARY_EXPR
-        && node.descendants().all(|n| {
-            n.kind() == BINARY_EXPR
-                || n.children_with_tokens()
-                    .filter_map(|t| t.into_token())
-                    .all(|t| {
-                        t.kind().is_trivia() || matches!(t.kind(), STRING_LITERAL | TEXT_BLOCK)
-                    })
-        })
-        && node
-            .descendants_with_tokens()
-            .filter_map(|t| t.into_token())
-            .all(|t| t.kind().is_trivia() || matches!(t.kind(), STRING_LITERAL | TEXT_BLOCK | PLUS))
 }

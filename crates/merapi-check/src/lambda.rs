@@ -180,7 +180,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let parents = node.syntax().ancestors().skip(1);
         let pos = match parents.take_while(|n| n.kind() == PAREN_EXPR).last() {
             Some(outer) => start(&outer),
-            None => crate::attr::pref(node.syntax()),
+            None => self.pref_of(node.syntax()),
         };
         merapi_diag::raw_position(u32::from(pos))
     }
@@ -1552,7 +1552,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn return_pos(&self, e: &ast::Expr) -> u32 {
         u32::from(match self.syms().ecj {
             true => start(e.syntax()),
-            false => crate::attr::pref(strip_parens(e).syntax()),
+            false => self.pref_of(strip_parens(e).syntax()),
         })
     }
 
@@ -2386,8 +2386,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         }
         let positions = vec![
-            u32::from(crate::attr::pref(self.javac_unwrapped(&t).syntax())),
-            u32::from(crate::attr::pref(self.javac_unwrapped(&e).syntax())),
+            u32::from(self.pref_of(self.javac_unwrapped(&t).syntax())),
+            u32::from(self.pref_of(self.javac_unwrapped(&e).syntax())),
         ];
         let branches = vec![a, b];
         let bad_branch = self.conditional_bad_branch(c, &branches, &positions);

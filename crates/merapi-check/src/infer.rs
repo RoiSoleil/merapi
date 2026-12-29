@@ -1205,7 +1205,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ),
             (_, None, Some(i)) => {
                 let pos = match cargs.poly.get(*i) {
-                    Some(Some(a)) => crate::attr::pref(a.syntax()),
+                    Some(Some(a)) => self.pref_of(a.syntax()),
                     _ => match cargs.exprs.get(*i) {
                         Some(a) => self.upcast_pos.get(&a.pos).copied().unwrap_or(a.pos),
                         None => return false,
