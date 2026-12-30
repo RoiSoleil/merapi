@@ -3005,6 +3005,12 @@ impl Attr<'_, '_> {
         if !self.syms().ecj && self.erroneous_type_arg(arg) {
             return true;
         }
+        if self.syms().ecj
+            && let Type::Wildcard(w) = arg
+            && matches!(&**w, merapi_model::Wildcard::Extends(Type::TypeVar(v)) if *v == var)
+        {
+            return true;
+        }
         let types = self.types();
         let bounds = types.type_var_bounds(var);
         let single = bounds.len() == 1;

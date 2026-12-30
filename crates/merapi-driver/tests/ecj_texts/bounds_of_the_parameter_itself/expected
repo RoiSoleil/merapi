@@ -1,0 +1,78 @@
+false
+----------
+1. ERROR in A.java (at line 4)
+	<Q extends T> void m() { A<? extends Long, ? extends Q> e; A<? extends T, ? extends Q> e2; A<Integer, ? extends Q> e3; }
+	                                           ^^^^^^^^^^^
+Bound mismatch: The type ? extends Q is not a valid substitute for the bounded parameter <S extends T> of the type A<T,S>
+----------
+2. ERROR in A.java (at line 4)
+	<Q extends T> void m() { A<? extends Long, ? extends Q> e; A<? extends T, ? extends Q> e2; A<Integer, ? extends Q> e3; }
+	                                                                                                      ^^^^^^^^^^^
+Bound mismatch: The type ? extends Q is not a valid substitute for the bounded parameter <S extends T> of the type A<T,S>
+----------
+3. ERROR in A.java (at line 5)
+	<Q extends Number> void n() { A<? extends Long, ? extends Q> e; A<? extends Number, ? extends Q> e2; }
+	                                                ^^^^^^^^^^^
+Bound mismatch: The type ? extends Q is not a valid substitute for the bounded parameter <S extends T> of the type A<T,S>
+----------
+4. ERROR in A.java (at line 5)
+	<Q extends Number> void n() { A<? extends Long, ? extends Q> e; A<? extends Number, ? extends Q> e2; }
+	                                                                                    ^^^^^^^^^^^
+Bound mismatch: The type ? extends Q is not a valid substitute for the bounded parameter <S extends T> of the type A<T,S>
+----------
+5. ERROR in A.java (at line 6)
+	<Q extends Long> void o() { A<? extends Long, ? extends Q> e; A<? extends Integer, ? extends Q> e2; }
+	                                              ^^^^^^^^^^^
+Bound mismatch: The type ? extends Q is not a valid substitute for the bounded parameter <S extends T> of the type A<T,S>
+----------
+6. ERROR in A.java (at line 6)
+	<Q extends Long> void o() { A<? extends Long, ? extends Q> e; A<? extends Integer, ? extends Q> e2; }
+	                                                                                   ^^^^^^^^^^^
+Bound mismatch: The type ? extends Q is not a valid substitute for the bounded parameter <S extends T> of the type A<T,S>
+----------
+7. ERROR in A.java (at line 7)
+	<Q extends R, R> void p() { A<? extends Long, ? extends Q> e; A<? extends Integer, ? extends R> e2; }
+	                                              ^^^^^^^^^^^
+Bound mismatch: The type ? extends Q is not a valid substitute for the bounded parameter <S extends T> of the type A<T,S>
+----------
+8. ERROR in A.java (at line 7)
+	<Q extends R, R> void p() { A<? extends Long, ? extends Q> e; A<? extends Integer, ? extends R> e2; }
+	                                                                                   ^^^^^^^^^^^
+Bound mismatch: The type ? extends R is not a valid substitute for the bounded parameter <S extends T> of the type A<T,S>
+----------
+9. ERROR in A.java (at line 8)
+	<Q extends R, R extends Integer> void q() { A<? extends Long, ? extends Q> e; A<? extends Integer, ? extends R> e2;A<? extends Integer, ? extends Q> e3; }
+	                                                              ^^^^^^^^^^^
+Bound mismatch: The type ? extends Q is not a valid substitute for the bounded parameter <S extends T> of the type A<T,S>
+----------
+10. ERROR in A.java (at line 8)
+	<Q extends R, R extends Integer> void q() { A<? extends Long, ? extends Q> e; A<? extends Integer, ? extends R> e2;A<? extends Integer, ? extends Q> e3; }
+	                                                                                                   ^^^^^^^^^^^
+Bound mismatch: The type ? extends R is not a valid substitute for the bounded parameter <S extends T> of the type A<T,S>
+----------
+11. ERROR in A.java (at line 10)
+	class V<T, S extends T> { V<? extends Long, ? extends S> a;  V<? extends List<T>, ? extends S> b; V<? extends List<T>, ? extends T> c; 
+	                                                                                                                       ^^^^^^^^^^^
+Bound mismatch: The type ? extends T is not a valid substitute for the bounded parameter <S extends T> of the type V<T,S>
+----------
+12. ERROR in A.java (at line 11)
+	<Q extends T> void m() { V<? extends Long, ? extends Q> e; V<Long, ? extends Q> f;} <Q extends ArrayList<T>> void n() {V<? extends List<T>, ? extends Q> b; V<? extends Set<T>, ? extends Q> c;} }
+	                                           ^^^^^^^^^^^
+Bound mismatch: The type ? extends Q is not a valid substitute for the bounded parameter <S extends T> of the type V<T,S>
+----------
+13. ERROR in A.java (at line 11)
+	<Q extends T> void m() { V<? extends Long, ? extends Q> e; V<Long, ? extends Q> f;} <Q extends ArrayList<T>> void n() {V<? extends List<T>, ? extends Q> b; V<? extends Set<T>, ? extends Q> c;} }
+	                                                                   ^^^^^^^^^^^
+Bound mismatch: The type ? extends Q is not a valid substitute for the bounded parameter <S extends T> of the type V<T,S>
+----------
+14. ERROR in A.java (at line 11)
+	<Q extends T> void m() { V<? extends Long, ? extends Q> e; V<Long, ? extends Q> f;} <Q extends ArrayList<T>> void n() {V<? extends List<T>, ? extends Q> b; V<? extends Set<T>, ? extends Q> c;} }
+	                                                                                                                                            ^^^^^^^^^^^
+Bound mismatch: The type ? extends Q is not a valid substitute for the bounded parameter <S extends T> of the type V<T,S>
+----------
+15. ERROR in A.java (at line 11)
+	<Q extends T> void m() { V<? extends Long, ? extends Q> e; V<Long, ? extends Q> f;} <Q extends ArrayList<T>> void n() {V<? extends List<T>, ? extends Q> b; V<? extends Set<T>, ? extends Q> c;} }
+	                                                                                                                                                                                ^^^^^^^^^^^
+Bound mismatch: The type ? extends Q is not a valid substitute for the bounded parameter <S extends T> of the type V<T,S>
+----------
+15 problems (15 errors)
