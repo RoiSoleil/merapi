@@ -720,6 +720,66 @@ impl<'a> Types<'a> {
         }
     }
 
+    pub(crate) fn display_full(&self, ty: &Type) -> String {
+        let mut out = String::new();
+        self.write_display_full(ty, &mut out);
+        out
+    }
+
+    fn write_display_full(&self, ty: &Type, out: &mut String) {
+        match ty {
+            Type::Class(c) => {
+                match &c.outer {
+                    Some(o) => {
+                        self.write_display_full(o, out);
+                        out.push('.');
+                        out.push_str(&self.simple_name(c.class));
+                    }
+                    None => out.push_str(&self.raw_class_name(c.class)),
+                }
+                if !c.args.is_empty() {
+                    out.push('<');
+                    for (i, a) in c.args.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        self.write_display_full(a, out);
+                    }
+                    out.push('>');
+                }
+            }
+            Type::Array(e) => {
+                self.write_display_full(e, out);
+                out.push_str("[]");
+            }
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Unbounded => out.push('?'),
+                merapi_model::Wildcard::Extends(b)
+                    if self.syms.ecj && b.class_id() == Some(self.syms.object) =>
+                {
+                    out.push('?')
+                }
+                merapi_model::Wildcard::Extends(b) => {
+                    out.push_str("? extends ");
+                    self.write_display_full(b, out);
+                }
+                merapi_model::Wildcard::Super(b) => {
+                    out.push_str("? super ");
+                    self.write_display_full(b, out);
+                }
+            },
+            Type::Intersection(i) => {
+                for (n, c) in i.components.iter().enumerate() {
+                    if n > 0 {
+                        out.push_str(if self.syms.ecj { " & " } else { "&" });
+                    }
+                    self.write_display_full(c, out);
+                }
+            }
+            _ => self.write_display(ty, out),
+        }
+    }
+
     fn declared_type_var(&self, v: merapi_model::TypeVarId) -> Option<(usize, u32)> {
         let info = self.model.type_var_info(v)?;
         let declared: &[merapi_model::TypeVarId] = match info.owner {

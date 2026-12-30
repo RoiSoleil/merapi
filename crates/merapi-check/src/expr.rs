@@ -10782,13 +10782,26 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let Some(prim) = self.numeric_of(&target.ty) else {
             let at = self.span_at(pos, node);
-            let shown = self.display(&self.shown_type(&target));
             let symbol = if increment { "++" } else { "--" };
-            self.error(
-                messages::BAD_UNARY_OPERAND,
-                at,
-                &[symbol.to_string(), shown],
-            );
+            if self.syms().ecj {
+                let shown_ty = self
+                    .unboxed(&target.ty)
+                    .map(Type::Primitive)
+                    .unwrap_or_else(|| self.shown_type(&target));
+                let shown = self.display(&shown_ty);
+                self.error(
+                    messages::INCOMPATIBLE_TYPES,
+                    self.span_of(node),
+                    &[shown, "int".to_string()],
+                );
+            } else {
+                let shown = self.display(&self.shown_type(&target));
+                self.error(
+                    messages::BAD_UNARY_OPERAND,
+                    at,
+                    &[symbol.to_string(), shown],
+                );
+            }
             return Expr::error(pos);
         };
         let target_ty = target.ty.clone();
@@ -10811,12 +10824,16 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn bad_binary(
         &mut self,
         symbol: &str,
-        a: &Type,
-        b: &Type,
+        a_ty: &Type,
+        b_ty: &Type,
         pos: TextSize,
         node: &SyntaxNode,
     ) -> Expr {
-        let [a, b] = [self.display(a), self.display(b)];
+        let [mut a, mut b] = [self.display(a_ty), self.display(b_ty)];
+        if self.syms().ecj && a == b {
+            a = self.types().display_full(a_ty);
+            b = self.types().display_full(b_ty);
+        }
         if !self.syms().ecj || node.kind() != BINARY_EXPR {
             let at = self.span_at(pos, node);
             self.error(
