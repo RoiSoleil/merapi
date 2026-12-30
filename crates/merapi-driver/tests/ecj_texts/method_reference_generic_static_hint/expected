@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in X.java (at line 10)
+	<T> int bar(int x) { return x; }
+	        ^^^^^^^^^^
+The method bar(int) from the type X can potentially be declared as static
+----------
+1 problem (1 error)

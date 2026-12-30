@@ -3296,7 +3296,7 @@ fn attempt(
             .collect();
         let analysed: Vec<Vec<Diagnostic>> = match &use_index {
             Some((_, tainted)) if ecj_analyses.any() => {
-                let uses = merapi_check::ecj_analyses::Uses::new(&sources_db, ecj_analyses);
+                let uses = merapi_check::ecj_analyses::Uses::new(&sources_db, ecj_analyses, &model);
                 attributed
                     .par_iter()
                     .with_max_len(LARGEST_BLOCK)

@@ -1,5 +1,5 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{ClassId, Flags, MethodId, PrimitiveType, Type};
+use merapi_model::{ClassId, Flags, MethodId, Model, PrimitiveType, Type};
 use merapi_span::{FileId, Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
@@ -51,7 +51,7 @@ pub struct Uses {
 }
 
 impl Uses {
-    pub fn new(sources: &Sources, options: Options) -> Uses {
+    pub fn new(sources: &Sources, options: Options, model: &Model) -> Uses {
         let mut files: FxHashMap<FileId, Vec<(TextSize, Used)>> = FxHashMap::default();
         for u in sources.uses.lock().iter() {
             if matches!(u.what, Used::Local(..)) || options.static_methods {
@@ -71,7 +71,16 @@ impl Uses {
                 for &(pos, what) in sites {
                     if let Used::Method(id) = what
                         && let Some(token) = root.token_at_offset(pos).right_biased()
-                        && token.parent().is_some_and(|p| p.kind() == METHOD_REF)
+                        && let Some(mref) = token.parent_ancestors().find_map(ast::MethodRef::cast)
+                        && let Some(info) = model.method(id)
+                        && info.type_params.is_empty()
+                        && model
+                            .complete(id.class)
+                            .is_ok_and(|c| c.type_params.is_empty())
+                        && (info.is_constructor() && mref.is_constructor_ref()
+                            || mref
+                                .name()
+                                .is_some_and(|t| ast::token_name(&t) == info.name.as_str()))
                     {
                         referenced.entry(id).or_default().push(f.file);
                     }
