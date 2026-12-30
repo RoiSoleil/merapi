@@ -1,0 +1,43 @@
+false
+----------
+1. ERROR in A.java (at line 5)
+	break;
+	^^^^^^
+Unreachable code
+----------
+2. ERROR in A.java (at line 7)
+	break;
+	^^^^^^
+Unreachable code
+----------
+3. ERROR in A.java (at line 13)
+	break;
+	^^^^^^
+Unreachable code
+----------
+4. ERROR in A.java (at line 18)
+	int x;
+	^^^^^^
+Unreachable code
+----------
+5. ERROR in A.java (at line 23)
+	for (;;) { }
+	^^^^^^^^^^^^
+Unreachable code
+----------
+6. ERROR in A.java (at line 27)
+	while (false);
+	             ^
+Unreachable code
+----------
+7. ERROR in A.java (at line 28)
+	while (false) i = 1;
+	              ^^^^^^
+Unreachable code
+----------
+8. ERROR in A.java (at line 29)
+	for (; false; ) { i = 2; }
+	                ^^^^^^^^^^
+Unreachable code
+----------
+8 problems (8 errors)

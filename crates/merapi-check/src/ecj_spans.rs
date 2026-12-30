@@ -73,6 +73,44 @@ pub(crate) fn declared_return_type(node: &SyntaxNode) -> String {
     shown.concat() + &"[]".repeat(count)
 }
 
+pub fn skip_unreachable(sources: &crate::Sources, found: &mut Vec<Diagnostic>) {
+    let mut skipped: Vec<(Span, TextSize)> = Vec::new();
+    for d in found.iter().filter(|d| d.key == messages::UNREACHABLE) {
+        let Some(span) = d.primary.as_ref().map(|l| l.span) else {
+            continue;
+        };
+        let Some(file) = sources.files.iter().find(|f| f.file == span.file) else {
+            continue;
+        };
+        let root = SyntaxNode::new_root(file.green.clone());
+        let token = root.token_at_offset(span.range.start()).right_biased();
+        let mut around = token.into_iter().flat_map(|t| t.parent_ancestors());
+        let Some(mut stmt) = around.find(|n| ast::Stmt::can_cast(n.kind())) else {
+            continue;
+        };
+        while let Some(parent) = stmt.parent()
+            && ast::Stmt::can_cast(parent.kind())
+            && parent.text_range().start() == stmt.text_range().start()
+        {
+            stmt = parent;
+        }
+        let list = stmt.parent();
+        let list = list.filter(|n| matches!(n.kind(), BLOCK | SWITCH_GROUP));
+        skipped.push((span, list.unwrap_or(stmt).text_range().end()));
+    }
+    found.retain(|d| {
+        let Some(at) = d.primary.as_ref().map(|l| l.span) else {
+            return true;
+        };
+        !skipped.iter().any(|&(first, end)| {
+            let start = at.range.start();
+            first.file == at.file
+                && (start > first.range.start() || d.key != messages::UNREACHABLE)
+                && (first.range.start()..end).contains(&start)
+        })
+    });
+}
+
 pub fn missing_return(sources: &crate::Sources, d: &mut Diagnostic) {
     if d.key != crate::messages::MISSING_RETURN || d.args.first().is_none_or(|a| !a.is_empty()) {
         return;
@@ -348,6 +386,27 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
         return Some(trimmed);
     }
     if key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED {
+    if key == messages::RULE_COMPLETES_NORMALLY
+        || key == messages::SWITCH_EXPRESSION_COMPLETES_NORMALLY
+    {
+        let token = root.token_at_offset(range.start()).right_biased()?;
+        let mut tokens = std::iter::successors(Some(token), |t| t.prev_token());
+        let end = match key == messages::RULE_COMPLETES_NORMALLY {
+            true => tokens.next()?.text_range().end(),
+            false => {
+                let last = tokens.skip(1).find(|t| !t.kind().is_trivia())?;
+                let parent = last.parent()?.kind();
+                let before =
+                    last.kind() == SEMICOLON && matches!(parent, EXPR_STMT | LOCAL_VAR_DECL);
+                match before {
+                    true => last.text_range().start(),
+                    false => last.text_range().end(),
+                }
+            }
+        };
+        let start = end.checked_sub(TextSize::from(2))?;
+        return Some(TextRange::new(start, end));
+    }
         let token = root.token_at_offset(range.start()).right_biased()?;
         let array = token
             .parent_ancestors()
@@ -378,27 +437,6 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
     }
     if key == messages::NON_STATIC_METHOD {
         let token = root.token_at_offset(range.start()).right_biased()?;
-    if key == messages::RULE_COMPLETES_NORMALLY
-        || key == messages::SWITCH_EXPRESSION_COMPLETES_NORMALLY
-    {
-        let token = root.token_at_offset(range.start()).right_biased()?;
-        let mut tokens = std::iter::successors(Some(token), |t| t.prev_token());
-        let end = match key == messages::RULE_COMPLETES_NORMALLY {
-            true => tokens.next()?.text_range().end(),
-            false => {
-                let last = tokens.skip(1).find(|t| !t.kind().is_trivia())?;
-                let parent = last.parent()?.kind();
-                let before =
-                    last.kind() == SEMICOLON && matches!(parent, EXPR_STMT | LOCAL_VAR_DECL);
-                match before {
-                    true => last.text_range().start(),
-                    false => last.text_range().end(),
-                }
-            }
-        };
-        let start = end.checked_sub(TextSize::from(2))?;
-        return Some(TextRange::new(start, end));
-    }
         let call = token
             .parent_ancestors()
             .find(|n| n.kind() == METHOD_CALL && n.text_range().contains_range(range))?;
@@ -457,6 +495,16 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
             return None;
         }
         let whole = whole_expression(root, range);
+    if [
+        messages::CONST_EXPR_REQ,
+        messages::STRING_CONST_REQ,
+        messages::DUPLICATE_CASE_LABEL,
+        messages::GUARD_HAS_CONSTANT_EXPRESSION_FALSE,
+    ]
+    .contains(&key)
+    {
+        return selected_expression(root, range).or_else(|| whole_expression(root, range));
+    }
         return match key == messages::UNCHECKED_CAST_TO_TYPE {
             true => whole.map(|whole| parenthesized(root, whole)),
             false => whole,
@@ -489,16 +537,6 @@ fn restricted_whole_type(
     while let Some(parent) = node.parent()
         && parent.kind() == node.kind()
         && parent.text_range().contains_range(range)
-    if [
-        messages::CONST_EXPR_REQ,
-        messages::STRING_CONST_REQ,
-        messages::DUPLICATE_CASE_LABEL,
-        messages::GUARD_HAS_CONSTANT_EXPRESSION_FALSE,
-    ]
-    .contains(&key)
-    {
-        return selected_expression(root, range).or_else(|| whole_expression(root, range));
-    }
     {
         node = parent;
     }

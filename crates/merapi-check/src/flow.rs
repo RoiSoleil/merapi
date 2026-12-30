@@ -232,6 +232,10 @@ impl Alive {
 
     fn stats(&mut self, stmts: &[Stmt]) {
         for s in stmts {
+            if self.ecj && self.alive == Liveness::Dead {
+                self.error(messages::UNREACHABLE, s.pos);
+                return;
+            }
             self.scan_stat(s);
         }
     }
@@ -536,11 +540,11 @@ impl Alive {
                 }
             }
             StmtKind::Synchronized { body, .. } => self.stats(&body.stmts),
+            StmtKind::Break(TargetId(u32::MAX)) if self.ecj => {}
             StmtKind::Break(t) => {
                 if self.alive == Liveness::Alive {
                     self.live_breaks.push(*t);
                 }
-            StmtKind::Break(TargetId(u32::MAX)) if self.ecj => {}
                 self.pending.push(Jump::Break(*t));
                 self.alive = Liveness::Dead;
             }
