@@ -1551,6 +1551,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             c.thrown = self.inherited_thrown(base, &c.thrown);
         }
+        if matches!(out, Outcome::Failed) {
+            self.argument_errors_last(cargs.list.as_ref(), mark);
+        }
         if cfg!(debug_assertions) && matches!(out, Outcome::Failed) {
             self.assert_failure_reported(mark, site_ty, cands, cargs, targs, name);
         }

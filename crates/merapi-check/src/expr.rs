@@ -2001,12 +2001,62 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    #[cold]
+    pub(crate) fn argument_errors_last(&mut self, list: Option<&ast::ArgList>, mark: usize) {
+        let Some(list) = list.filter(|_| !self.syms().ecj && !self.speculative) else {
+            return;
+        };
+        let calls: Vec<TextRange> = list
+            .args()
+            .filter(|a| match crate::lambda::strip_parens(a) {
+                ast::Expr::MethodCall(c) => c.type_arguments().is_none(),
+                ast::Expr::NewExpr(n) => crate::infer::new_is_diamond(&n),
+                ast::Expr::ConditionalExpr(_) | ast::Expr::SwitchExpr(_) => true,
+                _ => false,
+            })
+            .map(|a| a.syntax().text_range())
+            .collect();
+        let file = self.cx.file;
+        let within = |d: &merapi_diag::Diagnostic, ranges: &[TextRange]| {
+            d.primary.as_ref().is_some_and(|l| {
+                let start = l.span.range.start();
+                l.span.file == file && ranges.iter().any(|r| r.contains(start))
+            })
+        };
+        let whole = [list.syntax().text_range()];
+        let first = self.diags[..mark]
+            .iter()
+            .rposition(|d| !within(d, &whole))
+            .map_or(0, |i| i + 1);
+        if calls.is_empty() || first == mark {
+            return;
+        }
+        let tail = self.diags.split_off(first);
+        let mut moved = Vec::new();
+        for (i, d) in tail.into_iter().enumerate() {
+            match first + i < mark && within(&d, &calls) {
+                true => moved.push(d),
+                false => self.diags.push(d),
+            }
+        }
+        self.diags.append(&mut moved);
+    }
+
+    pub(crate) fn javac_recover_mrefs(&mut self, cargs: &crate::infer::CallArgs) {
+        for node in cargs.poly.iter().flatten() {
+            if matches!(crate::lambda::strip_parens(node), ast::Expr::MethodRef(_)) {
+                self.javac_recover_call(node);
+            }
+        }
+    }
+
     fn javac_recover_call(&mut self, node: &ast::Expr) {
         if self.speculative {
             return;
         }
         let mark = self.diags.len();
         match crate::lambda::strip_parens(node) {
+            ast::Expr::MethodRef(_) => self.javac_recover_poly_arg(node),
             ast::Expr::ConditionalExpr(_) => self.javac_recover_poly_arg(node),
             _ => {
                 let _ = self.value(node);
@@ -4174,7 +4224,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         } else {
                             let hidden = hidden.as_deref();
                             let listed = self.with_hidden(&cands, hidden, &args);
+                            let mark = self.diags.len();
                             self.report_inapplicable(&listed, &args, &name, site_class, at, false);
+                            self.argument_errors_last(cargs.list.as_ref(), mark);
                         }
                     }
                     return Expr::error(pos);
@@ -8376,7 +8428,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         } else {
                             let args = &cargs.exprs;
                             let listed = self.with_hidden(&cands, hidden.as_ref(), args);
+                            let mark = self.diags.len();
                             self.report_inapplicable(&listed, args, &name, site, at, true);
+                            self.argument_errors_last(cargs.list.as_ref(), mark);
                         }
                     }
                     None
