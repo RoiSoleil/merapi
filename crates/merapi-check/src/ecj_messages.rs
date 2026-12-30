@@ -573,6 +573,10 @@ pub const NULL_ANNOTATION_AT_QUALIFYING_TYPE: MessageKey = ecj(
 );
 pub const UNSAFE_NULLNESS_CAST: MessageKey =
     ecj("W4700", "Null type safety: Unchecked cast from {0} to {1}");
+pub const NONNULL_ARRAY_CONTENT_NOT_INITIALIZED: MessageKey = ecj(
+    "W4701",
+    "This array dimension with declared element type {0} will be initialized with 'null' entries",
+);
 pub const ILLEGAL_ANNOTATION_FOR_BASE_TYPE: MessageKey = ecj(
     "W4663",
     "The nullness annotation @{0} is not applicable for the primitive type {1}",

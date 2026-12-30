@@ -19,6 +19,18 @@ use crate::unused::Tainted;
 use merapi_syntax::ast;
 use merapi_syntax::ast::AstNode;
 
+fn int_literal_zero(node: &merapi_syntax::SyntaxNode) -> bool {
+    let mut node = node.clone();
+    while node.kind() == merapi_syntax::SyntaxKind::PAREN_EXPR {
+        let Some(inner) = node.children().find(|c| ast::Expr::can_cast(c.kind())) else {
+            return false;
+        };
+        node = inner;
+    }
+    ast::Literal::cast(node)
+        .is_some_and(|l| !l.is_negated() && l.value() == ast::LiteralValue::Int(0))
+}
+
 #[derive(Clone, Copy)]
 pub struct Options {
     pub dead_code: bool,

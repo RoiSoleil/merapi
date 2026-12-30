@@ -1,0 +1,18 @@
+true
+----------
+1. INFO in X.java (at line 4)
+	@NonNull String @NonNull[] s1 = new @NonNull String @NonNull[1];
+	                                                            ^^^
+This array dimension with declared element type @NonNull String will be initialized with 'null' entries
+----------
+2. INFO in X.java (at line 5)
+	@NonNull String @NonNull[]@NonNull[] s2 = new @NonNull String @NonNull[2]@NonNull[];
+	                                                                      ^^^
+This array dimension with declared element type @NonNull String @NonNull[] will be initialized with 'null' entries
+----------
+3. INFO in X.java (at line 6)
+	@NonNull String @NonNull[][] s3 = new @NonNull String @NonNull[1][3];
+	                                                                 ^^^
+This array dimension with declared element type @NonNull String will be initialized with 'null' entries
+----------
+3 problems (3 infos)

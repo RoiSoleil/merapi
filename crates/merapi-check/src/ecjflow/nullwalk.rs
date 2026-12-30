@@ -319,10 +319,8 @@ impl<'a> Walker<'a> {
                 .map(|a| {
                     a.dim_exprs()
                         .map(|d| {
-                            d.expr().is_some_and(|x| {
-                                x.syntax().kind() == LITERAL
-                                    && super::walk::trimmed(x.syntax()) == "0"
-                            })
+                            d.expr()
+                                .is_some_and(|x| super::int_literal_zero(x.syntax()))
                         })
                         .collect()
                 })

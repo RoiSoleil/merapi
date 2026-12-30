@@ -3,6 +3,7 @@ use merapi_model::{ClassId, Flags};
 use merapi_span::{FileId, Span, Symbol, TextRange};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
+use merapi_syntax::ast::{self, AstNode};
 
 use super::facts::NullFacts;
 use super::nullbounds::{annotation_tag, annotation_tags, type_location};
@@ -252,6 +253,7 @@ impl Checker<'_, '_> {
                     self.check_conflict(&annos, true);
                 }
             }
+            ARRAY_CREATION_EXPR => self.validate_array_creation(node),
             _ => {}
         }
     }
@@ -385,6 +387,54 @@ impl Checker<'_, '_> {
                 .arg(name)
                 .at(Span::new(self.file, crate::unused::trimmed_range(a))),
         );
+    }
+
+    fn validate_array_creation(&mut self, node: &SyntaxNode) {
+        if !self.n.type_use || node.children().any(|c| c.kind() == ARRAY_INITIALIZER) {
+            return;
+        }
+        let Some(facts) = self.facts else {
+            return;
+        };
+        let Some(nt) = facts.exprs.get(&crate::attr::pref(node)) else {
+            return;
+        };
+        let dim_exprs: Vec<SyntaxNode> = node.children().filter(|c| c.kind() == DIM_EXPR).collect();
+        let Some(last) = dim_exprs.last() else {
+            return;
+        };
+        let last_dim = dim_exprs.len() - 1;
+        let mut elem = nt;
+        for _ in 0..=last_dim {
+            let NKind::Array(c) = &elem.kind else {
+                return;
+            };
+            elem = c;
+        }
+        if elem.tag & nulls::MASK != nulls::NONNULL {
+            return;
+        }
+        let Some(expr) = last.children().find(|c| ast::Expr::can_cast(c.kind())) else {
+            return;
+        };
+        if super::int_literal_zero(&expr) {
+            return;
+        }
+        let brackets: Vec<_> = last
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| t.kind() == L_BRACK || t.kind() == R_BRACK)
+            .collect();
+        let (Some(l), Some(r)) = (brackets.first(), brackets.last()) else {
+            return;
+        };
+        let range = TextRange::new(l.text_range().start(), r.text_range().end());
+        let shown = self.n.render(elem, true);
+        let mut d = Diagnostic::warning(em::NONNULL_ARRAY_CONTENT_NOT_INITIALIZED)
+            .arg(shown)
+            .at(Span::new(self.file, range));
+        d.severity = merapi_diag::Severity::Info;
+        self.out.push(d);
     }
 
     fn validate_dims(&mut self, node: &SyntaxNode) {
