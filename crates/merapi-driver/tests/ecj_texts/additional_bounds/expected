@@ -1,0 +1,28 @@
+false
+----------
+1. ERROR in A.java (at line 2)
+	class A<A0, B0 extends A0 & java.io.Serializable> {
+	                            ^^^^^^^^^^^^^^^^^^^^
+Cannot specify any additional bound Serializable when first bound is a type parameter
+----------
+2. ERROR in A.java (at line 5)
+	<T, U extends Object & P<? super T>> void a() {}
+	                       ^
+The type A.P<? super T> is not an interface; it cannot be specified as a bounded parameter
+----------
+3. ERROR in A.java (at line 6)
+	<T extends Object & List<T> & String> void b() {}
+	                              ^^^^^^
+The type String is not an interface; it cannot be specified as a bounded parameter
+----------
+4. ERROR in A.java (at line 7)
+	<T extends Runnable, U extends Runnable & T> void c() {}
+	                                          ^
+The type T is not an interface; it cannot be specified as a bounded parameter
+----------
+5. ERROR in A.java (at line 8)
+	<C extends Number, D extends C & Comparable<C>> int m(D d) { return d.compareTo(null); }
+	                                 ^^^^^^^^^^
+Cannot specify any additional bound Comparable<C> when first bound is a type parameter
+----------
+5 problems (5 errors)

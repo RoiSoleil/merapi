@@ -8268,25 +8268,7 @@ impl Sources {
                 }
                 let at = node_span(file, crate::attr::start(b.syntax()), b.syntax());
                 if matches!(ty, Type::Array(_)) && self.options.ecj.active {
-                    fn array_bound_display(
-                        types: &Types<'_>,
-                        ty: &Type,
-                        vars: &[TypeVarInfo],
-                        ids: &[TypeVarId],
-                    ) -> String {
-                        match ty {
-                            Type::Array(elem) => {
-                                format!("{}[]", array_bound_display(types, elem, vars, ids))
-                            }
-                            Type::TypeVar(id) => ids
-                                .iter()
-                                .position(|candidate| candidate == id)
-                                .and_then(|pos| vars.get(pos))
-                                .map_or_else(|| "?".to_string(), |info| info.name.to_string()),
-                            _ => types.display(ty),
-                        }
-                    }
-                    let shown = array_bound_display(
+                    let shown = bound_display(
                         &Types::new(scope.model, &self.syms),
                         &ty,
                         &vars[start..],
@@ -8327,7 +8309,7 @@ impl Sources {
                 if j == 0 {
                     match &ty {
                         Type::TypeVar(_) => {
-                            if bounds.len() > 1 {
+                            if bounds.len() > 1 && !self.options.ecj.active {
                                 let second = &bounds[1];
                                 diagnostics.push(
                                     Diagnostic::error(messages::TYPE_VAR_FOLLOWED_BY_BOUNDS).at(
@@ -8361,10 +8343,27 @@ impl Sources {
                         }
                         _ => class_bound = Some(ty),
                     }
-                    if matches!(class_bound, Some(Type::TypeVar(_))) {
+                    if matches!(class_bound, Some(Type::TypeVar(_))) && !self.options.ecj.active {
                         break;
                     }
                     continue;
+                }
+                if j == 1
+                    && self.options.ecj.active
+                    && matches!(class_bound, Some(Type::TypeVar(_)))
+                {
+                    let types = Types::new(scope.model, &self.syms);
+                    diagnostics.push(
+                        Diagnostic::error(messages::TYPE_VAR_FOLLOWED_BY_BOUNDS)
+                            .arg(bound_display(&types, &ty, &vars[start..], &ids))
+                            .at(crate::sealed::type_ref_span(file, b)),
+                    );
+                    let interface = ty
+                        .class_id()
+                        .is_some_and(|c| self.source_flags(scope.model, c).0);
+                    if !interface {
+                        continue;
+                    }
                 }
                 match &ty {
                     Type::Class(c) if self.source_flags(scope.model, c.class).0 => {
@@ -8396,6 +8395,14 @@ impl Sources {
                                 javac_type_pos(b.syntax()),
                                 b.syntax(),
                             )),
+                        )
+                    }
+                    _ if self.options.ecj.active => {
+                        let types = Types::new(scope.model, &self.syms);
+                        diagnostics.push(
+                            Diagnostic::error(crate::ecj_messages::BOUND_MUST_BE_AN_INTERFACE)
+                                .arg(bound_display(&types, &ty, &vars[start..], &ids))
+                                .at(crate::sealed::type_ref_span(file, b)),
                         )
                     }
                     _ => diagnostics.push(
@@ -16074,6 +16081,29 @@ fn without_arguments(node: &SyntaxNode) -> merapi_span::TextRange {
     });
     let end = end.map_or(whole.end(), |t| t.text_range().end());
     merapi_span::TextRange::new(whole.start(), end)
+}
+
+fn bound_display(types: &Types<'_>, t: &Type, vars: &[TypeVarInfo], ids: &[TypeVarId]) -> String {
+    let shown = |t: &Type| bound_display(types, t, vars, ids);
+    match t {
+        Type::Array(e) => format!("{}[]", shown(e)),
+        Type::TypeVar(id) => ids
+            .iter()
+            .position(|candidate| candidate == id)
+            .and_then(|pos| vars.get(pos))
+            .map_or_else(|| "?".to_string(), |info| info.name.to_string()),
+        Type::Wildcard(w) => match &**w {
+            merapi_model::Wildcard::Unbounded => "?".to_string(),
+            merapi_model::Wildcard::Extends(b) => format!("? extends {}", shown(b)),
+            merapi_model::Wildcard::Super(b) => format!("? super {}", shown(b)),
+        },
+        Type::Class(c) if !c.args.is_empty() => {
+            let raw = Type::parameterized(c.class, Vec::new(), c.outer.clone());
+            let args: Vec<String> = c.args.iter().map(shown).collect();
+            format!("{}<{}>", types.display(&raw), args.join(","))
+        }
+        _ => types.display(t),
+    }
 }
 
 #[inline(always)]
