@@ -1857,6 +1857,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             return StmtKind::Return(None);
         }
         match (r.expr(), ret) {
+            (Some(e), Some(Type::Void)) if !ecj => {
+                let at = self.span_of(e.syntax());
+                self.error(messages::UNEXPECTED_RETURN_VALUE, at, &[]);
+                self.void_result(&e, None);
+                StmtKind::Return(None)
+            }
             (Some(e), Some(Type::Void)) => {
                 let mark = self.diags.len();
                 let value = self.expr(&e);

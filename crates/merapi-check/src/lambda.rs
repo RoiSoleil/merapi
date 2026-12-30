@@ -38,6 +38,7 @@ pub(crate) struct LambdaBody<'c> {
     pub can_complete: bool,
     pub returns: Vec<SpecReturn<'c>>,
     pub expr_stmt: bool,
+    pub void_target: Option<&'static str>,
     pub resolved: Vec<(u32, merapi_types::Instantiated)>,
 }
 
@@ -1183,6 +1184,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let saved_speculative = std::mem::replace(&mut self.speculative, speculative);
         let mut expression = false;
         let mut expr_stmt = false;
+        let mut void_target = None;
         let mut can_complete = false;
         let body = if let Some(b) = l.body_block() {
             let block = self.block(&b);
@@ -1207,6 +1209,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else if let Some(e) = l.body_expr() {
             expression = true;
             expr_stmt = is_expression_statement(&e);
+            void_target = self.void_target(&e, ret);
             let pos = start(e.syntax());
             let end = e.syntax().text_range().end();
             let stmt = if speculative {
@@ -1229,13 +1232,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             } else if matches!(ret, Type::Void) {
                 let from = self.diags.len();
-                let v = self.expr(&e);
+                let javac = !self.syms().ecj;
+                let v = match void_target {
+                    Some(_) if javac => {
+                        let context = Some(node);
+                        self.void_result(&e, context);
+                        Expr::error(pos)
+                    }
+                    _ => self.expr(&e),
+                };
                 let missing = self
                     .diags
                     .iter()
                     .skip(from)
                     .any(|d| !self.syms().ecj && d.key == messages::CANT_ACCESS_MISSING_OUTER);
-                if !expr_stmt && !missing {
+                if !expr_stmt && !missing && !(javac && void_target.is_some()) {
                     let mut at = self.span_of(e.syntax());
                     let yields = !self.syms().ecj || !self.void_expression(&e, &v, from);
                     if self.syms().ecj {
@@ -1244,10 +1255,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                             crate::unused::trimmed_range(e.syntax()),
                         );
                     }
-                    let void = "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)";
+                    if !self.syms().ecj {
+                        at = self.span_at(TextSize::from(self.return_pos(&e)), e.syntax());
+                    }
+                    let void = void_body_message(None);
                     self.functional_error(
                         at,
-                        &self.in_context(node, void),
+                        &self.in_context(node, &void),
                         match yields {
                             true => "Void methods cannot return a value",
                             false => "Invalid expression as statement",
@@ -1284,7 +1298,62 @@ impl<'a, 'c> Attr<'a, 'c> {
             can_complete,
             returns: cx.map(|c| c.returns).unwrap_or_default(),
             expr_stmt,
+            void_target,
             resolved: Vec::new(),
+        }
+    }
+
+    pub(crate) fn void_result(
+        &mut self,
+        e: &ast::Expr,
+        lambda: Option<&merapi_syntax::SyntaxNode>,
+    ) {
+        let Some(target) = self.void_target(e, &Type::Void) else {
+            let _ = self.expr(e);
+            return;
+        };
+        let inner = strip_parens(e);
+        if let ast::Expr::ConditionalExpr(c) = &inner
+            && let Some(condition) = c.condition()
+        {
+            let _ = self.boolean_expr(&condition);
+        }
+        let at = self.span_at(TextSize::from(self.return_pos(e)), e.syntax());
+        let shown = match lambda {
+            Some(node) => self.in_context(node, &void_body_message(Some(target))),
+            None => target.to_string(),
+        };
+        self.functional_error(at, &shown, "");
+        let from = self.diags.len();
+        match &inner {
+            ast::Expr::SwitchExpr(_) => {
+                let _ = self.expr(e);
+            }
+            ast::Expr::LambdaExpr(l) => {
+                let _ = self.recover_lambda(l);
+            }
+            _ => {}
+        }
+        let mut index = 0;
+        self.diags.retain(|d| {
+            index += 1;
+            index <= from || d.key != messages::VOID_NOT_ALLOWED
+        });
+    }
+
+    fn void_target(&mut self, e: &ast::Expr, ret: &Type) -> Option<&'static str> {
+        if self.syms().ecj || !self.speculative && !matches!(ret, Type::Void) {
+            return None;
+        }
+        match strip_parens(e) {
+            inner @ ast::Expr::ConditionalExpr(_) if !self.boolean_or_numeric(&inner) => {
+                Some("target-type for conditional expression cannot be void")
+            }
+            ast::Expr::SwitchExpr(_) => Some("target-type for switch expression cannot be void"),
+            ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_) => {
+                Some("void is not a functional interface")
+            }
+            _ => None,
         }
     }
 
@@ -1470,19 +1539,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
         }
         match (r.expr(), &ret) {
+            (Some(e), Type::Void) if !self.syms().ecj => {
+                let shown = self.in_context(e.syntax(), "unexpected return value");
+                self.functional_error(self.span_of(e.syntax()), &shown, "");
+                self.void_result(&e, Some(e.syntax()));
+                StmtKind::Return(None)
+            }
             (Some(e), Type::Void) => {
                 let v = self.expr(&e);
                 if v.is_error() || matches!(v.ty, Type::Error) {
                     return StmtKind::Return(None);
                 }
-                let at = if self.cx.sources.options.ecj.active {
-                    at
-                } else {
-                    self.span_of(e.syntax())
-                };
                 self.functional_error(
                     at,
-                    &self.in_context(e.syntax(), "unexpected return value"),
+                    "unexpected return value",
                     "Void methods cannot return a value",
                 );
                 StmtKind::Return(None)
@@ -1780,6 +1850,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 }
                 let mark = self.diags.len();
+                if !self.syms().ecj && matches!(node, ast::Type::VoidType(_)) {
+                    let at = self.span_at(start(node.syntax()), node.syntax());
+                    self.error(messages::VOID_NOT_ALLOWED, at, &[]);
+                }
                 self.validate_type(&node, base, true);
                 self.settle_lints(mark, None);
                 if self.defers_lints()
@@ -3009,7 +3083,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                     let p = r.map(|r| r.pos).unwrap_or(pos);
                     return Err(MethodCheckDetail::functional(
                         p,
-                        "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)",
+                        void_body_message(body.void_target),
                     ));
                 }
                 if let Some(r) = r
@@ -3044,6 +3118,14 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                         MethodCheckDetail::functional(pos, "unexpected return value"),
                     ));
                 }
+                (None, false)
+                    if self.explicit.is_some()
+                        && self.env.types().syms.raw
+                        && !self.env.syms().ecj =>
+                {
+                    let missing = MethodCheckDetail::functional(pos, "missing return value");
+                    return Err(self.wrap_return(pos, missing));
+                }
                 (None, false) => {
                     return Err(self.wrap_return(pos, self.env.missing_return(cx, pos, ret, false)));
                 }
@@ -3076,6 +3158,13 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         let checked = cx.check_nested_thrown_at(arg, ret, u32::from(at), pending);
         cx.strict = strict;
         checked
+    }
+}
+
+fn void_body_message(target: Option<&'static str>) -> String {
+    match target {
+        Some(target) => format!("bad return type in lambda expression\n  {target}"),
+        None => "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)".to_string(),
     }
 }
 
@@ -3374,10 +3463,11 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
         lambda_returns(&self.node, &mut rets, &mut has_void_return);
         if void {
             if !rets.is_empty() {
-                return Err(MethodCheckDetail::functional(
-                    pos,
-                    "bad return type in lambda expression\n  unexpected return value",
-                ));
+                let message = match self.env.syms().ecj {
+                    true => "bad return type in lambda expression\n  unexpected return value",
+                    false => "unexpected return value",
+                };
+                return Err(MethodCheckDetail::functional(pos, message));
             }
         } else if has_void_return || self.can_complete_normally() {
             return Err(self.wrap_return(pos, self.env.missing_return(cx, pos, &desc.ret, false)));
