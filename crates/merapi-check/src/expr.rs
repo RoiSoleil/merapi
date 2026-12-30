@@ -10249,7 +10249,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let assignable = *named
                         && !forbidden_receiver
                         && own
-                        && self.in_ctor
+                        && (self.in_ctor || self.lambda_in_ctor && !self.syms().ecj)
                         && !self.in_compact
                         && is_static == self.is_static;
                     if self.in_compact
