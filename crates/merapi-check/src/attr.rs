@@ -2003,13 +2003,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         &mut self,
         node: &SyntaxNode,
         kind: impl FnOnce(&Self) -> crate::annotate::DeclKind,
-    ) {
+    ) -> Vec<crate::annotate::Compound> {
         if self.speculative || !crate::enter::has_annotated_modifiers(node) {
-            return;
+            return Vec::new();
         }
         let mods = node.children().find_map(ast::Modifiers::cast);
         let kind = kind(self);
-        self.body_annotations(mods.as_ref(), None, kind, "");
+        self.body_annotations(mods.as_ref(), None, kind, "")
     }
 
     fn foreach(&mut self, f: &ast::ForeachStmt, node: &SyntaxNode) -> StmtKind {
@@ -2078,8 +2078,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         };
         let decl = f.variable();
+        let mut decl_annos = Vec::new();
         if let Some(d) = &decl {
-            self.check_annotation_types(d.syntax(), |a| {
+            decl_annos = self.check_annotation_types(d.syntax(), |a| {
                 let var = a.var_rules() >= 27 && d.ty().is_some_and(|t| a.is_var_local(&t));
                 crate::annotate::DeclKind::Local { var }
             });
@@ -2313,6 +2314,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             None => self.synthetic_local("v$", declared, pos),
         };
+        self.locals[var.index()].decl_annos = decl_annos;
         let target = self.loop_target();
         let body = Box::new(self.sub_stmt(f.body(), node));
         self.targets.pop();
@@ -2656,6 +2658,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     kind: VarKind::Local,
                 },
             );
+            self.locals[local.index()].decl_annos = decl_annos.clone();
             if from_call {
                 self.inferred_locals.push(local);
             }
