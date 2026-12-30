@@ -14095,3 +14095,49 @@ fn inherited_raw_and_generic_methods_like_ecj() {
         }
     }
 }
+
+#[test]
+fn default_and_abstract_methods_are_not_ambiguous_like_ecj() {
+    let both = |first: &str, second: &str| {
+        [
+            format!("abstract class C implements {first}, {second} {{ }}"),
+            format!("interface C extends {first}, {second} {{ }}"),
+        ]
+    };
+    let mut receivers = both("A<String>", "B").to_vec();
+    receivers.extend(both("B", "A<String>"));
+    for receiver in receivers {
+        for (generic, raw, argument) in [
+            ("List<T>", "List", "new ArrayList<>()"),
+            ("List<T>", "List", "l"),
+            ("List<T>", "List", "id(l)"),
+            ("Function<T, String>", "Function", "x -> \"a\""),
+            ("Function<T, String>", "Function", "Object::toString"),
+        ] {
+            for result in ["String", "Object"] {
+                let source = format!(
+                    "import java.util.*;
+                    import java.util.function.*;
+                    interface A<T> {{ default Object g({generic} a, T s) {{ return null; }} }}
+                    interface B {{ {result} g({raw} a, String s); }}
+                    {receiver}
+                    class X {{
+                        static <Z> Z id(Z z) {{ return z; }}
+                        void f(C c, List<String> l) {{ Object o = c.g({argument}, \"a\"); }}
+                    }}"
+                );
+                verdict("21", &source, true);
+            }
+        }
+    }
+    for (first, second, accepted) in [("A<String>", "B", false), ("B", "A<String>", true)] {
+        let source = format!(
+            "import java.util.*;
+            interface A<T> {{ default Object g(List<T> a, T s) {{ return null; }} }}
+            interface B {{ String g(List a, String s); }}
+            interface C extends {first}, {second} {{ }}
+            class X {{ void f(C c) {{ String s = c.g(new ArrayList<>(), \"a\"); }} }}"
+        );
+        verdict("21", &source, accepted);
+    }
+}

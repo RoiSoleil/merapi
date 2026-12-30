@@ -4296,6 +4296,9 @@ impl Types<'_> {
             if f1.contains(Flags::BRIDGE) != f2.contains(Flags::BRIDGE) {
                 return Best::Found(if f1.contains(Flags::BRIDGE) { m2 } else { m1 });
             }
+            if self.ecj && m1.class == m2.class {
+                return ambiguity();
+            }
             if m1.class != m2.class {
                 let t1 = self.declared_type(m1.class);
                 let t2 = self.declared_type(m2.class);
@@ -4317,15 +4320,24 @@ impl Types<'_> {
             };
             let a1 = abstractish(f1);
             let a2 = abstractish(f2);
-            if self.ecj && a1 != a2 && !self.same_erased_params(m1, m2) {
-                return ambiguity();
-            }
             if self.ecj
                 && a1
                 && a2
                 && let Some(merged) = self.merged_abstract(&[m1, m2], site)
             {
                 return Best::Found(merged);
+            }
+            if self.ecj && a1 != a2 {
+                let (required, provided, first) = match a1 {
+                    true => (m1, m2, i1 < i2),
+                    false => (m2, m1, i2 < i1),
+                };
+                let ret = |m| self.method_type(site, m).ret.clone();
+                let kept = first
+                    && self.method_flags(provided).contains(Flags::DEFAULT)
+                    && self.ecj_same_inherited_params(site, required, provided)
+                    && self.ecj_return_fits(&ret(required), &ret(provided));
+                return Best::Found(if kept { required } else { provided });
             }
             let d1 = f1.contains(Flags::DEFAULT);
             if self.ecj && !a1 && !a2 && d1 != f2.contains(Flags::DEFAULT) {
@@ -4582,6 +4594,14 @@ impl Types<'_> {
                 let eb = self.erasure(b);
                 ea.exact_eq(&eb)
             })
+    }
+
+    fn ecj_return_fits(&self, ret: &Type, other: &Type) -> bool {
+        self.is_same_type(ret, other)
+            || !ret.is_primitive()
+                && !other.is_primitive()
+                && !matches!((ret, other), (Type::Void, _) | (_, Type::Void))
+                && self.is_subtype_unchecked(ret, other, &mut Warner::new())
     }
 
     fn ecj_poly_more_specific(
