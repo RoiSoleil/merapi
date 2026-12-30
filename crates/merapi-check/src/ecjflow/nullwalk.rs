@@ -688,6 +688,10 @@ impl<'a> Walker<'a> {
                 }
                 None
             }
+            CAST_EXPR => {
+                let inner = cast_operand(&s)?;
+                self.null_check_npe(&inner, ttl)
+            }
             _ => None,
         }
     }
