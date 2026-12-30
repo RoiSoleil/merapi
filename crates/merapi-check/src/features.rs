@@ -1339,7 +1339,8 @@ impl Scan {
             let next =
                 std::iter::successors(t.next_sibling_or_token(), |p| p.next_sibling_or_token())
                     .find(|p| !p.kind().is_trivia());
-            if prev.is_some_and(|p| p.kind() == CASE_PATTERN)
+            if !self.lang.ecj
+                && prev.is_some_and(|p| p.kind() == CASE_PATTERN)
                 && let Some(next) = next.filter(|p| p.kind() == CASE_PATTERN)
             {
                 self.report(Feature::UnnamedVariables, next.text_range().start());

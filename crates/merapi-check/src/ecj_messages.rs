@@ -1159,6 +1159,27 @@ pub const SERVICE_IMPL_DEFAULT_CONSTRUCTOR_NOT_PUBLIC: MessageKey = ecj(
 pub const DISCOURAGED_REFERENCE: MessageKey = ecj("W4950", "Discouraged access: {0}");
 pub const FORBIDDEN_REFERENCE: MessageKey = ecj("W4951", "Access restriction: {0}");
 
+pub const CANONICAL_PARAMETER_NAME: MessageKey = ecj(
+    "W5304",
+    "Illegal parameter name {0} in canonical constructor, expected {1}, the corresponding component name",
+);
+pub const RECORD_ILLEGAL_VARARG: MessageKey = ecj(
+    "W5305",
+    "The variable argument type {0} of the record {1} must be the last parameter",
+);
+pub const VOID_EXPRESSION: MessageKey = ecj("W5306", "This expression yields no value");
+pub const RECORD_PATTERN_DIMENSIONS: MessageKey =
+    ecj("W5307", "A record pattern may not specify dimensions");
+pub const MIXED_CASE_KINDS: MessageKey = ecj(
+    "W5302",
+    "Mixing of '->' and ':' case statement styles is not allowed within a switch",
+);
+pub const PATTERN_VARIABLE_REASSIGNED: MessageKey = ecj(
+    "W5303",
+    "The pattern variable {0} is final and cannot be assigned again",
+);
+pub const NAMED_PATTERN_VARIABLES: MessageKey =
+    ecj("W5301", "Named pattern variables are not allowed here");
 pub const MULTI_CONSTANT_CASE_LABELS: MessageKey = ecj(
     "W5246",
     "Multi-constant case labels supported from Java 14 onwards only",

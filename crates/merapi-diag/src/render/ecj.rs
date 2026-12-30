@@ -80,13 +80,13 @@ pub(crate) fn render(
         + text[begin..]
             .bytes()
             .take_while(|b| *b == b' ' || *b == b'\t')
-            .count()
-            .min(usize::from(label.span.range.start()) - begin);
+            .count();
+    let begin = begin.min(usize::from(last_line.end()));
     let end = usize::from(last_line.end()).max(begin);
     out.push_str(&text[begin..end]);
     out.push_str("\n\t");
     let start = usize::from(label.span.range.start());
-    for c in text[begin..start].chars() {
+    for c in text[begin.min(start)..start].chars() {
         out.push(if c == '\t' { '\t' } else { ' ' });
     }
     let marked_end = if range.is_empty() {

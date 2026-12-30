@@ -369,8 +369,6 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
     if [
         messages::NOT_A_VARIABLE,
         messages::INC_NOT_VARIABLE,
-        messages::CONST_EXPR_REQ,
-        messages::STRING_CONST_REQ,
         messages::NO_ENCL_INSTANCE_IN_SCOPE,
         messages::NOT_ENCL_CLASS,
     ]
@@ -380,6 +378,27 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
     }
     if key == messages::NON_STATIC_METHOD {
         let token = root.token_at_offset(range.start()).right_biased()?;
+    if key == messages::RULE_COMPLETES_NORMALLY
+        || key == messages::SWITCH_EXPRESSION_COMPLETES_NORMALLY
+    {
+        let token = root.token_at_offset(range.start()).right_biased()?;
+        let mut tokens = std::iter::successors(Some(token), |t| t.prev_token());
+        let end = match key == messages::RULE_COMPLETES_NORMALLY {
+            true => tokens.next()?.text_range().end(),
+            false => {
+                let last = tokens.skip(1).find(|t| !t.kind().is_trivia())?;
+                let parent = last.parent()?.kind();
+                let before =
+                    last.kind() == SEMICOLON && matches!(parent, EXPR_STMT | LOCAL_VAR_DECL);
+                match before {
+                    true => last.text_range().start(),
+                    false => last.text_range().end(),
+                }
+            }
+        };
+        let start = end.checked_sub(TextSize::from(2))?;
+        return Some(TextRange::new(start, end));
+    }
         let call = token
             .parent_ancestors()
             .find(|n| n.kind() == METHOD_CALL && n.text_range().contains_range(range))?;
@@ -470,6 +489,16 @@ fn restricted_whole_type(
     while let Some(parent) = node.parent()
         && parent.kind() == node.kind()
         && parent.text_range().contains_range(range)
+    if [
+        messages::CONST_EXPR_REQ,
+        messages::STRING_CONST_REQ,
+        messages::DUPLICATE_CASE_LABEL,
+        messages::GUARD_HAS_CONSTANT_EXPRESSION_FALSE,
+    ]
+    .contains(&key)
+    {
+        return selected_expression(root, range).or_else(|| whole_expression(root, range));
+    }
     {
         node = parent;
     }

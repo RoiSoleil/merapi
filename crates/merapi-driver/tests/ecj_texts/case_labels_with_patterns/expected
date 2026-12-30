@@ -1,0 +1,103 @@
+false
+----------
+1. ERROR in A.java (at line 4)
+	case Integer i, String s: break;
+	             ^
+Named pattern variables are not allowed here
+----------
+2. ERROR in A.java (at line 4)
+	case Integer i, String s: break;
+	                       ^
+Named pattern variables are not allowed here
+----------
+3. ERROR in A.java (at line 5)
+	case Integer i, Foo: break;
+	     ^^^^^^^^^
+This case label is dominated by one of the preceding case labels
+----------
+4. ERROR in A.java (at line 5)
+	case Integer i, Foo: break;
+	                ^^^
+Cannot mix pattern with other case labels
+----------
+5. ERROR in A.java (at line 5)
+	case Integer i, Foo: break;
+	                ^^^
+Foo cannot be resolved to a variable
+----------
+6. ERROR in A.java (at line 6)
+	case Long l, 1, Short c: break;
+	             ^
+Cannot mix pattern with other case labels
+----------
+7. ERROR in A.java (at line 6)
+	case Long l, 1, Short c: break;
+	             ^
+Case constant of type int is incompatible with switch selector type Object
+----------
+8. ERROR in A.java (at line 6)
+	case Long l, 1, Short c: break;
+	                ^^^^^^^
+Cannot mix pattern with other case labels
+----------
+9. ERROR in A.java (at line 7)
+	case null, Byte b when b > 1: break;
+	           ^^^^^^^^^^^^^^^^^
+Cannot mix pattern with other case labels
+----------
+10. ERROR in A.java (at line 8)
+	case Character c, default: break;
+	                  ^^^^^^^
+Cannot mix pattern with other case labels
+----------
+11. ERROR in A.java (at line 8)
+	case Character c, default: break;
+	                  ^^^^^^^
+A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' 
+----------
+12. ERROR in A.java (at line 18)
+	case default:
+	     ^^^^^^^
+A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' 
+----------
+13. ERROR in A.java (at line 19)
+	default:
+	^^^^^^^
+The default case is already defined
+----------
+14. ERROR in A.java (at line 26)
+	foo();
+	^^^
+The method foo() is undefined for the type A
+----------
+15. ERROR in A.java (at line 31)
+	switch (j) { case null: default: }
+	                  ^^^^
+Case constant of type null is incompatible with switch selector type int
+----------
+16. ERROR in A.java (at line 34)
+	case Integer k -> 2;
+	     ^^^^^^^^^
+This case label is dominated by one of the preceding case labels
+----------
+17. ERROR in A.java (at line 40)
+	default: yield 2;
+	^^^^^^^
+Mixing of '->' and ':' case statement styles is not allowed within a switch
+----------
+18. ERROR in A.java (at line 46)
+	case "a" + "b":
+	     ^^^^^^^^^
+Duplicate case
+----------
+19. ERROR in A.java (at line 47)
+	case true ? s : "c":
+	     ^^^^^^^^^^^^^^
+case expressions must be constant expressions
+----------
+20. ERROR in A.java (at line 53)
+	case String s when 1 == 2 -> 1;
+	                   ^^^^^^
+A case label guard cannot have a constant expression with value as 'false'
+----------
+20 problems (20 errors)

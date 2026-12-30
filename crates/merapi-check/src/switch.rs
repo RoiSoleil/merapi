@@ -835,8 +835,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             match case_kind {
                 None => case_kind = Some(rule),
                 Some(k) if k != rule && !mixing_error => {
-                    let at = self.span_at(cpos, &cnode);
-                    if !self.cx.sources.options.ecj.active || self.cx.sources.options.source >= 14 {
+                    if !self.syms().ecj {
+                        let at = self.span_at(cpos, &cnode);
                         self.error(messages::DIFFERENT_CASE_KINDS, at, &[]);
                     }
                     mixing_error = true;
@@ -848,6 +848,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             let mut is_default = false;
             let mut current: Option<Bindings> = None;
             let mut guard_expr: Option<Expr> = None;
+        if self.syms().ecj {
+            for label in cases_ast.iter().filter_map(case_label_of) {
+                self.ecj_mixed_labels(&label);
+            }
+        }
             let mut guard_bindings: Option<Bindings> = None;
             let mut positions = Vec::new();
             if let Some(label) = &label {
@@ -873,6 +878,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                         && !self.primitive_patterns_removed()
                         && both_booleans(&seen)
                     {
+                    } else if let Some(label) = label.as_ref()
+                        && self.cx.sources.options.source >= 14
+                    {
+                        let range = crate::unused::trimmed_range(label.syntax());
+                        let at = Span::new(self.cx.file, range);
+                        self.error(crate::ecj_messages::MIXED_CASE_KINDS, at, &[]);
                         self.error(messages::DEFAULT_AND_BOTH_BOOLEAN_VALUES, at, &[]);
                     }
                     has_default = true;
@@ -923,9 +934,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 }
                                 has_null = true;
                                 if seltype.is_primitive() {
+                                let mut lat = lat;
+                                if self.syms().ecj && label.labels().count() == 1 {
+                                    lat.range = crate::unused::trimmed_range(label.syntax());
+                                }
                                     let at = self.span_of(e.syntax());
-                                    let args = ["<null>".to_string(), self.display(&seltype)];
-                                    self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+                                    let shown = self.display(&seltype);
+                                    let (key, null) = match self.syms().ecj {
+                                        true => {
+                                            (crate::ecj_messages::INCOMPATIBLE_CASE_TYPE, "null")
+                                        }
+                                        false => (messages::INCOMPATIBLE_TYPES, "<null>"),
+                                    };
+                                    self.error(key, at, &[null.to_string(), shown]);
                                 }
                                 pats.push((CaseLabel::Null, lpos));
                                 lb.null_pattern = true;
@@ -1112,6 +1133,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 } else {
                                     self.unconditionally_exact(&seltype, &erased_pt)
                                 };
+                            let mut bindings = bindings;
+                            if self.syms().ecj && beside_pattern(cp.syntax()) {
+                                self.ecj_named_patterns(&bindings);
+                                bindings.clear();
+                            }
                             if unconditional {
                                 if has_unconditional {
                                     if !self.syms().ecj {
@@ -1121,7 +1147,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                             &[],
                                         );
                                     }
-                                } else if has_default {
+                                } else if has_default && !self.syms().ecj {
                                     self.error(
                                         messages::UNCONDITIONAL_PATTERN_AND_DEFAULT,
                                         pat_at,
@@ -1579,6 +1605,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             false => self.error(key, at, &[]),
         }
+                    && d.key.code != messages::INVALID_CASE_LABEL_COMBINATION.code
+                    && d.key.code != messages::INCORRECT_NUMBER_OF_NESTED_PATTERNS.code
     }
 
     fn rule_yield(&mut self, e: &ast::Expr) -> StmtKind {
@@ -1698,7 +1726,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.is_type_name(&strip_parens(e))
         {
             let at = self.span_of(e.syntax());
-            self.error(messages::PATTERN_EXPECTED, at, &[]);
+            match self.syms().ecj {
+                true => {
+                    let name = ast::token_name(&tok).to_string();
+                    self.error(messages::CANT_RESOLVE_VAR, at, &[name]);
+                }
+                false => self.error(messages::PATTERN_EXPECTED, at, &[]),
+            }
             return;
         }
         if self.selected_label_fails(e, seltype) {
@@ -1876,6 +1910,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.ecj_incompatible_case(&v.ty, &captured, node);
         false
     }
+                Some(PrimitiveType::Char) if self.syms().ecj => own_ty,
 
     fn ecj_incompatible_case(&mut self, found: &Type, selector: &Type, node: &SyntaxNode) {
         let at = self.span_of(node);
@@ -2123,9 +2158,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             if kinds.is_empty() {
                 continue;
             }
-            let with_null = self.syms().ecj && kinds.len() > 1 && kinds.contains(&1);
+            if self.syms().ecj {
+                continue;
+            }
             match kinds[0] {
-                _ if with_null && !kinds.contains(&2) => {}
                 1 => {
                     if kinds.len() > 1 {
                         if kinds[1] == 3 {
@@ -2141,7 +2177,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 0 => {
                     for (k, kind) in kinds.iter().enumerate().skip(1) {
-                        if *kind != 0 && !(*kind == 3 && self.syms().ecj) {
+                        if *kind != 0 {
                             let a = at(self, k);
                             self.error(messages::INVALID_CASE_LABEL_COMBINATION, a, &[]);
                             break;
@@ -2154,14 +2190,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                             CaseLabel::Pattern(p) => !pattern_has_bindings(p),
                             _ => true,
                         });
-                        if !all_underscore && !with_null {
+                        if !all_underscore {
                             let a = at(self, 1);
-                            let key = if kinds[1] == 3 && self.syms().ecj {
-                                messages::INVALID_CASE_LABEL_COMBINATION
-                            } else {
-                                messages::FLOWS_THROUGH_FROM_PATTERN
-                            };
-                            self.error(key, a, &[]);
+                            self.error(messages::FLOWS_THROUGH_FROM_PATTERN, a, &[]);
                         }
                         for (k, kind) in kinds.iter().enumerate().skip(1) {
                             if *kind == 0 || *kind == 1 {
@@ -2170,16 +2201,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 break;
                             }
                         }
-                    }
-                }
-            }
-            if with_null {
-                let mut nulls = 0;
-                for (k, kind) in kinds.iter().enumerate() {
-                    nulls += usize::from(*kind == 1);
-                    if k > 0 && nulls == 1 && matches!(kind, 0 | 1) {
-                        let a = at(self, k);
-                        self.error(crate::ecj_messages::NULL_CASE_ONLY_OR_FIRST, a, &[]);
                     }
                 }
             }
@@ -2292,6 +2313,46 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn label_kinds(&self, c: &Case, lp: &[TextSize]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut pi = 0;
+    fn ecj_named_patterns(&mut self, bindings: &[LocalId]) {
+        for id in bindings {
+            let local = &self.locals[id.index()];
+            let range = self.name_range(local.pos, local.name.as_str());
+            let at = Span::new(self.cx.file, range);
+            self.error(crate::ecj_messages::NAMED_PATTERN_VARIABLES, at, &[]);
+        }
+    }
+
+    fn ecj_mixed_labels(&mut self, label: &ast::SwitchLabel) {
+        let kind = |l: &ast::CaseLabel| match l {
+            ast::CaseLabel::CasePattern(_) => 2,
+            ast::CaseLabel::DefaultLabel(_) => 3,
+            ast::CaseLabel::CaseConstant(c) => {
+                u8::from(c.expr().is_some_and(|e| is_null_literal(&e)))
+            }
+        };
+        let labels: Vec<ast::CaseLabel> = label.labels().collect();
+        let mut nulls = 0;
+        for (k, l) in labels.iter().enumerate() {
+            nulls += usize::from(kind(l) == 1);
+            if k == 0 {
+                continue;
+            }
+            let range = crate::unused::trimmed_range(l.syntax());
+            if (kind(l) == 2) != (kind(&labels[k - 1]) == 2) {
+                let guard = label.guard().filter(|_| k + 1 == labels.len());
+                let end = guard.map_or(range.end(), |g| {
+                    crate::unused::trimmed_range(g.syntax()).end()
+                });
+                let at = Span::new(self.cx.file, TextRange::new(range.start(), end));
+                self.error(messages::INVALID_CASE_LABEL_COMBINATION, at, &[]);
+            }
+            if nulls == 1 && matches!(kind(l), 0 | 1) {
+                let at = Span::new(self.cx.file, range);
+                self.error(crate::ecj_messages::NULL_CASE_ONLY_OR_FIRST, at, &[]);
+            }
+        }
+    }
+
         for &p in lp {
             match c.pats.get(pi) {
                 Some((l, lpos)) if *lpos == p => {
@@ -2367,7 +2428,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 } else {
                     !warned && (is_pattern || seen_default_label)
                 };
-                if seen_default && default_dominates {
+                let unresolved = ecj && matches!(self.label_type(label), Type::Error);
+                if seen_default && default_dominates && !unresolved {
                     self.error(messages::PATTERN_DOMINATED, at, &[]);
                     warned = true;
                 }
@@ -2662,3 +2724,10 @@ fn simple_pattern(pattern: &str) -> String {
     }
     out
 }
+fn beside_pattern(node: &SyntaxNode) -> bool {
+    [node.prev_sibling(), node.next_sibling()]
+        .into_iter()
+        .flatten()
+        .any(|n| n.kind() == CASE_PATTERN)
+}
+
