@@ -3476,13 +3476,48 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.display(&desc.ret)
                 );
                 let frag = self.in_context(node, &frag);
-                let ecj = format!(
-                    "The type of {}() from the type {} is {}, this is incompatible with the descriptor's return type: {}",
-                    Self::mref_name(m).unwrap_or_default(),
-                    self.display(q.ty()),
-                    self.display(&res_ty),
-                    self.display(&desc.ret)
-                );
+                let ecj = if self.syms().ecj {
+                    match lookup.kind {
+                        Kind::Ctor => format!(
+                            "The constructed object of type {} is incompatible with the descriptor's return type: {}",
+                            self.display(&res_ty),
+                            self.display(&desc.ret)
+                        ),
+                        Kind::ArrayCtor => format!(
+                            "Constructed array {} cannot be assigned to {} as required in the interface descriptor  ",
+                            self.display(&res_ty),
+                            self.display(&desc.ret)
+                        ),
+                        _ => {
+                            let owner = lookup
+                                .method
+                                .map(|id| {
+                                    let site = self.site_capture(pos, CAPTURE_SITE, &lookup.site);
+                                    self.types()
+                                        .mt
+                                        .and_then(|mt| mt.as_super(&site, id.class))
+                                        .unwrap_or_else(|| Type::class(id.class))
+                                })
+                                .unwrap_or_else(|| lookup.site.clone());
+                            format!(
+                                "The type of {}({}) from the type {} is {}, this is incompatible with the descriptor's return type: {}",
+                                Self::mref_name(m).unwrap_or_default(),
+                                self.types().display_list(&inst.params),
+                                self.ecj_captured_type(&owner),
+                                self.display(&res_ty),
+                                self.display(&desc.ret)
+                            )
+                        }
+                    }
+                } else {
+                    format!(
+                        "The type of {}() from the type {} is {}, this is incompatible with the descriptor's return type: {}",
+                        Self::mref_name(m).unwrap_or_default(),
+                        self.display(q.ty()),
+                        self.display(&res_ty),
+                        self.display(&desc.ret)
+                    )
+                };
                 self.functional_error(at, &frag, &ecj);
                 return Expr::error(pos);
             }

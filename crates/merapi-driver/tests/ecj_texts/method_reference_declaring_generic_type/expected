@@ -1,0 +1,33 @@
+false
+----------
+1. ERROR in X.java (at line 11)
+	I1 i1 = java.util.List<String>::size;
+	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The type of size() from the type List<String> is int, this is incompatible with the descriptor's return type: String
+----------
+2. ERROR in X.java (at line 12)
+	I2 i2 = java.util.ArrayList<String>::size;
+	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The type of size() from the type ArrayList<String> is int, this is incompatible with the descriptor's return type: String
+----------
+3. ERROR in X.java (at line 13)
+	I3 i3 = java.util.List::size;
+	        ^^^^^^^^^^^^^^^^^^^^
+The type of size() from the type List is int, this is incompatible with the descriptor's return type: String
+----------
+4. ERROR in X.java (at line 14)
+	I4 i4 = Sub2::size;
+	        ^^^^^^^^^^
+The type of size() from the type Base2<String> is int, this is incompatible with the descriptor's return type: String
+----------
+5. ERROR in X.java (at line 15)
+	I5 i5 = java.util.Map.Entry<String, Integer>::getKey;
+	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The type of getKey() from the type Map.Entry<String,Integer> is String, this is incompatible with the descriptor's return type: Integer
+----------
+6. ERROR in X.java (at line 16)
+	I6 i6 = java.util.List<? extends Number>::size;
+	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The type of size() from the type List<capture#1-of ? extends Number> is int, this is incompatible with the descriptor's return type: String
+----------
+6 problems (6 errors)
