@@ -897,6 +897,7 @@ errors/duplicate-nested-types-local
 errors/duplicate-type-parameters
 errors/duplicate-type-variable-owner
 errors/eager-capture-lambda-return
+errors/eager-deferred-check-failure
 errors/eager-deferred-check-scope
 errors/early-field-assign-prologue-release21
 errors/early-indirect-outer-capture
@@ -1012,7 +1013,9 @@ errors/incompatible-types
 errors/inexact-varargs-call
 errors/inference-campaign-negatives
 errors/inference-errors
+errors/inference-family-negatives
 errors/inference-generic-lambda-check
+errors/inference-late-upper-bounds
 errors/inference-variables-in-mismatches
 errors/inferred-call-erroneous-argument
 errors/inferred-variable-inaccessible-class
@@ -1065,6 +1068,7 @@ errors/lambda-pretty-nested-block
 errors/lambda-receiver-capture
 errors/lambda-recovery
 errors/lambda-replay-target-mismatch
+errors/lambda-result-positions
 errors/lambda-return-nested-stuck-mismatch
 errors/lambda-review-flow
 errors/lambda-review-functional
@@ -1117,6 +1121,7 @@ errors/mref-get-class-receiver
 errors/mref-inapplicable-details
 errors/mref-inner-enclosing
 errors/mref-lookup
+errors/mref-lookup-details
 errors/mref-static-kind
 errors/mref-unchecked-erased-return
 errors/mref-unchecked-lint-candidates
