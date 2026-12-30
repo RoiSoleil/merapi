@@ -1131,7 +1131,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         else {
             return false;
         };
-        let vars = infer_vars.as_deref().unwrap_or_default();
+        if infer_vars.is_some() {
+            return false;
+        }
+        let vars: &[Type] = &[];
         if detail
             .direct_types()
             .iter()
@@ -2255,7 +2258,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if nested_vars.is_none()
             && !inferred
             && match e {
-                MethodCheckError::ArgMismatch { .. } => !self.cx.sources.options.compact_diags,
+                MethodCheckError::ArgMismatch { .. } => true,
                 MethodCheckError::VarargsMismatch {
                     infer_vars: None, ..
                 } => !self.syms().ecj,

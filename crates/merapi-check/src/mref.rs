@@ -2086,7 +2086,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 } else {
                     self.types().display_list(&params)
                 };
-                let found = if s.args.is_empty() {
+                let found = if given.is_empty() {
                     "no arguments".to_string()
                 } else {
                     args
@@ -2096,6 +2096,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     detail,
                     ..
                 }) = &err
+                    && (ecj || self.cx.sources.options.compact_diags)
                 {
                     let mut mentioned = params;
                     mentioned.push(self.types().this_type(list[0].class));
@@ -2116,9 +2117,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                             | merapi_types::MethodCheckError::ExplicitParamDoNotConform { .. }
                     )
                 );
-                let reason = err
-                    .map(|e| self.check_error_message(&e))
-                    .unwrap_or_default();
+                let reason = match err {
+                    Some(e) => self.check_error_message(&e),
+                    None => self.hidden_method_fragment(list[0]),
+                };
                 if noargs {
                     return LookupError {
                         fragment: format!(
@@ -2136,7 +2138,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         "{kind} {shown_name} in {} {} cannot be applied to given types\n  required: {required}\n  found:    {found}\n  reason: {}",
                         owner_kind(list[0]),
                         owner_text(list[0]),
-                        crate::lambda::indent(&reason, 2)
+                        reason
                     ),
                     target: true,
                     access: None,
@@ -2144,42 +2146,70 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             Some(Selection::Inapplicable(list)) => {
                 let r = s.res.as_ref().expect("resolution");
+                let args = match given.is_empty() && !ecj {
+                    true => "no arguments".to_string(),
+                    false => args,
+                };
+                let raw = self.types().syms.raw && !ecj;
+                let mut details = Vec::new();
                 let mut fragment = format!("no suitable {kind} found for {shown_name}({args})");
                 for &m in list {
-                    let err = r.candidates.iter().rev().find_map(|c| {
-                        if c.method == m && c.phase == r.phase {
-                            match &c.outcome {
-                                CandidateOutcome::Inapplicable(e) => Some(e.clone()),
-                                _ => None,
-                            }
-                        } else {
-                            None
-                        }
-                    });
+                    let err = candidate_error(r, m);
                     let Some(info) = self.model().method(m) else {
                         continue;
                     };
+                    let params = self.site_params(&s.site, m);
+                    let mut listed = self.types().display_list(&params);
+                    if info.is_varargs() && !ecj && listed.ends_with("[]") {
+                        listed.truncate(listed.len() - 2);
+                        listed.push_str("...");
+                    }
                     let sig = if ctor {
-                        format!(
-                            "{}({})",
-                            self.types().class_symbol(m.class),
-                            self.types().display_list(&info.params)
-                        )
+                        match raw {
+                            true => format!("{}({})", self.types().class_symbol(m.class), listed),
+                            false => {
+                                let n = self.types().simple_name(m.class);
+                                format!("{n}.{n}({listed})")
+                            }
+                        }
                     } else {
                         format!(
                             "{}.{}({})",
                             self.types().class_symbol(m.class),
                             info.name,
-                            self.types().display_list(&info.params)
+                            listed
                         )
                     };
-                    let reason = err
-                        .map(|e| self.check_error_message(&e))
-                        .unwrap_or_default();
+                    let reason = match err {
+                        Some(e) => self.check_error_message(&e),
+                        None => self.hidden_method_fragment(m),
+                    };
+                    if raw {
+                        let owner = self.types().class_display(m.class);
+                        let member = match ctor {
+                            true => format!("{}({})", self.types().class_symbol(m.class), listed),
+                            false => sig.rsplit_once(&format!(".{}(", info.name)).map_or_else(
+                                || sig.clone(),
+                                |(_, params)| format!("{}({params}", info.name),
+                            ),
+                        };
+                        details.push(self.inapplicable_detail(kind, &owner, &member, &reason));
+                        continue;
+                    }
                     fragment.push_str(&format!(
                         "\n    {kind} {sig} is not applicable\n      ({})",
                         crate::lambda::indent(&reason, 4)
                     ));
+                }
+                if raw {
+                    fragment = format!(
+                        "(compiler.misc.cant.apply.symbols: kindname.{kind}, {shown_name}, {}{})",
+                        match given.is_empty() {
+                            true => "compiler.misc.no.args",
+                            false => args.as_str(),
+                        },
+                        self.inapplicable_details(details)
+                    );
                 }
                 LookupError {
                     fragment,
@@ -2200,6 +2230,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let location = match &s.site {
                     Type::TypeVar(_) | Type::Captured(_) if !self.cx.sources.options.ecj.active => {
                         format!("bound of type variable {}", self.display(&s.site))
+                    }
+                    Type::Class(c) if !ecj && !c.args.is_empty() => {
+                        format!(
+                            "{} {}",
+                            self.types().kind_name(class),
+                            self.display(&s.site)
+                        )
                     }
                     _ => self.types().location(class),
                 };
@@ -2266,6 +2303,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 )
             })
             .unwrap_or_else(|| name.to_string());
+        if !self.syms().ecj && !matches!(bad, BadRef::Ambiguous(_)) && s.found().is_none() {
+            return self.lookup_error(s, name, &s.args, None);
+        }
         let fragment = match bad {
             BadRef::StaticInBound => {
                 format!("unexpected static method {sig} found in bound lookup")
@@ -5167,7 +5207,8 @@ impl MethodRefArg<'_, '_> {
         if self.env.syms().ecj {
             return self.fail(NO_PARAMETER_MATCH);
         }
-        let params = desc.params.iter().map(|p| cx.as_inst_type(p)).collect();
+        let params: Vec<Type> = desc.params.iter().map(|p| cx.as_inst_type(p)).collect();
+        let params = self.env.origins(cx, &params);
         let mut unresolved = self.env.cx.unresolved_mrefs.borrow_mut();
         unresolved.push(UnresolvedMref {
             qual: self.qual.clone(),
@@ -5642,11 +5683,12 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
                     let thrown = cx
                         .check_nested_call_thrown(&p, &desc.ret, &mut PendingNodes::default())
                         .map_err(|d| {
-                            MethodCheckDetail::functional_with(
-                                self.pos(),
-                                "bad return type in method reference",
-                                d,
-                            )
+                            let ecj = self.env.syms().ecj;
+                            let message = match ecj {
+                                true => "bad return type in method reference",
+                                false => "bad return type in lambda expression",
+                            };
+                            MethodCheckDetail::functional_with(self.pos(), message, d)
                         })?;
                     self.ex_constraints(cx, &thrown, &desc);
                     return Ok(());
