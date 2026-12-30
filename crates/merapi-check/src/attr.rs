@@ -3356,7 +3356,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let shown = ty.syntax().text().to_string();
         self.error(
             messages::CANT_APPLY_DIAMOND,
-            at,
+            Span::new(at.file, parenthesized_range(n.syntax())),
             &[shown.trim().to_string()],
         );
         true
@@ -5089,6 +5089,14 @@ pub(crate) fn mentions_captured(t: &Type) -> bool {
         Type::Intersection(i) => i.components.iter().any(mentions_captured),
         _ => false,
     }
+}
+
+pub(crate) fn parenthesized_range(node: &SyntaxNode) -> TextRange {
+    let mut outer = node.clone();
+    while let Some(parent) = outer.parent().filter(|p| p.kind() == PAREN_EXPR) {
+        outer = parent;
+    }
+    crate::unused::trimmed_range(&outer)
 }
 
 fn called(e: &Expr) -> bool {

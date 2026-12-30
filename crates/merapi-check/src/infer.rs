@@ -425,6 +425,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_allocation_span(&self, at: Span) -> Span {
+        let root = self.cx.sources.root(self.cx.scope.file_index);
+        let node = match root.syntax().covering_element(at.range) {
+            rowan::NodeOrToken::Node(n) => Some(n),
+            rowan::NodeOrToken::Token(t) => t.parent(),
+        };
+        node.into_iter()
+            .flat_map(|n| n.ancestors())
+            .find(|n| n.kind() == merapi_syntax::SyntaxKind::NEW_EXPR)
+            .map_or(at, |n| {
+                Span::new(self.cx.file, crate::attr::parenthesized_range(&n))
+            })
+    }
+
     fn diamond_detail_class(&self, detail: &merapi_types::MethodCheckDetail) -> Option<ClassId> {
         use merapi_types::{InferenceError as E, MethodCheckDetail as D};
         let var_class = |t: &Type| -> Option<ClassId> {
@@ -2458,7 +2472,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.syms().ecj
         {
             let shown = format!("{}<>", self.types().simple_name(c));
-            self.error(messages::CANT_APPLY_DIAMOND, call_at, &[shown]);
+            let at = self.ecj_allocation_span(call_at);
+            self.error(messages::CANT_APPLY_DIAMOND, at, &[shown]);
             self.finish_failed_call(Some(base), true, cargs);
             return;
         }
@@ -3281,7 +3296,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     });
                     self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
                 }
-                _ => self.error(messages::CANT_APPLY_DIAMOND, at, &[shown]),
+                _ => {
+                    let at = match self.syms().ecj {
+                        true => self.ecj_allocation_span(at),
+                        false => at,
+                    };
+                    self.error(messages::CANT_APPLY_DIAMOND, at, &[shown]);
+                }
             }
             return;
         }

@@ -2463,6 +2463,18 @@ impl<'a> Attr<'a, '_> {
         let Some(class) = created.class_id() else {
             return;
         };
+        let parent = ct.syntax().parent().filter(|_| self.syms().ecj);
+        if let Some(given) = parent.and_then(|p| p.children().find_map(ast::TypeArguments::cast)) {
+            let mut nodes = given.syntax().children();
+            if let Some(first) = nodes.next() {
+                let last = nodes.last().unwrap_or_else(|| first.clone());
+                let start = crate::unused::trimmed_range(&first).start();
+                let end = crate::unused::trimmed_range(&last).end();
+                let at = Span::new(self.cx.file, merapi_span::TextRange::new(start, end));
+                self.error(crate::ecj_messages::DIAMOND_WITH_TYPE_ARGUMENTS, at, &[]);
+                return;
+            }
+        }
         let generic = crate::generics::TypeOps::this_type(self.types(), class);
         let shown = self.display(&generic);
         let vars: Vec<Type> = match &generic {
