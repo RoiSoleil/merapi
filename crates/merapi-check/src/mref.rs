@@ -89,6 +89,7 @@ struct Search {
     args: Vec<Type>,
     unbound: bool,
     private: Option<MethodId>,
+    diamond: bool,
 }
 
 impl Search {
@@ -105,7 +106,7 @@ impl Search {
 
     fn can_ignore(&self) -> bool {
         match self.res.as_ref().map(|r| &r.selection) {
-            None | Some(Selection::NotFound) => true,
+            None | Some(Selection::NotFound) => self.private.is_none(),
             Some(Selection::Inapplicable(list)) => {
                 let res = self.res.as_ref();
                 list.iter().all(|m| {
@@ -136,6 +137,17 @@ const POLYMORPHIC_RETURN: u32 = (1 << 30) - 3;
 
 fn mref_key(pos: TextSize) -> u32 {
     u32::from(pos) | 0x8000_0000
+}
+
+fn candidate_error(r: &Resolution, method: MethodId) -> Option<merapi_types::MethodCheckError> {
+    r.candidates
+        .iter()
+        .rev()
+        .filter(|c| c.method == method && c.phase == r.phase)
+        .find_map(|c| match &c.outcome {
+            CandidateOutcome::Inapplicable(e) => Some(e.clone()),
+            CandidateOutcome::Applicable(_) => None,
+        })
 }
 
 type BadNullArg = (ClassId, usize, bool, bool, Vec<Type>);
@@ -1496,6 +1508,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             args: args.to_vec(),
             unbound,
             private: None,
+            diamond: false,
         };
         let Some(class) = class else {
             return out;
@@ -1507,7 +1520,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         if bounded {
             cands.retain(|c| !c.is_static() || !self.types().is_interface(c.owner));
         }
-        if cands.is_empty() && hidden.is_some_and(|h| h.flags.contains(Flags::PRIVATE)) {
+        let ecj = self.cx.sources.options.ecj.active;
+        if ecj
+            && cands.is_empty()
+            && let Some(h) = &hidden
+            && h.flags.contains(Flags::PRIVATE)
+        {
             out.private = self.private_member_named(class, name);
         } else if cands.is_empty() {
             let bounds = self.flat_bounds(site, 0);
@@ -1534,6 +1552,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     break;
                 }
             }
+        }
+        if cands.is_empty()
+            && let Some(hidden) = hidden.as_deref().filter(|_| !ecj)
+        {
+            self.search_hidden(&mut out, &cap, hidden, args, targs);
+            self.select_super = prev;
+            return out;
         }
         if !cands.is_empty()
             && let Some(Type::Intersection(bounds)) = self.upper_intersection(site)
@@ -1580,8 +1605,53 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .fold(StaticKind::Undefined, reduce),
             _ => StaticKind::Undefined,
         };
-        out.res = Some(res);
+        if let Some(hidden) = hidden.as_deref().filter(|_| !ecj && !out.success()) {
+            self.search_hidden(&mut out, &cap, hidden, args, targs);
+        } else {
+            out.res = Some(res);
+        }
         out
+    }
+
+    #[cold]
+    fn search_hidden(
+        &self,
+        out: &mut Search,
+        site: &Type,
+        hidden: &crate::resolve::HiddenCands,
+        args: &[Type],
+        targs: Option<&[Type]>,
+    ) {
+        let mt = self.types().mt.expect("merapi-types");
+        let ids: Vec<MethodId> = hidden.cands.iter().filter_map(|c| c.method).collect();
+        let order: Vec<usize> = (0..hidden.cands.len()).collect();
+        let order = crate::resolve::scope_order(&hidden.cands, &order);
+        let args: Vec<ArgType<'_>> = args.iter().cloned().map(ArgType::Standalone).collect();
+        let raw = site.class_id().filter(|_| out.diamond);
+        let mut res = match raw {
+            Some(class) => mt.resolve_diamond(class, None, &ids, &args),
+            None => mt.resolve_method(site, &ids, &args, targs),
+        };
+        match (&res.selection, &ids[..]) {
+            (Selection::Found(m), [_]) => out.private = Some(*m),
+            _ => {
+                let mut order = order;
+                let applicable = |i: usize| {
+                    let method = hidden.cands[i].method;
+                    method.is_some_and(|m| candidate_error(&res, m).is_none())
+                };
+                if let [first, next, ..] = order.as_mut_slice()
+                    && applicable(*first)
+                    && !applicable(*next)
+                {
+                    std::mem::swap(first, next);
+                }
+                let order = order.iter().rev();
+                let listed = order.filter_map(|&i| hidden.cands[i].method).collect();
+                res.selection = Selection::Inapplicable(listed);
+                out.res = Some(res);
+            }
+        }
     }
 
     pub(crate) fn mref_lookup(
@@ -1659,6 +1729,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     args: Vec::new(),
                     unbound: true,
                     private: None,
+                    diamond: false,
                 });
             }
         }
@@ -1750,7 +1821,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     })
                 }
                 None => {
-                    let mut e = self.lookup_error(&s, &name, targs);
+                    let mut e = self.lookup_error(&s, &name, args, targs);
                     if targs.is_none()
                         && !self.cx.sources.options.ecj.active
                         && e.fragment.starts_with("cannot find symbol")
@@ -1765,7 +1836,24 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Err(e)
                 }
             },
-            Err((s, bad)) => Err(self.bad_ref(&s, bad, &name)),
+            Err((s, bad)) => {
+                let lookup = Lookup {
+                    method: s.found().filter(|_| !self.syms().ecj),
+                    kind: Kind::Bound,
+                    phase: Phase::Basic,
+                    site: s.site.clone(),
+                    args: Vec::new(),
+                    diamond: false,
+                };
+                match self.inaccessible_receiver(q, &lookup) {
+                    Some(fragment) => Err(LookupError {
+                        fragment,
+                        target: true,
+                        access: None,
+                    }),
+                    None => Err(self.bad_ref(&s, bad, &name)),
+                }
+            }
         }
     }
 
@@ -1840,7 +1928,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ => false,
         };
         let raw = mt.is_raw(site) && !mt.own_type_params(class).is_empty() && !enclosing_raw;
-        let (cands, _) = self.ctor_candidates(site, class, None);
+        let (cands, hidden) = self.ctor_candidates(site, class, None);
         let ids: Vec<MethodId> = cands.iter().filter_map(|c| c.method).collect();
         let arg_types: Vec<ArgType<'_>> = args.iter().cloned().map(ArgType::Standalone).collect();
         let res = if raw {
@@ -1858,15 +1946,53 @@ impl<'a, 'c> Attr<'a, 'c> {
                 diamond: raw,
             }),
             _ => {
-                let s = Search {
+                let mut s = Search {
                     kind: StaticKind::Undefined,
                     site: site.clone(),
                     args: args.to_vec(),
                     unbound: false,
                     res: Some(res),
                     private: None,
+                    diamond: raw,
                 };
-                Err(self.lookup_error(&s, "<init>", targs))
+                if let Some(hidden) = hidden.filter(|_| !self.syms().ecj)
+                    && !matches!(
+                        s.res.as_ref().map(|r| &r.selection),
+                        Some(Selection::Ambiguous(_))
+                    )
+                {
+                    self.search_hidden(&mut s, site, &hidden, args, targs);
+                }
+                Err(self.lookup_error(&s, "<init>", args, targs))
+            }
+        }
+    }
+
+    fn array_ctor_error(&self, args: &[Type]) -> String {
+        let compact = self.syms().ecj || self.cx.sources.options.compact_diags;
+        if args.len() == 1 && !compact {
+            let shown = self.display(&args[0]);
+            format!(
+                "cannot create array from given types\n  required: int\n  found:    {shown}\n  reason:   argument mismatch; {shown} cannot be converted to int"
+            )
+        } else if args.len() == 1 {
+            format!(
+                "incompatible types: {} cannot be converted to int",
+                self.display(&args[0])
+            )
+        } else {
+            let found = match args.is_empty() {
+                true => "no arguments".to_string(),
+                false => self.types().display_list(args),
+            };
+            let reason = "actual and formal argument lists differ in length";
+            match self.syms().ecj {
+                true => format!(
+                    "constructor Array in class Array cannot be applied to given types\n  required: int\n  found:    {found}\n  reason: {reason}"
+                ),
+                false => format!(
+                    "cannot create array from given types\n  required: int\n  found:    {found}\n  reason:   {reason}"
+                ),
             }
         }
     }
@@ -1897,14 +2023,39 @@ impl<'a, 'c> Attr<'a, 'c> {
         r.selection.clone()
     }
 
-    fn lookup_error(&self, s: &Search, name: &str, targs: Option<&[Type]>) -> LookupError {
-        let args = self.types().display_list(&s.args);
+    fn site_params(&self, site: &Type, m: MethodId) -> Vec<Type> {
+        let Some(info) = self.model().method(m) else {
+            return Vec::new();
+        };
+        match self.types().mt {
+            Some(mt) if !self.syms().ecj && !info.flags.contains(Flags::STATIC) => {
+                let member = |p| mt.member_type_of(site, m.class, p, false);
+                info.params.iter().map(member).collect()
+            }
+            _ => info.params.to_vec(),
+        }
+    }
+
+    fn lookup_error(
+        &self,
+        s: &Search,
+        name: &str,
+        args: &[Type],
+        targs: Option<&[Type]>,
+    ) -> LookupError {
+        let ecj = self.syms().ecj;
+        let shown: Vec<Type> = match self.types().mt {
+            Some(mt) if !ecj => args.iter().map(|t| mt.origin_type(t)).collect(),
+            _ => Vec::new(),
+        };
+        let given = if ecj { &s.args[..] } else { &shown[..] };
+        let args = self.types().display_list(given);
         let class = self.site_class(&s.site).unwrap_or(self.syms().object);
         let ctor = name == "<init>";
-        let shown_name = if ctor {
-            self.types().class_symbol(class)
-        } else {
-            name.to_string()
+        let shown_name = match ctor {
+            true if ecj => self.types().class_symbol(class),
+            true => self.types().simple_name(class),
+            false => name.to_string(),
         };
         let kind = if ctor { "constructor" } else { "method" };
         let owner_text = |m: MethodId| {
@@ -1918,24 +2069,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             true => self.types().kind_name(m.class),
             false => self.types().symbol_kind_name(m.class),
         };
+        if let Some(hidden) = s.private.filter(|_| !ecj) {
+            return LookupError {
+                fragment: self.hidden_method_fragment(hidden),
+                target: true,
+                access: None,
+            };
+        }
         match s.res.as_ref().map(|r| self.compact_selection(r)).as_ref() {
             Some(Selection::Inapplicable(list)) if list.len() == 1 => {
                 let r = s.res.as_ref().expect("resolution");
-                let err = r.candidates.iter().rev().find_map(|c| {
-                    if c.method == list[0] && c.phase == r.phase {
-                        match &c.outcome {
-                            CandidateOutcome::Inapplicable(e) => Some(e.clone()),
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    }
-                });
-                let params = self
-                    .model()
-                    .method(list[0])
-                    .map(|i| i.params.to_vec())
-                    .unwrap_or_default();
+                let err = candidate_error(r, list[0]);
+                let params = self.site_params(&s.site, list[0]);
                 let required = if params.is_empty() {
                     "no arguments".to_string()
                 } else {
@@ -2394,6 +2539,31 @@ impl<'a, 'c> Attr<'a, 'c> {
             ))],
             None,
         )
+    }
+
+    fn hidden_method_fragment(&self, id: MethodId) -> String {
+        let Some(info) = self.model().method(id) else {
+            return String::new();
+        };
+        let tvars = crate::check::type_params_prefix(self.types(), &info.type_params);
+        let params = self
+            .types()
+            .method_params(None, &info.params, info.is_varargs());
+        let name = match info.is_constructor() {
+            true => self.types().class_symbol(id.class),
+            false => info.name.to_string(),
+        };
+        let owner = self.types().class_symbol(id.class);
+        let access = match () {
+            () if info.flags.contains(Flags::PRIVATE) => "has private access in",
+            () if info.flags.contains(Flags::PROTECTED) => "has protected access in",
+            () => {
+                return format!(
+                    "{tvars}{name}({params}) is not public in {owner}; cannot be accessed from outside package"
+                );
+            }
+        };
+        format!("{tvars}{name}({params}) {access} {owner}")
     }
 
     fn private_member_named(&self, class: ClassId, name: &str) -> Option<MethodId> {
@@ -4262,6 +4432,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             || self.site_type_accessible(&e.ty) && self.ecj_hidden_intersection(&e.ty).is_none()
         {
             return None;
+        }
+        if self.types().syms.raw && !self.syms().ecj {
+            return Some(format!(
+                "(compiler.misc.not.def.access.class.intf.cant.access: {}({}), {})",
+                info.name,
+                self.types().display_list(&info.params),
+                self.types().class_symbol(method.class)
+            ));
         }
         Some(format!(
             "{}.{}({}) is defined in an inaccessible class or interface",
