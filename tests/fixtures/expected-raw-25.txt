@@ -1030,6 +1030,7 @@ errors/inaccessible-receiver
 errors/inaccessible-receiver-bounds
 errors/inaccessible-receiver-members
 errors/inaccessible-varargs-element-type
+errors/inaccessible-varargs-non-generic
 errors/incompatible-types
 errors/inexact-varargs-call
 errors/inference-campaign-negatives

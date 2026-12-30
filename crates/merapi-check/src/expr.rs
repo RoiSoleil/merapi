@@ -4720,7 +4720,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             cand.to_mut().ret = ret;
             args
         } else {
-            if self.inaccessible_varargs(&cand, phase, args_node.as_ref(), pos, None) {
+            if self.inaccessible_varargs(&cand, phase, args_node.as_ref(), pos, None, &args) {
                 return Expr::error(pos);
             }
             self.warn_inexact_varargs(&cand, phase, &args, args_node.as_ref());
@@ -8723,7 +8723,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if let Some(clazz) = &identity_new {
                     self.identity_type_node(&created, clazz);
                 }
-                if self.inaccessible_varargs(&cand, phase, arg_list.as_ref(), pos, Some(&created)) {
+                if self.inaccessible_varargs(
+                    &cand,
+                    phase,
+                    arg_list.as_ref(),
+                    pos,
+                    Some(&created),
+                    &args,
+                ) {
                     return (Expr::error(pos), created);
                 }
                 self.warn_inexact_varargs(&cand, phase, &args, arg_list.as_ref());

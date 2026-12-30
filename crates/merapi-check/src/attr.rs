@@ -2883,6 +2883,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         list: Option<&ast::ArgList>,
         fallback: TextSize,
         created: Option<&Type>,
+        args: &[Expr],
     ) -> bool {
         let diamond = self.cx.sources.options.ecj.active
             && created.is_some()
@@ -2928,6 +2929,67 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
             let at = self.diamond_span(ct);
             self.error(messages::PROB_FOUND_REQ, at, &[msg]);
+            return true;
+        }
+        let pos = list
+            .and_then(|l| token_start_of(l.syntax(), |k| k == merapi_syntax::SyntaxKind::L_PAREN))
+            .unwrap_or(fallback);
+        let at = Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
+        let generic = cand
+            .method
+            .and_then(|m| self.model().method(m))
+            .is_some_and(|i| !i.type_params.is_empty());
+        if !self.syms().ecj && !generic && !self.speculative {
+            let owner_ty = self.types().this_type(cand.owner);
+            let owner_shown = self.display(&owner_ty);
+            let owner_kind = self.types().symbol_kind_name(cand.owner).to_string();
+            let params = self.member_params(cand);
+            let required = if params.is_empty() {
+                "no arguments".to_string()
+            } else {
+                self.types().display_list(&params)
+            };
+            let found = if args.is_empty() {
+                "no arguments".to_string()
+            } else {
+                args.iter()
+                    .map(|a| self.display(&a.ty))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            let reason = format!(
+                "formal varargs element type {} is not accessible from class {}",
+                self.types().display(&erased),
+                self.types().class_symbol(self.cx.class)
+            );
+            let ctor = cand.name.as_str() == "<init>";
+            let at = if ctor {
+                Span::new(self.cx.file, merapi_span::TextRange::empty(fallback))
+            } else {
+                at
+            };
+            let shown = if ctor {
+                self.types().simple_name(cand.owner)
+            } else {
+                cand.name.to_string()
+            };
+            self.error(
+                if ctor {
+                    messages::CANT_APPLY_CTOR
+                } else {
+                    messages::CANT_APPLY_METHOD
+                },
+                at,
+                &[
+                    shown,
+                    String::new(),
+                    owner_kind,
+                    owner_shown,
+                    required,
+                    found,
+                    reason,
+                ],
+            );
             return true;
         }
         if diamond && let Some(site) = list.and_then(|l| l.syntax().parent()) {
@@ -2996,10 +3058,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(key, Span::new(self.cx.file, range), &args);
             return true;
         }
-        let pos = list
-            .and_then(|l| token_start_of(l.syntax(), |k| k == merapi_syntax::SyntaxKind::L_PAREN))
-            .unwrap_or(fallback);
-        let at = Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
         let shown = [
             self.types().display(&erased),
             self.types().class_symbol(self.cx.class),
