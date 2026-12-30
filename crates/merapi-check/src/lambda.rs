@@ -2068,7 +2068,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         self.check_synthetic_class(&info.target, pos, true);
         if self.cx.sources.options.ecj.active && !self.speculative && info.desc.tvars.is_empty() {
-            self.ecj_kosher_descriptor(&info.desc, at_target);
+            self.ecj_kosher_descriptor(&info.target, &info.desc, at_target);
         }
         let nparams = l.parameters().len();
         let unnamed_typed = self.syms().ecj

@@ -851,39 +851,54 @@ impl Attr<'_, '_> {
         }
     }
 
-    pub(crate) fn ecj_kosher_descriptor(&mut self, desc: &merapi_types::MethodType, at: Span) {
+    pub(crate) fn ecj_kosher_descriptor(
+        &mut self,
+        target: &Type,
+        desc: &merapi_types::MethodType,
+        at: Span,
+    ) {
+        let mut seen = rustc_hash::FxHashSet::default();
         let mut types = vec![desc.ret.clone()];
         types.extend(desc.params.iter().cloned());
         types.extend(desc.throws.iter().cloned());
+        types.push(target.clone());
         for t in &types {
-            self.ecj_descriptor_visibility(t, at);
+            self.ecj_descriptor_visibility(t, at, &mut seen);
         }
     }
 
-    fn ecj_descriptor_visibility(&mut self, t: &Type, at: Span) {
+    fn ecj_descriptor_visibility(
+        &mut self,
+        t: &Type,
+        at: Span,
+        seen: &mut rustc_hash::FxHashSet<Type>,
+    ) {
+        if !seen.insert(t.clone()) {
+            return;
+        }
         match t {
-            Type::Array(e) => self.ecj_descriptor_visibility(e, at),
+            Type::Array(e) => self.ecj_descriptor_visibility(e, at, seen),
             Type::Wildcard(w) => match &**w {
                 merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
-                    self.ecj_descriptor_visibility(b, at)
+                    self.ecj_descriptor_visibility(b, at, seen)
                 }
                 merapi_model::Wildcard::Unbounded => {}
             },
             Type::Class(c) => {
                 if !self.site_class_accessible(c.class) {
-                    let shown = crate::unused::Short(self.model()).raw_short(c.class);
+                    let shown = crate::unused::Short(self.model()).short_type(t);
                     self.error(messages::ECJ_DESCRIPTOR_NOT_VISIBLE, at, &[shown]);
                 }
                 if let Some(o) = &c.outer {
-                    self.ecj_descriptor_visibility(o, at);
+                    self.ecj_descriptor_visibility(o, at, seen);
                 }
                 for a in c.args.iter() {
-                    self.ecj_descriptor_visibility(a, at);
+                    self.ecj_descriptor_visibility(a, at, seen);
                 }
             }
             Type::Intersection(i) => {
                 for component in i.components.iter() {
-                    self.ecj_descriptor_visibility(component, at);
+                    self.ecj_descriptor_visibility(component, at, seen);
                 }
             }
             _ => {}
