@@ -2002,7 +2002,7 @@ impl Types<'_> {
                 mt.params.len()
             };
             if let Args::Actual(actuals) = args
-                && !self.ecj
+                && !(self.ecj && matches!(ri, Ri::Assign(_)))
             {
                 for (i, arg) in actuals.iter().enumerate() {
                     let ArgType::Standalone(found) = arg else {
@@ -2028,7 +2028,9 @@ impl Types<'_> {
                         continue;
                     }
                     let u_owned;
-                    let u: &Type = if found.exact_eq(formal) {
+                    let u: &Type = if found.exact_eq(formal)
+                        || self.ecj && self.keeps_capture(found, formal)
+                    {
                         found
                     } else {
                         u_owned = self.cvar_upper_bound(found);
@@ -3019,6 +3021,13 @@ impl Types<'_> {
                     };
                     let ok = match functional {
                         Some(b) => b,
+                        None if self.ecj
+                            && !phase.varargs()
+                            && ic.var_count() > 1
+                            && self.wildcard_for_variable(f1, f2) =>
+                        {
+                            false
+                        }
                         None => {
                             self.ecj
                                 && (self.ecj_primitive_lower_bound(ic, f1, f2, formals1, formals2)
@@ -4738,7 +4747,10 @@ impl Types<'_> {
                 .all(|b| self.is_subtype(raw, &self.erasure(b)));
         }
         let captured: Vec<Type>;
-        let formals1 = match self.ecj && s2.tvars.iter().all(unbounded) {
+        let formals1 = match self.ecj
+            && s2.tvars.iter().all(unbounded)
+            && (ecj_varargs || s2.tvars.len() == 1)
+        {
             true => {
                 let functional = |i| matches!(actuals.get(i), Some(ArgType::Deferred(_)));
                 let capture = |(i, t): (usize, &Type)| match ecj_varargs || !functional(i) {
@@ -4762,12 +4774,16 @@ impl Types<'_> {
     }
 
     fn keeps_capture(&self, found: &Type, formal: &Type) -> bool {
-        let (Type::Captured(_), Type::Class(c)) = (found, formal) else {
-            return matches!(found, Type::Captured(_));
+        matches!(found, Type::Captured(_)) && !self.wildcard_for_variable(found, formal)
+    }
+
+    fn wildcard_for_variable(&self, found: &Type, formal: &Type) -> bool {
+        let Type::Class(c) = formal else {
+            return false;
         };
-        self.as_super(found, c.class).is_none_or(|t| {
+        self.as_super(found, c.class).is_some_and(|t| {
             let mut arguments = self.type_args(formal).iter().zip(self.type_args(&t));
-            !arguments.any(|pair| matches!(pair, (Type::Infer(_), Type::Wildcard(_))))
+            arguments.any(|pair| matches!(pair, (Type::Infer(_), Type::Wildcard(_))))
         })
     }
 

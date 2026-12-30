@@ -217,6 +217,17 @@ impl Types<'_> {
         {
             return self.is_subtype_class_sup(t, s, t, ics);
         }
+        let captured = match (t, s) {
+            (Type::Class(_), Type::Class(_))
+                if self.ecj
+                    && !ics.is_empty()
+                    && matches!(t, Type::Class(c) if c.args.iter().any(|a| matches!(a, Type::Wildcard(_)))) =>
+            {
+                Some(self.shared_capture(t))
+            }
+            _ => None,
+        };
+        let t = captured.as_ref().unwrap_or(t);
         let sup = match s {
             Type::Class(sc) => self.as_super(t, sc.class),
             Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => self.as_super_var(t, s),
@@ -249,6 +260,28 @@ impl Types<'_> {
         }
     }
 
+    fn shared_capture(&self, t: &Type) -> Type {
+        let cacheable = !crate::types::contains_synthetic_var(t);
+        let cached = if cacheable {
+            self.wild_captures.get(self.model, t)
+        } else {
+            None
+        };
+        match cached {
+            Some(cap) => cap,
+            None => {
+                let (cap, reads) = self.model.logged_reads(|| self.capture(t));
+                let self_bounded = self.type_args(&cap).iter().any(|a| {
+                    matches!(a, Type::Captured(cv) if crate::types::contains_synthetic_var(cv.upper()))
+                });
+                if cacheable && !self_bounded {
+                    self.wild_captures.insert(t.clone(), cap.clone(), reads);
+                }
+                cap
+            }
+        }
+    }
+
     fn captured_wild_uppers(&self, t: &Type, sup: &Type, s: &Type) -> Vec<Option<Type>> {
         let (sup_args, s_args) = (self.type_args(sup), self.type_args(s));
         let needed = sup_args
@@ -263,25 +296,7 @@ impl Types<'_> {
         let Some(class) = sup.class_id() else {
             return Vec::new();
         };
-        let cacheable = !crate::types::contains_synthetic_var(t);
-        let cached = if cacheable {
-            self.wild_captures.get(self.model, t)
-        } else {
-            None
-        };
-        let cap = match cached {
-            Some(cap) => cap,
-            None => {
-                let (cap, reads) = self.model.logged_reads(|| self.capture(t));
-                let self_bounded = self.type_args(&cap).iter().any(|a| {
-                    matches!(a, Type::Captured(cv) if crate::types::contains_synthetic_var(cv.upper()))
-                });
-                if cacheable && !self_bounded {
-                    self.wild_captures.insert(t.clone(), cap.clone(), reads);
-                }
-                cap
-            }
-        };
+        let cap = self.shared_capture(t);
         let Some(sup_cap) = self.as_super(&cap, class) else {
             return Vec::new();
         };

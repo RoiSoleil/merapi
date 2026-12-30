@@ -249,6 +249,7 @@ pub(crate) struct VarData {
     stage: u32,
     uppers_checked: bool,
     actions: VecDeque<Action>,
+    declared: Rc<[Type]>,
 }
 
 impl VarData {
@@ -529,6 +530,10 @@ impl InferenceContext {
             stage: 0,
             uppers_checked: false,
             actions: VecDeque::new(),
+            declared: match types.ecj {
+                true => declared.as_slice().into(),
+                false => Rc::default(),
+            },
         };
         {
             let mut vars = self.vars.borrow_mut();
@@ -1209,6 +1214,13 @@ impl InferenceContext {
         }
     }
 
+    fn declares(&self, types: &Types, bound: &Type) -> bool {
+        let (from, to) = self.instantiations();
+        let vars = self.vars.borrow();
+        let mut declared = vars.iter().flat_map(|v| v.declared.iter());
+        declared.any(|d| d == bound || types.subst(d, &from, &to) == *bound)
+    }
+
     fn incorporation_op(
         &self,
         types: &Types,
@@ -1224,7 +1236,10 @@ impl InferenceContext {
         let ics = [self];
         let r = if subtype {
             let kept = warn.keeps_bounds && !warn.unchecked;
-            let r = types.is_subtype_unchecked_in(a, b, warn, &ics);
+            let r = match types.ecj && self.free(b) && !self.declares(types, b) {
+                true => types.is_subtype_in(a, b, true, &ics),
+                false => types.is_subtype_unchecked_in(a, b, warn, &ics),
+            };
             if kept && warn.unchecked {
                 warn.leave_unchecked();
             }

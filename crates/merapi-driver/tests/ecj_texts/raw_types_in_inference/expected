@@ -1,0 +1,13 @@
+false
+----------
+1. ERROR in A.java (at line 13)
+	method(bar(raw));
+	^^^^^^
+The method method(A.Bar<? extends A.Foo<Q>>) in the type A is not applicable for the arguments (A.Bar<A.Foo>)
+----------
+2. ERROR in A.java (at line 16)
+	same(a, b);
+	^^^^
+The method same(T[], List<? super T>) in the type A is not applicable for the arguments (A.J[], List<A.J<?>>)
+----------
+2 problems (2 errors)
