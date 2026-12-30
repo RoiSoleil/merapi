@@ -4406,9 +4406,16 @@ impl Attr<'_, '_> {
             }
             std::borrow::Cow::Owned(t)
         }
+        let same_erasure = ecj
+            && m1.params.len() == m2.params.len()
+            && m1
+                .params
+                .iter()
+                .zip(m2.params.iter())
+                .all(|(a, b)| types.is_same_type(&types.erasure(a), &types.erasure(b)));
         let is_subtype = |a: &Type, b: &Type| {
             types.is_subtype(&lower(a, ecj), b)
-                || ecj && types.is_subtype_unchecked(a, b) == Conversion::Ok
+                || ecj && !same_erasure && types.is_subtype_unchecked(a, b) == Conversion::Ok
         };
         let subtype =
             |a: &Cand, b: &Cand, i: usize| match (a.vararg_param_ref(i), b.vararg_param_ref(i)) {
@@ -4741,7 +4748,9 @@ impl Attr<'_, '_> {
                 .zip(sub_params.iter())
                 .all(|(a, b)| mt.is_same_type(a, b));
         if !params_equal {
-            if !self.types().type_params(inherited.class).is_empty() && isig.params != iinfo.params
+            if !itv.is_empty()
+                && !self.types().type_params(inherited.class).is_empty()
+                && isig.params != iinfo.params
             {
                 let erasures_equal = msig.params.len() == sub_params.len()
                     && msig
