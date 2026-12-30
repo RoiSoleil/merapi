@@ -181,6 +181,7 @@ fn references_to_equivalent_inherited_methods_are_chosen_like_javac() {
         "References0043",
         "ReferencesToDefaults",
         "ReferencesToCovariant",
+        "References0089",
         "ExactReferences",
         "SerializedReferences",
     ] {

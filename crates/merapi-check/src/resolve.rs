@@ -968,28 +968,7 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn upper_intersection(&self, site: &Type) -> Option<Type> {
-        let mut current = site.clone();
-        for _ in 0..64 {
-            current = match &current {
-                Type::Intersection(_) => return Some(current),
-                Type::Captured(c) => c.upper().clone(),
-                Type::TypeVar(v) => {
-                    let bounds = TypeOps::type_var_bounds(self.types(), *v);
-                    match bounds.as_slice() {
-                        [single] => single.clone(),
-                        [] => return None,
-                        _ => {
-                            let all_interfaces = bounds.iter().all(|b| {
-                                b.class_id().is_some_and(|c| self.types().is_interface(c))
-                            });
-                            return Some(Type::intersection(bounds, all_interfaces));
-                        }
-                    }
-                }
-                _ => return None,
-            };
-        }
-        None
+        self.types().upper_intersection(site)
     }
 
     fn read_as_value(&self, at: Span) -> bool {

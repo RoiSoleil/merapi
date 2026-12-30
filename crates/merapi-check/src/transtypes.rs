@@ -772,7 +772,9 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 if let Some(r) = &mut m.receiver {
                     let erased = self.erase(&r.ty);
                     let owner = Type::class(m.method.owner);
-                    let target = if self.types.is_subtype(&erased, &owner) {
+                    let compound =
+                        !self.types.syms.ecj && self.types.upper_intersection(&r.ty).is_some();
+                    let target = if !compound && self.types.is_subtype(&erased, &owner) {
                         erased
                     } else {
                         owner
@@ -780,7 +782,10 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                     match &mut r.kind {
                         ExprKind::NullCheck(inner) => {
                             self.sub(inner, Some(&target));
-                            r.ty = target;
+                            r.ty = match compound {
+                                true => inner.ty.clone(),
+                                false => target,
+                            };
                         }
                         _ => self.sub(r, Some(&target)),
                     }
