@@ -2180,7 +2180,8 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn merged_thrown(&self, site: &Type, m: MethodId, pos: TextSize) -> Option<Box<[Type]>> {
         let info = self.model().method(m)?;
-        if !info.flags.contains(Flags::ABSTRACT) || !info.type_params.is_empty() {
+        let kinds = Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0);
+        if !info.flags.intersects(kinds) || !info.type_params.is_empty() {
             return None;
         }
         let class = self.site_class(site)?;
@@ -2192,8 +2193,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         let name = info.name.as_str();
         let (cands, _, _) =
             self.method_candidates_at_shared(pos, CAPTURE_SITE, site, class, name, None);
+        if !self.syms().ecj
+            && let Some(cand) = self.equivalent_cand(&cands, m, site)
+            && let Some((pick, throws)) = self.inherited_merge(site, class, cand)
+            && pick == m
+        {
+            return throws.map(Vec::into_boxed_slice);
+        }
         let found = cands.iter().find(|c| c.method == Some(m))?;
-        Some(found.thrown.clone())
+        info.flags
+            .contains(Flags::ABSTRACT)
+            .then(|| found.thrown.clone())
     }
 
     fn equivalent_cand<'f>(&self, cands: &'f [Cand], m: MethodId, site: &Type) -> Option<&'f Cand> {
@@ -5346,7 +5356,13 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
             let site =
                 self.env
                     .site_capture(TextSize::from(self.pos()), CAPTURE_SITE, self.qual.ty());
-            let thrown = self.exact_type(cx.types, &site, m).throws.clone();
+            let mut thrown = self.exact_type(cx.types, &site, m).throws.clone();
+            if !thrown.is_empty()
+                && !cx.types.ecj
+                && let Some(merged) = self.env.merged_thrown(&site, m, TextSize::from(self.pos()))
+            {
+                thrown = merged;
+            }
             let pos = TextSize::from(self.pos());
             let merged = match self.env.syms().ecj || thrown.is_empty() {
                 true => None,

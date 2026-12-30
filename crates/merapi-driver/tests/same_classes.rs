@@ -66,6 +66,34 @@ fn same_classes(name: &str) {
     assert!(differences.is_empty(), "{differences:#?}");
 }
 
+fn accepted(name: &str) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/same_classes")
+        .join(format!("{name}.java"));
+    let mut jdks = jdk::discover();
+    jdks.retain(|jdk| [21, 25, 27].contains(&jdk.feature));
+    for jdk in jdks {
+        let work = tempfile::tempdir().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=javac", "-d"])
+            .arg(work.path())
+            .arg(&source)
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "JDK {}: {errors}", jdk.feature);
+        assert!(errors.is_empty(), "JDK {}: {errors}", jdk.feature);
+        let output = Command::new(jdk.java())
+            .args(["-Xverify:all", "-cp"])
+            .arg(work.path())
+            .arg(name)
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[] []");
+    }
+}
+
 #[test]
 fn lambdas_of_constructors_reach_the_outer_instance() {
     same_classes("ConstructorLambdas");
@@ -158,4 +186,14 @@ fn references_to_equivalent_inherited_methods_are_chosen_like_javac() {
     ] {
         same_classes(name);
     }
+}
+
+#[test]
+fn merged_methods_throw_the_common_exceptions() {
+    accepted("CommonExceptions");
+}
+
+#[test]
+fn methods_with_narrower_parameters_are_not_merged() {
+    same_classes("NarrowerParameters");
 }

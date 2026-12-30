@@ -3569,13 +3569,14 @@ impl Attr<'_, '_> {
         site_ty: &Type,
         site: ClassId,
         cand: &Cand,
-    ) -> Option<(MethodId, Option<Vec<Type>>)> {
+    ) -> Option<(MethodId, Vec<Type>)> {
         let mt = self.types().mt?;
         let chosen = cand.method?;
         let (pick, throws) = self.inherited_merge(site_ty, site, cand)?;
         let ret = |m: MethodId| mt.method_type(site_ty, m).ret.clone();
         let same = pick == chosen || self.types().is_same_type(&ret(pick), &ret(chosen));
-        same.then_some((pick, throws))
+        let own = || mt.method_type(site_ty, pick).throws.to_vec();
+        same.then(|| (pick, throws.unwrap_or_else(own)))
     }
 
     pub(crate) fn inherited_merge(
@@ -3654,6 +3655,16 @@ impl Attr<'_, '_> {
                 && (!types.is_interface(a.class) || types.is_interface(b.class))
                 && mt.overrides(a, b, a.class, false)
         };
+        let narrower = |a: MethodId, b: MethodId| {
+            let (a, b) = (mt.method_type(site_ty, a), mt.method_type(site_ty, b));
+            let mut params = std::iter::zip(a.params.iter(), b.params.iter());
+            params.all(|(a, b)| types.is_subtype(a, b))
+        };
+        let wins = |a: MethodId, b: MethodId| match (narrower(a, b), narrower(b, a)) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => overrides(a, b),
+        };
         let mut found: Vec<MethodId> = Vec::new();
         let interfaces = abstracts.iter().chain(&defaults).filter_map(Type::class_id);
         for class in classes.into_iter().chain(interfaces) {
@@ -3675,13 +3686,13 @@ impl Attr<'_, '_> {
                 }
                 match found.as_slice() {
                     [] => found.push(m),
-                    [best] if overrides(m, *best) => found = vec![m],
-                    [best] if overrides(*best, m) => {}
+                    [best] if wins(m, *best) => found = vec![m],
+                    [best] if wins(*best, m) => {}
                     [_] => found.push(m),
                     many => {
-                        if many.iter().all(|&s| overrides(m, s)) {
+                        if many.iter().all(|&s| wins(m, s)) {
                             found = vec![m];
-                        } else if !many.iter().all(|&s| overrides(s, m)) {
+                        } else if !many.iter().all(|&s| wins(s, m)) {
                             found.insert(0, m);
                         }
                     }

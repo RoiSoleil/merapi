@@ -4642,14 +4642,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             *cand.to_mut() = inherited;
             cand.to_mut().ret = ret;
         }
-        let choice = (cand.equivalents && !self.syms().ecj).then(|| {
+        let merged = cand.equivalents || cand.inherited && !cand.thrown.is_empty();
+        let choice = (merged && !self.syms().ecj).then(|| {
             let receiver = match &site {
                 Site::Value(v) if self.intersection_site(&v.ty) => &v.ty,
                 _ => &site_ty,
             };
             self.inherited_choice(receiver, site_class, &cand)
         });
-        if let Some((m, _)) = choice.flatten()
+        if let Some((m, throws)) = choice.flatten()
             && let Some(info) = self.model().method(m)
         {
             let bounded = matches!(&site, Site::Value(v) if self.intersection_site(&v.ty));
@@ -4659,6 +4660,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             cand.flags = info.flags;
             cand.descriptor = info.descriptor;
             cand.via = cand.via.or(bounded.then_some(m.class));
+            if info.type_params.is_empty() {
+                cand.thrown = throws.into_boxed_slice();
+            }
         }
         if let Some(mut c) = cand.via {
             if !self.syms().ecj
