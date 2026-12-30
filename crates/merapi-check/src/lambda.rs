@@ -415,8 +415,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             Type::Intersection(i) => {
                 let object = self.syms().object;
                 if let Some(class) = i.explicit_components().iter().find(|c| {
-                    c.class_id()
-                        .is_some_and(|c| c != object && !self.types().is_interface(c))
+                    c.class_id().is_some_and(|c| {
+                        c != object
+                            && (!self.types().is_interface(c)
+                                || self.model().complete(c).is_ok_and(|i| {
+                                    i.flags.contains(merapi_model::Flags::ANNOTATION)
+                                }))
+                    })
                 }) {
                     return Err(format!(
                         "bad intersection type target for lambda or method reference\n  component type {} is not an interface or java.lang.Object",
