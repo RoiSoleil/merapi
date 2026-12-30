@@ -2028,12 +2028,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             match crate::lambda::strip_parens(node) {
                 ast::Expr::LambdaExpr(l) => {
-                    let params = self
-                        .explicit_lambda_params(&l)
-                        .unwrap_or_else(|| vec![Type::Error; l.parameters().len()]);
-                    let mut fork = self.fork();
-                    let _ = fork.lambda_body(&l, &params, &Type::Error, false);
-                    self.diags.extend(std::mem::take(&mut fork.diags));
+                    let formals = self.recover_params.take();
+                    self.recover_lambda_body(&l, formals.as_deref(), &Type::Error);
                 }
                 ast::Expr::MethodRef(m) => {
                     let saved_bindings = self.take_bindings();

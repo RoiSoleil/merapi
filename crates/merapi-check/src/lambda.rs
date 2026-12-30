@@ -1931,6 +1931,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             None
         };
         if nparams != info.desc.params.len() && !unnamed_typed {
+            let javac = !self.syms().ecj && !self.speculative;
+            if javac && explicit.is_some() {
+                self.recover_lambda_body(l, None, &info.desc.ret);
+            }
             let frag = self.wrong_arity(&info.target);
             let mut ecj = String::from(
                 "Lambda expression's signature does not match the signature of the functional interface method",
@@ -1952,6 +1956,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.ecj_lambda_missing(mid, &[], &[], &info.desc.ret, &info.desc.throws)
             {
                 self.error(messages::MISSING_TYPE_IN_LAMBDA, at_target, &[missing]);
+            }
+            if javac {
+                if explicit.is_none() {
+                    self.recover_lambda_body(l, Some(&info.desc.params), &Type::Error);
+                }
+                return Expr::error(pos);
             }
             return self.recover_lambda(l);
         }
@@ -2004,9 +2014,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 });
                 if !same {
+                    let javac = !self.syms().ecj && !self.speculative;
+                    if javac {
+                        self.recover_lambda_body(l, None, &info.desc.ret);
+                    }
                     let frag = self.parameter_mismatch(&info.desc.params, ex);
                     let frag = self.in_context(l.syntax(), &frag);
                     self.functional_error(at, &frag, "Lambda expression's signature does not match the signature of the functional interface method");
+                    if javac {
+                        return Expr::error(pos);
+                    }
                     return self.recover_lambda(l);
                 }
                 ex.clone()
@@ -2114,12 +2131,74 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn recover_lambda(&mut self, l: &ast::LambdaExpr) -> Expr {
         let pos = start(l.syntax());
-        let mut fork = self.fork();
-        let n = l.parameters().len();
         let found = crate::find::mark();
-        let _ = fork.lambda_body(l, &vec![Type::Error; n], &Type::Error, false);
+        self.recover_lambda_body(l, None, &Type::Error);
         crate::find::truncate(found);
         Expr::error(pos)
+    }
+
+    pub(crate) fn recover_lambda_argument(&mut self, node: &ast::Expr, formal: &Type) -> bool {
+        let (ast::Expr::LambdaExpr(l), false) = (strip_parens(node), self.syms().ecj) else {
+            return false;
+        };
+        let descriptor = self.types().mt.and_then(|mt| {
+            let formal = mt.remove_wildcards(formal);
+            mt.find_descriptor_type(&formal).ok()
+        });
+        if descriptor
+            .as_ref()
+            .is_some_and(|d| matches!(d.ret, Type::Void))
+        {
+            let mut values = Vec::new();
+            lambda_returns(&l, &mut values, &mut false);
+            for value in values {
+                let key = match strip_parens(&value) {
+                    ast::Expr::LambdaExpr(_) => messages::UNEXPECTED_LAMBDA,
+                    ast::Expr::MethodRef(_) => messages::UNEXPECTED_MREF,
+                    _ => continue,
+                };
+                let at = self.span_at(TextSize::from(self.return_pos(&value)), value.syntax());
+                self.error(key, at, &[]);
+            }
+        }
+        let params = descriptor.map(|d| d.params.to_vec());
+        self.recover_lambda_body(&l, params.as_deref(), &Type::Error);
+        true
+    }
+
+    pub(crate) fn ambivalent_lambda(&mut self, l: &ast::LambdaExpr) -> bool {
+        let (mut values, mut void) = (Vec::new(), false);
+        lambda_returns(l, &mut values, &mut void);
+        if values.is_empty() {
+            return false;
+        }
+        let params = vec![Type::Error; l.parameters().len()];
+        void || {
+            let mut fork = self.fork();
+            let body = fork.lambda_body(l, &params, &Type::Error, true);
+            body.can_complete
+        }
+    }
+
+    pub(crate) fn recover_lambda_body(
+        &mut self,
+        l: &ast::LambdaExpr,
+        implicit: Option<&[Type]>,
+        ret: &Type,
+    ) {
+        let explicit = match self.syms().ecj {
+            true => None,
+            false => self.explicit_lambda_params(l),
+        };
+        let mut params = explicit.unwrap_or_else(|| implicit.unwrap_or_default().to_vec());
+        params.resize(l.parameters().len(), Type::Error);
+        let mut fork = self.fork();
+        let _ = fork.lambda_body(l, &params, ret, false);
+        if !self.syms().ecj && !self.speculative {
+            let mut found = std::mem::take(&mut fork.diags);
+            found.retain(|d| d.key != messages::VOID_NOT_ALLOWED);
+            self.diags.extend(found);
+        }
     }
 
     pub(crate) fn lambda_arg(&self, l: &ast::LambdaExpr) -> ArgType<'c> {

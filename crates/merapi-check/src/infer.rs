@@ -1208,7 +1208,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             } else {
                 Self::inapplicable_formals(c, cargs.types.len())
             };
-            for (arg, formal) in cargs.types.iter().zip(formals.iter()) {
+            for (i, (arg, formal)) in cargs.types.iter().zip(formals.iter()).enumerate() {
+                if let Some(Some(node)) = cargs.poly.get(i)
+                    && !selected
+                    && self.recover_lambda_argument(node, formal)
+                {
+                    continue;
+                }
                 if let ArgType::Deferred(d) = arg {
                     let mut warn = merapi_types::Warner::new();
                     let mut cx = merapi_types::ArgCheck::recovery(mt, &mut warn);
@@ -1220,8 +1226,148 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.warn_pending_unchecked_refs(r);
         }
         if !selected {
+            if recover.is_none() {
+                for node in cargs.poly.iter().flatten() {
+                    self.recover_lambda_argument(node, &Type::Error);
+                }
+            }
             self.javac_recover_calls(cargs);
         }
+    }
+
+    fn report_ambivalent_lambdas(
+        &mut self,
+        failing: &[(Cand, MethodCheckError)],
+        cargs: &CallArgs<'c>,
+    ) {
+        let Some(mt) = self.types().mt.filter(|_| !self.syms().ecj) else {
+            return;
+        };
+        for (i, node) in cargs.poly.iter().enumerate() {
+            let Some(ast::Expr::LambdaExpr(l)) = node.as_ref().map(crate::lambda::strip_parens)
+            else {
+                continue;
+            };
+            let valued = |(c, e): &(Cand, MethodCheckError)| {
+                matches!(e, MethodCheckError::ArgMismatch { .. })
+                    && c.params.get(i).is_some_and(|p| {
+                        let found = mt.find_descriptor_type(p);
+                        found.is_ok_and(|d| !matches!(d.ret, Type::Void))
+                    })
+            };
+            if failing.iter().any(valued)
+                && let Some(body) = l.body_block()
+                && self.ambivalent_lambda(&l)
+            {
+                let at = self.span_of(body.syntax());
+                self.error(messages::LAMBDA_BODY_NEITHER_VALUE_NOR_VOID, at, &[]);
+            }
+        }
+    }
+
+    #[cold]
+    fn recover_selected_lambdas(
+        &mut self,
+        base: &Cand,
+        site: &Type,
+        cargs: &CallArgs<'c>,
+        targs: Option<&[Type]>,
+        phase: Phase,
+    ) {
+        let (Some(mt), Some(m)) = (self.types().mt, base.method) else {
+            return;
+        };
+        let lambda = |node: &Option<ast::Expr>| {
+            let node = node.as_ref().map(crate::lambda::strip_parens);
+            matches!(node, Some(ast::Expr::LambdaExpr(_)))
+        };
+        if self.syms().ecj || self.speculative || !cargs.poly.iter().any(lambda) {
+            return;
+        }
+        let known = |(i, t): (usize, &ArgType<'c>)| match cargs.poly.get(i).is_some_and(lambda) {
+            true => ArgType::Standalone(Type::Error),
+            false => t.clone(),
+        };
+        let types: Vec<ArgType<'c>> = cargs.types.iter().enumerate().map(known).collect();
+        let found = mt.check_method(site, m, &types, targs, phase, Target::None);
+        let formals: Vec<Type> = match found {
+            Ok(Instantiation::Done(i)) => i.method_type.params.to_vec(),
+            _ => self.recovery_formals(base, types.len()),
+        };
+        for (i, node) in cargs.poly.iter().enumerate() {
+            if let Some(node) = node {
+                let formal = formals.get(i).cloned().unwrap_or(Type::Error);
+                self.recover_lambda_argument(node, &formal);
+            }
+        }
+    }
+
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn recheck_repaired_call(
+        &mut self,
+        cand: &Cand,
+        error: &MethodCheckError,
+        site: &Type,
+        cargs: &CallArgs<'c>,
+        targs: Option<&[Type]>,
+        name: &str,
+        site_class: ClassId,
+    ) {
+        let (Some(mt), Some(m), Some(list)) = (self.types().mt, cand.method, &cargs.list) else {
+            return;
+        };
+        let missing = cand.params.len().saturating_sub(cargs.types.len());
+        if self.syms().ecj
+            || self.speculative
+            || !matches!(error, MethodCheckError::ArityMismatch { .. })
+            || missing == 0
+            || !cargs.has_poly()
+        {
+            return;
+        }
+        let mut exprs = cargs.exprs.clone();
+        let mut types = cargs.types.clone();
+        let mut poly = cargs.poly.clone();
+        for _ in 0..missing {
+            exprs.push(Expr::error(crate::attr::start(list.syntax())));
+            types.push(ArgType::Standalone(Type::Error));
+            poly.push(None);
+        }
+        let list = list.clone();
+        let Err(e) = mt.check_method(site, m, &types, targs, Phase::Box, Target::None) else {
+            return;
+        };
+        let text = self.check_error_message(&e);
+        let functional = matches!(&e, MethodCheckError::ArgMismatch { detail, .. }
+            if matches!(detail, merapi_types::MethodCheckDetail::Functional { .. }));
+        let repaired = [
+            "missing return value",
+            "unexpected return value",
+            "missing.ret.val",
+            "unexpected.ret.val",
+        ];
+        if !functional || repaired.iter().any(|m| text.contains(m)) {
+            return;
+        }
+        let at = self.span_at(crate::attr::start(list.syntax()), list.syntax());
+        let repaired = CallArgs {
+            exprs,
+            types,
+            poly,
+            list: Some(list),
+        };
+        self.report_inferred_inapplicable(
+            &[(cand.clone(), e)],
+            &repaired,
+            name,
+            site_class,
+            at,
+            false,
+            false,
+            None,
+            false,
+        );
     }
 
     fn recovery_formals(&self, c: &Cand, n: usize) -> Vec<Type> {
@@ -2011,6 +2157,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.finish_failed_call(Some(base), true, cargs);
                             return Outcome::Failed;
                         }
+                        if diamond.is_none() {
+                            self.recover_selected_lambdas(base, site, cargs, targs, res.phase);
+                        }
                         self.report_selected_error(
                             base,
                             e,
@@ -2060,6 +2209,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Some((cand_of(*m)?, err))
                     })
                     .collect();
+                self.report_ambivalent_lambdas(&failing, cargs);
                 if let Some(hidden) = hidden {
                     failing = self.with_hidden_errors(failing, hidden, site, cargs, targs);
                 }
@@ -2131,8 +2281,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                     ecj_decl_name,
                     true,
                 );
-                let recover = Self::recovery_candidate(&failing, cargs.types.len()).cloned();
+                let mut recover = Self::recovery_candidate(&failing, cargs.types.len()).cloned();
+                if let ([(cand, MethodCheckError::ArityMismatch { .. })], None, false) =
+                    (failing.as_slice(), &recover, self.syms().ecj)
+                {
+                    let mut cand = cand.clone();
+                    cand.params = self.recovery_formals(&cand, cargs.types.len()).into();
+                    recover = Some(cand);
+                }
                 self.finish_failed_call(recover.as_ref(), false, cargs);
+                if let [(cand, error)] = failing.as_slice()
+                    && diamond.is_none()
+                    && name != "<init>"
+                {
+                    self.recheck_repaired_call(cand, error, site, cargs, targs, name, site_class);
+                }
                 Outcome::Failed
             }
             Selection::Ambiguous(_) if cargs.has_error() => {
