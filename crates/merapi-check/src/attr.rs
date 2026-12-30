@@ -2907,6 +2907,29 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.site_type_accessible(&erased) {
             return false;
         }
+        let new_class = list
+            .and_then(|l| l.syntax().parent())
+            .and_then(ast::NewExpr::cast)
+            .and_then(|n| n.ty());
+        if !self.syms().ecj
+            && created.is_some()
+            && let Some(ct) = new_class.as_ref()
+            && ct.type_arguments().is_some_and(|a| a.is_diamond())
+        {
+            let class = created.and_then(Type::class_id);
+            let shown = match class {
+                Some(c) => format!("{}<>", self.types().class_symbol(c)),
+                None => format!("{}<>", self.types().display(created.unwrap())),
+            };
+            let msg = format!(
+                "cannot infer type arguments for {shown}\n  reason: formal varargs element type {} is not accessible from class {}",
+                self.types().display(&erased),
+                self.types().class_symbol(self.cx.class)
+            );
+            let at = self.diamond_span(ct);
+            self.error(messages::PROB_FOUND_REQ, at, &[msg]);
+            return true;
+        }
         if diamond && let Some(site) = list.and_then(|l| l.syntax().parent()) {
             let mut leaf = erased.clone();
             while let Type::Array(e) = leaf {

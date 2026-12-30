@@ -927,6 +927,7 @@ errors/diagnostic-class-name-clash
 errors/diagnostic-positions
 errors/diamond-anonymous
 errors/diamond-anonymous-inaccessible-argument
+errors/diamond-anonymous-variants
 errors/diamond-array-creation
 errors/diamond-enclosing-type
 errors/diamond-inference-details

@@ -1860,7 +1860,8 @@ impl<'a> Attr<'a, '_> {
             let _ = self.call_args(n.args());
             return Expr::error(pos);
         }
-        let diamond = diamond && self.check_diamond_generic(&ct, &created);
+        let non_generic = diamond && !self.check_diamond_generic(&ct, &created);
+        let diamond = diamond && !non_generic;
         if diamond || (qualifier.is_some() && ct.type_arguments().is_some()) {
             self.diamond_inner_raw(&ct, &created, qualifier.as_ref().map(|q| &q.ty));
         }
@@ -2421,6 +2422,9 @@ impl<'a> Attr<'a, '_> {
                 Some(o) => Self::insert_outer_arg(&mut e, o),
                 None => return Expr::error(pos),
             }
+        }
+        if non_generic {
+            return Expr::error(pos);
         }
         e.annos = inner_annos;
         e
