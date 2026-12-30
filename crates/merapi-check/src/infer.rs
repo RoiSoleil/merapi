@@ -1131,10 +1131,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         else {
             return false;
         };
-        if infer_vars.is_some() {
+        if infer_vars.is_some()
+            && let merapi_types::MethodCheckDetail::Functional { message, .. } = detail
+            && message.starts_with(crate::mref::UNRESOLVED_MARK)
+        {
             return false;
         }
-        let vars: &[Type] = &[];
+        let vars = infer_vars.as_deref().unwrap_or_default();
         if detail
             .direct_types()
             .iter()
@@ -1278,43 +1281,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             {
                 let at = self.span_of(body.syntax());
                 self.error(messages::LAMBDA_BODY_NEITHER_VALUE_NOR_VOID, at, &[]);
-            }
-        }
-    }
-
-    #[cold]
-    fn recover_selected_lambdas(
-        &mut self,
-        base: &Cand,
-        site: &Type,
-        cargs: &CallArgs<'c>,
-        targs: Option<&[Type]>,
-        phase: Phase,
-    ) {
-        let (Some(mt), Some(m)) = (self.types().mt, base.method) else {
-            return;
-        };
-        let lambda = |node: &Option<ast::Expr>| {
-            let node = node.as_ref().map(crate::lambda::strip_parens);
-            matches!(node, Some(ast::Expr::LambdaExpr(_)))
-        };
-        if self.syms().ecj || self.speculative || !cargs.poly.iter().any(lambda) {
-            return;
-        }
-        let known = |(i, t): (usize, &ArgType<'c>)| match cargs.poly.get(i).is_some_and(lambda) {
-            true => ArgType::Standalone(Type::Error),
-            false => t.clone(),
-        };
-        let types: Vec<ArgType<'c>> = cargs.types.iter().enumerate().map(known).collect();
-        let found = mt.check_method(site, m, &types, targs, phase, Target::None);
-        let formals: Vec<Type> = match found {
-            Ok(Instantiation::Done(i)) => i.method_type.params.to_vec(),
-            _ => self.recovery_formals(base, types.len()),
-        };
-        for (i, node) in cargs.poly.iter().enumerate() {
-            if let Some(node) = node {
-                let formal = formals.get(i).cloned().unwrap_or(Type::Error);
-                self.recover_lambda_argument(node, &formal);
             }
         }
     }
@@ -1568,11 +1534,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             c.thrown = self.inherited_thrown(base, &c.thrown);
         }
-        if matches!(out, Outcome::Failed) {
-            self.argument_errors_last(cargs.list.as_ref(), mark);
-        }
         if cfg!(debug_assertions) && matches!(out, Outcome::Failed) {
             self.assert_failure_reported(mark, site_ty, cands, cargs, targs, name);
+        }
+        if matches!(out, Outcome::Failed) {
+            self.argument_errors_last(cargs.list.as_ref(), mark);
         }
         out
     }
@@ -2177,9 +2143,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.finish_failed_call(Some(base), true, cargs);
                             return Outcome::Failed;
                         }
-                        if diamond.is_none() {
-                            self.recover_selected_lambdas(base, site, cargs, targs, res.phase);
-                        }
                         self.report_selected_error(
                             base,
                             e,
@@ -2469,7 +2432,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if nested_vars.is_none()
             && !inferred
             && match e {
-                MethodCheckError::ArgMismatch { .. } => true,
+                MethodCheckError::ArgMismatch { .. } => !self.cx.sources.options.compact_diags,
                 MethodCheckError::VarargsMismatch {
                     infer_vars: None, ..
                 } => !self.syms().ecj,

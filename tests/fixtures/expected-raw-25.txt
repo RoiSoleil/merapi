@@ -291,6 +291,7 @@ basic/mref-capture-stable
 basic/mref-constant-receiver
 basic/mref-exact-loose-params
 basic/mref-exact-static-form
+basic/mref-exact-wildcard-return
 basic/mref-generic-return-capture
 basic/mref-generic-wildcard-param
 basic/mref-get-class-receiver
@@ -1024,6 +1025,8 @@ errors/improperly-formed-deep-param-missing
 errors/improperly-formed-types
 errors/inaccessible-candidates
 errors/inaccessible-inherited-field
+errors/inaccessible-receiver
+errors/inaccessible-receiver-bounds
 errors/inaccessible-receiver-members
 errors/inaccessible-varargs-element-type
 errors/incompatible-types
@@ -1115,6 +1118,7 @@ errors/merged-generic-thrown-types
 errors/method-reference-clash-search
 errors/method-reference-qualifier-checks
 errors/method-type-var-bound-cycle
+errors/methodref-errors
 errors/min-context-op
 errors/min-context-op-bounded
 errors/min-context-op-extends

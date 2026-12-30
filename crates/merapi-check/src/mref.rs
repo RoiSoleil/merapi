@@ -5118,7 +5118,7 @@ enum BadRef {
 }
 
 const NO_PARAMETER_MATCH: &str = "incompatible parameter types in method reference";
-const UNRESOLVED_MARK: char = '\u{4}';
+pub(crate) const UNRESOLVED_MARK: char = '\u{4}';
 
 pub(crate) struct UnresolvedMref {
     qual: Qual,
@@ -5289,9 +5289,6 @@ impl MethodRefArg<'_, '_> {
             is_static
         };
         if !ctor && (n == k || unbound) && bad_kind {
-            if !types.ecj {
-                return Err(self.unresolved(cx, desc));
-            }
             let sig = format!(
                 "{}({})",
                 info.name,
