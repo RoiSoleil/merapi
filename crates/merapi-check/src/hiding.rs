@@ -600,6 +600,18 @@ fn analyse_local(
         };
     }
     let segs = segments(sources, file_index, node);
+    if let Some(c) = enclosing_local_type(sources, file_index, node, name) {
+        if defined_in_type(&segs, 0, c) {
+            return LocalInfo {
+                kind: LocalKind::Enclosing,
+                enclosing: true,
+            };
+        }
+        return LocalInfo {
+            kind: LocalKind::HidingType(c),
+            enclosing: false,
+        };
+    }
     match resolve_from(sources, model, &segs, 0, file_index, name, sym) {
         Visible::None | Visible::Invalid => none,
         Visible::ClassParam(class, simple) => LocalInfo {
@@ -643,6 +655,50 @@ fn analyse_local(
             }
         }
     }
+}
+
+fn enclosing_local_type(
+    sources: &Sources,
+    file_index: usize,
+    node: &SyntaxNode,
+    name: &str,
+) -> Option<ClassId> {
+    let begin = node.text_range().start();
+    let node_range = node.text_range();
+    let mut found: Option<(u32, TextSize, ClassId)> = None;
+    for (index, info) in sources.classes().iter().enumerate() {
+        if info.kind != NestKind::Local
+            || info.file != file_index
+            || info.simple_name.as_str() != name
+        {
+            continue;
+        }
+        let Some(decl) = sources.class_node(index) else {
+            continue;
+        };
+        let start = decl.text_range().start();
+        if start >= begin || decl.text_range() == node_range {
+            continue;
+        }
+        let Some(scope) = decl
+            .ancestors()
+            .skip(1)
+            .find(|n| matches!(n.kind(), SyntaxKind::BLOCK | SyntaxKind::SWITCH_GROUP))
+        else {
+            continue;
+        };
+        let range = scope.text_range();
+        if !range.contains_range(node_range) {
+            continue;
+        }
+        let len = u32::from(range.end() - range.start());
+        if found.is_none_or(|(best_len, best_start, _)| {
+            len < best_len || len == best_len && start > best_start
+        }) {
+            found = Some((len, start, info.id));
+        }
+    }
+    found.map(|(_, _, id)| id)
 }
 
 fn method_desc(

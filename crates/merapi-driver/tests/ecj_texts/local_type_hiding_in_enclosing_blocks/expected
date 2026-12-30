@@ -1,0 +1,58 @@
+true
+----------
+1. WARNING in X.java (at line 5)
+	private void foo() {
+	             ^^^^^
+The method foo() from the type X is never used locally
+----------
+2. WARNING in X.java (at line 6)
+	class Y {}
+	      ^
+The type Y is never used locally
+----------
+3. WARNING in X.java (at line 7)
+	X x = new X() {
+	  ^
+The value of the local variable x is not used
+----------
+4. WARNING in X.java (at line 8)
+	private void foo() {
+	             ^^^^^
+The method foo() from the type new X(){} is never used locally
+----------
+5. WARNING in X.java (at line 9)
+	class Y {};
+	      ^
+The type Y is hiding the type Y
+----------
+6. WARNING in X.java (at line 9)
+	class Y {};
+	      ^
+The type Y is never used locally
+----------
+7. WARNING in X.java (at line 12)
+	I i = () -> {
+	  ^
+The value of the local variable i is not used
+----------
+8. WARNING in X.java (at line 13)
+	class LX {
+	      ^^
+The type LX is never used locally
+----------
+9. WARNING in X.java (at line 14)
+	void foo() {
+	     ^^^^^
+The method foo() from the type LX is never used locally
+----------
+10. WARNING in X.java (at line 15)
+	class Y {};
+	      ^
+The type Y is hiding the type Y
+----------
+11. WARNING in X.java (at line 15)
+	class Y {};
+	      ^
+The type Y is never used locally
+----------
+11 problems (11 warnings)
