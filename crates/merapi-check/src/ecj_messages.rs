@@ -1167,7 +1167,6 @@ pub const RECORD_ILLEGAL_VARARG: MessageKey = ecj(
     "W5305",
     "The variable argument type {0} of the record {1} must be the last parameter",
 );
-pub const VOID_EXPRESSION: MessageKey = ecj("W5306", "This expression yields no value");
 pub const RECORD_PATTERN_DIMENSIONS: MessageKey =
     ecj("W5307", "A record pattern may not specify dimensions");
 pub const MIXED_CASE_KINDS: MessageKey = ecj(
