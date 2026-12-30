@@ -1465,6 +1465,15 @@ impl Best {
     }
 }
 
+fn array_leaf(t: &Type) -> (&Type, usize) {
+    let (mut t, mut dimensions) = (t, 0);
+    while let Type::Array(e) = t {
+        t = e;
+        dimensions += 1;
+    }
+    (t, dimensions)
+}
+
 impl Types<'_> {
     fn call_sig(&self, site: &Type, m: MethodId) -> Option<CallSig<'_>> {
         let info = self.model.method(m)?;
@@ -2870,6 +2879,24 @@ impl Types<'_> {
                 return self.reference_to_target_constraint(v, pt, ri, ic, cache);
             }
             return Ok(pt.clone());
+        }
+        if self.ecj
+            && let (Type::Array(_), Type::Array(_)) = (&*qtype, pt)
+            && let (Type::Infer(v), dimensions) = array_leaf(qtype)
+            && ic.owns(*v)
+            && self.needs_eager_instantiation(*v, array_leaf(pt).0, ic)
+        {
+            let mut warn = Warner::new();
+            ic.solve_vars(self, &[*v], &mut warn)?;
+            let mut inst = self.capture(&ic.as_inst_type(self, array_leaf(qtype).0));
+            for _ in 0..dimensions {
+                inst = Type::array(inst);
+            }
+            let fits = self.is_convertible_in(&inst, pt, &mut Warner::new(), ri.outer());
+            return Ok(match fits {
+                true => self.object_type(),
+                false => pt.clone(),
+            });
         }
         if ri.outer().iter().any(|o| o.free(pt)) {
             *qtype = self.cached_capture(cache, from);
