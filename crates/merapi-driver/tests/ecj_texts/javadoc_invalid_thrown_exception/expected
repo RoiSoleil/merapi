@@ -1,0 +1,23 @@
+false
+----------
+1. WARNING in A.java (at line 1)
+	public class A {
+	             ^
+Javadoc: Missing comment for public declaration
+----------
+2. WARNING in A.java (at line 6)
+	IllegalAccessException,
+	^^^^^^^^^^^^^^^^^^^^^^
+Javadoc: Missing tag for declared exception IllegalAccessException
+----------
+3. ERROR in A.java (at line 7)
+	InvalidException,
+	^^^^^^^^^^^^^^^^
+InvalidException cannot be resolved to a type
+----------
+4. ERROR in A.java (at line 8)
+	String,
+	^^^^^^
+No exception of type String can be thrown; an exception type must be a subclass of Throwable
+----------
+4 problems (2 errors, 2 warnings)

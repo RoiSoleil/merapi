@@ -396,12 +396,32 @@ impl Analysis<'_> {
             }
             let clause = decl.children().find_map(ast::ThrowsClause::cast);
             let nodes: Vec<ast::Type> = clause.map(|c| c.types().collect()).unwrap_or_default();
-            for (node, ty) in nodes.iter().zip(&m.throws) {
+            let mut thrown = m.throws.iter().peekable();
+            for node in &nodes {
+                let written = node.syntax().text().to_string();
+                let simple = written
+                    .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                    .rfind(|s| !s.is_empty());
+                let matches = thrown.peek().is_some_and(|ty| {
+                    let shown = crate::unused::Short(model).short_type(ty);
+                    let name = shown.rsplit('.').next().unwrap_or_default();
+                    simple.is_some_and(|s| s.starts_with(name))
+                });
+                let ty = if matches {
+                    match thrown.next() {
+                        Some(ty) => ty,
+                        None => continue,
+                    }
+                } else {
+                    continue;
+                };
                 let variable = matches!(ty, Type::TypeVar(_));
                 let shown = crate::unused::Short(model).short_type(ty);
                 let name = shown.rsplit('.').next().unwrap_or_default().to_string();
                 let named = |t: &TypeName| t.names.last().is_some_and(|n| n.text == name);
                 if matches!(ty, Type::Error)
+                    || matches!(ty, Type::Class(c)
+                        if !self.types.is_subclass(c.class, self.types.syms.throwable))
                     || variable && !doc.throws.is_empty()
                     || doc.throws.iter().any(named)
                 {
