@@ -572,7 +572,7 @@ pub const NULL_ANNOTATION_AT_QUALIFYING_TYPE: MessageKey = ecj(
     "The nullness annotation '{0}' is not applicable at this location, it must be placed directly before the nested type name.",
 );
 pub const UNSAFE_NULLNESS_CAST: MessageKey =
-    ecj("W4700", "Null type safety: Unchecked cast from {0} to {1}");
+    ecj("W4702", "Null type safety: Unchecked cast from {0} to {1}");
 pub const NONNULL_ARRAY_CONTENT_NOT_INITIALIZED: MessageKey = ecj(
     "W4701",
     "This array dimension with declared element type {0} will be initialized with 'null' entries",

@@ -393,6 +393,13 @@ impl Checker<'_, '_> {
         if !self.n.type_use || node.children().any(|c| c.kind() == ARRAY_INITIALIZER) {
             return;
         }
+        let has_dim_annotation = node
+            .children()
+            .filter(|c| matches!(c.kind(), DIM_EXPR | DIMS))
+            .any(|c| c.descendants().any(|d| d.kind() == ANNOTATION));
+        if !has_dim_annotation {
+            return;
+        }
         let Some(facts) = self.facts else {
             return;
         };
@@ -449,11 +456,10 @@ impl Checker<'_, '_> {
                     }
                 }
                 rowan::NodeOrToken::Token(t) if t.kind() == L_BRACK => {
-                    if !group.is_empty() && self.check_conflict(&group, true) {
-                        group.clear();
-                    } else {
-                        group.clear();
+                    if !group.is_empty() {
+                        self.check_conflict(&group, true);
                     }
+                    group.clear();
                 }
                 _ => {}
             }
@@ -877,7 +883,25 @@ impl Checker<'_, '_> {
         };
         let warn = node.kind() == ANNOTATION_TYPE_DECL;
         for (a, _, c) in self.null_annotations(&m) {
+            if !self.allows_type_declaration(c) {
+                continue;
+            }
             self.unsupported_annotation(&a, c, em::NULL_ANNOTATION_UNSUPPORTED_LOCATION, warn);
+        }
+    }
+
+    fn allows_type_declaration(&self, c: ClassId) -> bool {
+        match self
+            .n
+            .model
+            .complete(c)
+            .ok()
+            .and_then(|i| i.annotation_meta.targets.clone())
+        {
+            None => true,
+            Some(t) => t
+                .iter()
+                .any(|s| matches!(s.as_str(), "TYPE" | "TYPE_USE" | "ANNOTATION_TYPE")),
         }
     }
 

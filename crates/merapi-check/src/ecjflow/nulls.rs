@@ -192,13 +192,13 @@ fn set_tag(nt: &mut NType, tag: u8, anno: Option<ClassId>) {
     if new == 0 || !nt.is_reference() {
         return;
     }
+    if nt.tag & IMPLICIT != 0 || matches!(nt.kind, NKind::Var(_)) && nt.anno.is_none() {
+        nt.tag &= !(MASK | IMPLICIT);
+    }
     let existing = nt.tag & MASK;
     if existing == MASK || (existing != 0 && existing != new) {
         nt.tag &= !(MASK | IMPLICIT);
         return;
-    }
-    if nt.tag & IMPLICIT != 0 || matches!(nt.kind, NKind::Var(_)) && nt.anno.is_none() {
-        nt.tag &= !(MASK | IMPLICIT);
     }
     nt.tag |= new;
     if nt.anno.is_none() {
