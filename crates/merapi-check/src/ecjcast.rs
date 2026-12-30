@@ -1788,7 +1788,10 @@ impl Attr<'_, '_> {
         if let Some(m) = types.as_super(cast, e.class) {
             return self.ecj_unsafe_cast_ok(cast, expr, &m, true);
         }
-        false
+        let open = |a: ClassId, b: ClassId| types.is_interface(a) && !types.is_final(b);
+        types.is_raw(cast)
+            && (open(c.class, e.class) || open(e.class, c.class))
+            && !self.ecj_disjoint(cast, expr, 0)
     }
 
     pub(crate) fn ecj_unsafe_from_variable(&self, expr: &Type, cast: &Type) -> bool {

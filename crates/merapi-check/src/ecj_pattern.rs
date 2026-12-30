@@ -368,7 +368,7 @@ impl Attr<'_, '_> {
         })
     }
 
-    fn ecj_disjoint(&self, a: &Type, b: &Type, depth: u32) -> bool {
+    pub(crate) fn ecj_disjoint(&self, a: &Type, b: &Type, depth: u32) -> bool {
         let (Some(x), Some(y)) = (a.class_id(), b.class_id()) else {
             return false;
         };

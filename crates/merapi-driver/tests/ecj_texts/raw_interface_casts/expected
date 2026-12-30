@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in A.java (at line 9)
+	Object n(F<Integer> f) { return (T) f; }
+	                                ^^^^^
+Cannot cast from A.F<Integer> to A.T
+----------
+1 problem (1 error)
