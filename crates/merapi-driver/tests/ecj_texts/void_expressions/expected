@@ -1,0 +1,88 @@
+false
+----------
+1. ERROR in A.java (at line 5)
+	a(v()); c(1, v()); d("", v()); e(v()); new A(v()); System.out.println(v());
+	^
+The method a(Object) in the type A is not applicable for the arguments (void)
+----------
+2. ERROR in A.java (at line 5)
+	a(v()); c(1, v()); d("", v()); e(v()); new A(v()); System.out.println(v());
+	        ^
+The method c(Object...) in the type A is not applicable for the arguments (int, void)
+----------
+3. ERROR in A.java (at line 5)
+	a(v()); c(1, v()); d("", v()); e(v()); new A(v()); System.out.println(v());
+	                   ^
+The method d(String, int) in the type A is not applicable for the arguments (String, void)
+----------
+4. ERROR in A.java (at line 5)
+	a(v()); c(1, v()); d("", v()); e(v()); new A(v()); System.out.println(v());
+	                               ^
+The method e(T) in the type A is not applicable for the arguments (void)
+----------
+5. ERROR in A.java (at line 5)
+	a(v()); c(1, v()); d("", v()); e(v()); new A(v()); System.out.println(v());
+	                                       ^^^^^^^^^^
+The constructor A(void) is undefined
+----------
+6. ERROR in A.java (at line 5)
+	a(v()); c(1, v()); d("", v()); e(v()); new A(v()); System.out.println(v());
+	                                                              ^^^^^^^
+The method println(boolean) in the type PrintStream is not applicable for the arguments (void)
+----------
+7. ERROR in A.java (at line 6)
+	assert v(); assert true : v(); synchronized (v()) {} if (v()) {} Object o = v(); o = (Object) v();
+	       ^^^
+Type mismatch: cannot convert from void to boolean
+----------
+8. ERROR in A.java (at line 6)
+	assert v(); assert true : v(); synchronized (v()) {} if (v()) {} Object o = v(); o = (Object) v();
+	                          ^^^
+This expression yields no value
+----------
+9. ERROR in A.java (at line 6)
+	assert v(); assert true : v(); synchronized (v()) {} if (v()) {} Object o = v(); o = (Object) v();
+	                                             ^^^
+This expression yields no value
+----------
+10. ERROR in A.java (at line 6)
+	assert v(); assert true : v(); synchronized (v()) {} if (v()) {} Object o = v(); o = (Object) v();
+	                                                         ^^^
+Type mismatch: cannot convert from void to boolean
+----------
+11. ERROR in A.java (at line 6)
+	assert v(); assert true : v(); synchronized (v()) {} if (v()) {} Object o = v(); o = (Object) v();
+	                                                                            ^^^
+Type mismatch: cannot convert from void to Object
+----------
+12. ERROR in A.java (at line 6)
+	assert v(); assert true : v(); synchronized (v()) {} if (v()) {} Object o = v(); o = (Object) v();
+	                                                                                     ^^^^^^^^^^^^
+Cannot cast from void to Object
+----------
+13. ERROR in A.java (at line 7)
+	for (Object q : v()) {} switch (v()) {} while (v()) {} int[] i = {1}; i[v()] = 1;
+	                ^^^
+Can only iterate over an array or an instance of java.lang.Iterable
+----------
+14. ERROR in A.java (at line 7)
+	for (Object q : v()) {} switch (v()) {} while (v()) {} int[] i = {1}; i[v()] = 1;
+	                                ^^^
+This expression yields no value
+----------
+15. ERROR in A.java (at line 7)
+	for (Object q : v()) {} switch (v()) {} while (v()) {} int[] i = {1}; i[v()] = 1;
+	                                               ^^^
+Type mismatch: cannot convert from void to boolean
+----------
+16. ERROR in A.java (at line 7)
+	for (Object q : v()) {} switch (v()) {} while (v()) {} int[] i = {1}; i[v()] = 1;
+	                                                                        ^^^
+Type mismatch: cannot convert from void to int
+----------
+17. ERROR in A.java (at line 8)
+	throw v();
+	      ^^^
+No exception of type void can be thrown; an exception type must be a subclass of Throwable
+----------
+17 problems (17 errors)

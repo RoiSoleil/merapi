@@ -408,10 +408,67 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub fn value(&mut self, e: &ast::Expr) -> Expr {
         let v = self.expr(e);
         if matches!(v.ty, Type::Void) {
+            if self.syms().ecj {
+                return match self.ecj_misused_void(e) {
+                    true => Expr::error(v.pos),
+                    false => v,
+                };
+            }
             self.misused_void(e);
             return Expr::error(v.pos);
         }
         v
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn ecj_misused_void(&mut self, e: &ast::Expr) -> bool {
+        let span = |node: &SyntaxNode| Span::new(self.cx.file, crate::unused::trimmed_range(node));
+        let own = span(e.syntax());
+        let mut child = e.syntax().clone();
+        let mut parent = child.parent();
+        while let Some(p) = parent.as_ref().filter(|p| p.kind() == PAREN_EXPR) {
+            child = p.clone();
+            parent = child.parent();
+        }
+        let void = self.display(&Type::Void);
+        let Some(parent) = parent else {
+            self.error(messages::VOID_NOT_ALLOWED, own, &[]);
+            return true;
+        };
+        let whole = span(&parent);
+        let first = parent.children().next().as_ref() == Some(&child);
+        let int = PrimitiveType::Int.keyword().to_string();
+        let boolean = PrimitiveType::Boolean.keyword().to_string();
+        match parent.kind() {
+            ARG_LIST => return false,
+            IF_STMT | WHILE_STMT | DO_STMT | FOR_STMT => {
+                self.error(messages::INCOMPATIBLE_TYPES, own, &[void, boolean]);
+            }
+            ASSERT_STMT | CONDITIONAL_EXPR if first => {
+                self.error(messages::INCOMPATIBLE_TYPES, own, &[void, boolean]);
+            }
+            ASSERT_STMT | SYNCHRONIZED_STMT | SWITCH_STMT | SWITCH_EXPR => {
+                self.error(crate::ecj_messages::VOID_EXPRESSION, own, &[]);
+            }
+            ARRAY_ACCESS if !first => {
+                self.error(messages::INCOMPATIBLE_TYPES, own, &[void, int]);
+            }
+            CAST_EXPR => {
+                let ty = ast::CastExpr::cast(parent.clone()).and_then(|c| c.ty());
+                let ty = ty.map(|t| self.scope.resolve_type(&t, &mut Vec::new()));
+                if let Some(ty) = ty.filter(|t| !matches!(t, Type::Error)) {
+                    let args = [void, self.display(&ty)];
+                    self.error(messages::INCONVERTIBLE_CAST, whole, &args);
+                }
+            }
+            THROW_STMT => self.error(messages::CANNOT_THROW_TYPE, own, &[void]),
+            FOREACH_STMT => self.error(messages::FOREACH_NOT_APPLICABLE, own, &[]),
+            RETURN_STMT => self.error(crate::ecj_messages::VOID_RESULT, whole, &[]),
+            LAMBDA_EXPR => self.error(crate::ecj_messages::VOID_RESULT, own, &[]),
+            _ => self.error(messages::VOID_NOT_ALLOWED, own, &[]),
+        }
+        true
     }
 
     #[cold]
