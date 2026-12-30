@@ -1156,6 +1156,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let at = match (detail, detail.position(), arg) {
             _ if matches!(cause, merapi_types::MethodCheckDetail::Inference(_)) => at,
+            (_, Some(pos), Some(i))
+                if matches!(cause, merapi_types::MethodCheckDetail::Functional { .. })
+                    && cargs
+                        .poly
+                        .get(*i)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|node| {
+                            matches!(strip(node), ast::Expr::ConditionalExpr(c)
+                            if [c.then_expr(), c.else_expr()].into_iter().flatten().any(|b| {
+                                let b = strip(&b);
+                                matches!(b, ast::Expr::LambdaExpr(_))
+                                    && u32::from(crate::attr::start(b.syntax())) == pos
+                            }))
+                        }) =>
+            {
+                at
+            }
             (merapi_types::MethodCheckDetail::Functional { symbols: true, .. }, Some(pos), _)
                 if cargs.poly.iter().flatten().any(|a| {
                     matches!(strip(a), ast::Expr::LambdaExpr(l)

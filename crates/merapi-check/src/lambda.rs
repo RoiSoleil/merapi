@@ -177,7 +177,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         if switch {
             return "compiler.misc.type.none".to_string();
         }
-        merapi_diag::raw_position(u32::from(crate::attr::pref(node.syntax())))
+        let parents = node.syntax().ancestors().skip(1);
+        let pos = match parents.take_while(|n| n.kind() == PAREN_EXPR).last() {
+            Some(outer) => start(&outer),
+            None => crate::attr::pref(node.syntax()),
+        };
+        merapi_diag::raw_position(u32::from(pos))
     }
 
     pub(crate) fn fork(&self) -> Attr<'a, 'c> {

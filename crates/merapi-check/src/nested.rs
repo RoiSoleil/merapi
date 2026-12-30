@@ -1701,13 +1701,17 @@ impl<'a> Attr<'a, '_> {
         }
     }
 
+    fn written_supertype(&self, ct: &ast::ClassType) -> Span {
+        match self.syms().ecj {
+            true => self.span_of(ct.syntax()),
+            false => self.span_at(crate::lints::type_name_pos(ct.syntax()), ct.syntax()),
+        }
+    }
+
     fn final_supertype(&mut self, class: ClassId, ct: &ast::ClassType) {
         let shown = self.types().class_symbol(class);
-        self.error(
-            messages::CANT_INHERIT_FINAL,
-            self.span_of(ct.syntax()),
-            &[shown, String::new()],
-        );
+        let at = self.written_supertype(ct);
+        self.error(messages::CANT_INHERIT_FINAL, at, &[shown, String::new()]);
     }
 
     fn anonymous_new_inner(
@@ -1988,7 +1992,7 @@ impl<'a> Attr<'a, '_> {
             self.error(messages::ENUM_CANT_BE_INSTANTIATED, at, &[]);
             if !static_qualified && sup_info.flags.contains(Flags::FINAL) {
                 let shown = self.display(&created);
-                let at = self.span_of(ct.syntax());
+                let at = self.written_supertype(&ct);
                 self.error(messages::CANT_INHERIT_FINAL, at, &[shown, String::new()]);
             }
             let at = self.span_of(body.syntax());

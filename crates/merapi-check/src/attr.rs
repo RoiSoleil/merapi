@@ -1047,6 +1047,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         if poly {
             self.expected = Some(boolean);
         }
+        let functional = matches!(inner, ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_));
+        if functional && !ecj {
+            return self.expr_to(e, &Type::Primitive(PrimitiveType::Boolean));
+        }
         let value = self.value(e);
         self.expected = None;
         if ecj {

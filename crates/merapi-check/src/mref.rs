@@ -4947,7 +4947,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             exact,
             array_ctor,
             display: if self.types().syms.raw {
-                merapi_diag::raw_position(u32::from(crate::attr::pref(m.syntax())))
+                self.deferred_display(&ast::Expr::MethodRef(m.clone()))
             } else {
                 crate::lambda::simple_string(
                     m.syntax()
