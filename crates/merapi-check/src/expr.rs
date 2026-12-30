@@ -6926,6 +6926,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             propagated: false,
             unsolved_params: 0,
             equivalents: false,
+            inherited: false,
             method: Some(method),
             via: None,
             inaccessible: false,

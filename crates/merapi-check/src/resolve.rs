@@ -139,6 +139,7 @@ pub struct Cand {
     pub propagated: bool,
     pub unsolved_params: u64,
     pub equivalents: bool,
+    pub inherited: bool,
     pub method: Option<MethodId>,
     pub via: Option<ClassId>,
     pub inaccessible: bool,
@@ -2725,6 +2726,7 @@ impl Attr<'_, '_> {
                 propagated: false,
                 unsolved_params: 0,
                 equivalents: false,
+                inherited: false,
                 method: None,
                 via: None,
                 inaccessible: false,
@@ -2929,6 +2931,7 @@ impl Attr<'_, '_> {
             propagated: false,
             unsolved_params: 0,
             equivalents: false,
+            inherited: false,
             method: None,
             via: None,
             inaccessible: false,
@@ -3195,7 +3198,7 @@ impl Attr<'_, '_> {
         };
         let mut overriders: Vec<(usize, MethodId)> = Vec::new();
         let mut merges: Vec<(usize, Vec<MethodId>)> = Vec::new();
-        let mut equivalents: Vec<usize> = Vec::new();
+        let mut equivalents: Vec<(usize, bool)> = Vec::new();
         let lookup = (!site_iface && first_iface < ids.len())
             .then(|| self.interface_lookup(site))
             .flatten();
@@ -3432,8 +3435,9 @@ impl Attr<'_, '_> {
                         continue;
                     }
                 }
-                if id.class != out[i].owner && info.descriptor != out[i].descriptor {
-                    equivalents.push(i);
+                if id.class != out[i].owner {
+                    let differs = info.descriptor != out[i].descriptor;
+                    equivalents.push((i, differs));
                 }
                 if both_abstract {
                     match merges.iter_mut().find(|(at, _)| *at == i) {
@@ -3547,8 +3551,9 @@ impl Attr<'_, '_> {
             let over: Vec<MethodId> = over.map(|(_, id)| *id).collect();
             self.merge_abstract_candidates(site_ty, targs, i, &list, &over, &mut out);
         }
-        for i in equivalents {
-            out[i].equivalents = true;
+        for (i, differs) in equivalents {
+            out[i].equivalents |= differs;
+            out[i].inherited = true;
         }
         self.merge_intersection_thrown(site_ty, site, name, &mut out);
         let hidden = hidden_flags.map(|flags| HiddenCands {

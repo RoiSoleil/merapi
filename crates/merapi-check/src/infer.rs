@@ -116,6 +116,7 @@ fn selected_cand(
         propagated: false,
         unsolved_params: 0,
         equivalents: base.equivalents,
+        inherited: base.inherited,
         method: base.method,
         via: base.via,
         inaccessible: base.inaccessible,

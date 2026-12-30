@@ -1560,7 +1560,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !self.syms().ecj
             && let Selection::Found(m) = res.selection
             && let Some(cand) = cands.iter().find(|c| c.method == Some(m))
-            && (cand.equivalents || cands.len() > 1)
+            && (cand.inherited || cands.len() > 1)
             && let Some(choice) = self.inherited_choice(site, class, cand)
         {
             res.selection = Selection::Found(choice);
@@ -3443,6 +3443,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             propagated: false,
             unsolved_params: 0,
             equivalents: false,
+            inherited: false,
             method: Some(method),
             via: None,
             inaccessible: false,
