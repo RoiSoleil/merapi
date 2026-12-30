@@ -2343,26 +2343,51 @@ impl<'a, 'c> Attr<'a, 'c> {
                     {
                         let checked =
                             mt.check_method(site, m, &cargs.types, targs, res.phase, Target::None);
-                        let Err(e) = checked else {
-                            self.finish_failed_call(Some(&base), true, cargs);
-                            self.javac_recover_mrefs(cargs);
-                            return Outcome::Failed;
-                        };
-                        self.report_selected_error(
-                            &base,
-                            e,
-                            phase_number(res.phase),
-                            cargs,
-                            diamond,
-                            name,
-                            site_class,
-                            call_at,
-                            diamond_at,
-                            ecj_decl_name,
-                            false,
-                            base.infer,
-                        );
-                        return Outcome::Failed;
+                        match checked {
+                            Ok(Instantiation::Done(i)) => {
+                                let phase = phase_number(res.phase);
+                                let Instantiated {
+                                    method_type,
+                                    unchecked,
+                                    poly_args,
+                                    nested,
+                                    ..
+                                } = *i;
+                                let cand =
+                                    cand_from_owned_method_type(&base, method_type, unchecked);
+                                self.reattribute_poly(
+                                    &cand,
+                                    phase,
+                                    cargs,
+                                    &poly_args,
+                                    nested.as_deref().unwrap_or(&[]),
+                                    false,
+                                );
+                                return Outcome::Selected(cand, phase);
+                            }
+                            Ok(Instantiation::Partial(_)) => {
+                                self.finish_failed_call(Some(&base), true, cargs);
+                                self.javac_recover_mrefs(cargs);
+                                return Outcome::Failed;
+                            }
+                            Err(e) => {
+                                self.report_selected_error(
+                                    &base,
+                                    e,
+                                    phase_number(res.phase),
+                                    cargs,
+                                    diamond,
+                                    name,
+                                    site_class,
+                                    call_at,
+                                    diamond_at,
+                                    ecj_decl_name,
+                                    false,
+                                    base.infer,
+                                );
+                                return Outcome::Failed;
+                            }
+                        }
                     }
                 }
                 self.finish_failed_call(None, false, cargs);
