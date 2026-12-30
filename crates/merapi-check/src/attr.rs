@@ -3085,7 +3085,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let capturing = match ast::Expr::cast(node.clone()) {
             Some(e) => matches!(
                 crate::lambda::strip_parens(&e),
-                ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) | ast::Expr::MethodCall(_)
+                ast::Expr::NameExpr(_)
+                    | ast::Expr::FieldAccess(_)
+                    | ast::Expr::MethodCall(_)
+                    | ast::Expr::CastExpr(_)
+                    | ast::Expr::ConditionalExpr(_)
+                    | ast::Expr::ArrayAccess(_)
             ),
             None => false,
         };
