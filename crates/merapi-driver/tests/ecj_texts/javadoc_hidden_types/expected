@@ -1,0 +1,87 @@
+true
+----------
+1. WARNING in Base.java (at line 2)
+	public abstract class Base {
+	                      ^^^^
+Javadoc: Missing comment for public declaration
+----------
+2. WARNING in Base.java (at line 3)
+	private class Inherited {
+	              ^^^^^^^^^
+The type Base.Inherited is never used locally
+----------
+----------
+3. WARNING in Derived.java (at line 2)
+	public class Derived extends Base {
+	             ^^^^^^^
+Javadoc: Missing comment for public declaration
+----------
+4. WARNING in Derived.java (at line 3)
+	private class Own {
+	              ^^^
+The type Derived.Own is never used locally
+----------
+----------
+5. WARNING in Unused.java (at line 2)
+	import q.*;
+	       ^
+The import q is never used
+----------
+6. WARNING in Unused.java (at line 3)
+	public class Unused {
+	             ^^^^^^
+Javadoc: Missing comment for public declaration
+----------
+7. WARNING in Unused.java (at line 5)
+	* @see Hidden
+	       ^^^^^^
+Javadoc: The type Hidden is not visible
+----------
+----------
+8. WARNING in Use.java (at line 3)
+	public class Use {
+	             ^^^
+Javadoc: Missing comment for public declaration
+----------
+9. WARNING in Use.java (at line 5)
+	* @see Hidden
+	       ^^^^^^
+Javadoc: The type Hidden is not visible
+----------
+10. WARNING in Use.java (at line 6)
+	* @see q.Hidden
+	       ^^^^^^^^
+Javadoc: The type q.Hidden is not visible
+----------
+11. WARNING in Use.java (at line 7)
+	* @see p.Derived.Own
+	       ^^^^^^^^^^^^^
+Javadoc: The type p.Derived.Own is not visible
+----------
+12. WARNING in Use.java (at line 8)
+	* @see p.Derived.Inherited
+	       ^^^^^^^^^^^^^^^^^^^
+Javadoc: The type p.Derived.Inherited is not visible
+----------
+13. WARNING in Use.java (at line 9)
+	* @see Visible.Inner
+	       ^^^^^^^^^^^^^
+Javadoc: The type Visible.Inner is not visible
+----------
+----------
+14. WARNING in Visible.java (at line 2)
+	public class Visible {
+	             ^^^^^^^
+Javadoc: Missing comment for public declaration
+----------
+15. WARNING in Visible.java (at line 3)
+	public void m() {
+	            ^^^
+Javadoc: Missing comment for public declaration
+----------
+16. WARNING in Visible.java (at line 5)
+	private class Inner {
+	              ^^^^^
+The type Visible.Inner is never used locally
+----------
+16 problems (16 warnings)

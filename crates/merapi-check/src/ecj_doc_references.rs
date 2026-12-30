@@ -530,10 +530,107 @@ impl Attr<'_, '_> {
             break;
         }
         match self.cx.scope.lookup_type_in_scope(name, &cx.node) {
-            Lookup::Found(class) => Found::Class(class),
+            Lookup::Found(class) => {
+                self.doc_member_import(class);
+                Found::Class(class)
+            }
             Lookup::TypeVar(v, _) => Found::Variable(Type::TypeVar(v)),
-            _ => Found::Missing,
+            _ => self
+                .doc_hidden_lookup(cx, name)
+                .map_or(Found::Missing, Found::Class),
         }
+    }
+
+    fn doc_member_import(&self, class: ClassId) {
+        let model = self.model();
+        let Ok(info) = model.complete(class) else {
+            return;
+        };
+        if !matches!(info.nesting, merapi_model::Nesting::Member { .. }) {
+            return;
+        }
+        let (package, types, top) = self.doc_compound(class);
+        if self.outermost(top) == self.outermost(self.cx.class) {
+            return;
+        }
+        let full: Vec<&str> = package.iter().chain(&types).map(String::as_str).collect();
+        let file_index = self.cx.scope.file_index;
+        let file = self.cx.sources.files[file_index].file;
+        for import in self.cx.sources.root(file_index).imports() {
+            if import.is_static() {
+                continue;
+            }
+            let Some(name) = import.name() else {
+                continue;
+            };
+            let texts: Vec<String> = name
+                .segments()
+                .map(|t| ast::token_name(&t).to_string())
+                .collect();
+            let written: Vec<&str> = texts.iter().map(String::as_str).collect();
+            let matched = if import.is_on_demand() {
+                written.len() + 1 == full.len() && full[..written.len()] == written[..]
+            } else {
+                written == full
+            };
+            if !matched {
+                continue;
+            }
+            let key = if import.is_on_demand() {
+                crate::unused::ImportUse::OnDemand(merapi_span::Symbol::intern(&texts.join("/")))
+            } else {
+                crate::unused::ImportUse::Single(merapi_span::Symbol::intern(
+                    written.last().copied().unwrap_or(""),
+                ))
+            };
+            self.cx.sources.record_use(
+                crate::unused::Used::Import(file, key),
+                file,
+                TextSize::from(0),
+            );
+            break;
+        }
+    }
+
+    fn doc_hidden_lookup(&self, cx: &Context, name: &str) -> Option<ClassId> {
+        let model = self.model();
+        let sources = self.cx.sources;
+        let file_index = self.cx.scope.file_index;
+        for anc in cx.node.ancestors() {
+            if let Some(idx) = sources.class_at(file_index, &anc)
+                && let Some(class) =
+                    sources.find_member_type_doc(model, sources.classes()[idx].id, name)
+            {
+                return Some(class);
+            }
+        }
+        let scope = sources.scope(model, file_index);
+        let file = &sources.files[file_index];
+        for &(is_static, i) in &scope.star_order {
+            let candidate = if is_static {
+                sources.find_member_type_doc(model, scope.static_on_demand[i], name)
+            } else {
+                let package = scope.on_demand[i];
+                match sources.find(model, file_index, package.as_str()) {
+                    Some(owner) => sources.find_member_type_doc(model, owner, name),
+                    None => {
+                        sources.find(model, file_index, &format!("{}/{}", package.as_str(), name))
+                    }
+                }
+            };
+            let Some(class) = candidate else {
+                continue;
+            };
+            if is_static && !sources.static_member_type(model, class) {
+                continue;
+            }
+            if !self.site_class_accessible(class)
+                || !sources.import_accessible(model, class, file.package, file.module)
+            {
+                return Some(class);
+            }
+        }
+        None
     }
 
     fn doc_type(&mut self, cx: &Context, written: &TypeName, reports: bool) -> Found {
@@ -591,22 +688,29 @@ impl Attr<'_, '_> {
                 }
             }
         };
+        if !self.site_class_accessible(class) {
+            if reports && self.docs().hidden {
+                let shown = names[..at].join(".");
+                self.doc_reference_problem(cx, em::JAVADOC_HIDDEN_TYPE, &[&shown], range);
+            }
+            return Found::Missing;
+        }
         self.doc_deprecated_type(cx, class, (range.0, written.names[at - 1].range.1), reports);
         while at < names.len() {
             let sources = self.cx.sources;
-            let Some(member) = sources.find_member_type(self.model(), class, names[at]) else {
+            let Some(member) = sources.find_member_type_doc(self.model(), class, names[at]) else {
                 return missing(self, &names[..=at].join("."));
             };
             class = member;
             at += 1;
-            self.doc_deprecated_type(cx, class, (range.0, written.names[at - 1].range.1), reports);
-        }
-        if !self.site_class_accessible(class) {
-            if reports && self.docs().hidden {
-                let shown = self.ecj_short_type(&Type::class(class));
-                self.doc_reference_problem(cx, em::JAVADOC_HIDDEN_TYPE, &[&shown], range);
+            if !self.site_class_accessible(class) {
+                if reports && self.docs().hidden {
+                    let shown = names[..at].join(".");
+                    self.doc_reference_problem(cx, em::JAVADOC_HIDDEN_TYPE, &[&shown], range);
+                }
+                return Found::Missing;
             }
-            return Found::Missing;
+            self.doc_deprecated_type(cx, class, (range.0, written.names[at - 1].range.1), reports);
         }
         Found::Class(class)
     }

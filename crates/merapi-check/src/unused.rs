@@ -995,10 +995,15 @@ pub fn unused_imports(
             Some(c)
         })
     };
-    let doc_refs = if javadoc {
+    let doc_refs_all = if javadoc {
         javadoc_references(sources.root(file_index).syntax())
     } else {
         FxHashSet::default()
+    };
+    let doc_refs = if javadoc && sources.options.ecj.invalid_docs.enabled {
+        FxHashSet::default()
+    } else {
+        doc_refs_all.clone()
     };
     let clash_packages: Vec<merapi_span::Symbol> = model
         .visible_package_clash_sets(data.module)
@@ -1064,7 +1069,7 @@ pub fn unused_imports(
         let used = !duplicate
             && match (is_static, on_demand) {
                 (true, true) => resolve(&texts).is_some_and(|c| {
-                    let mut cited = doc_refs.iter().filter_map(|r| r.strip_prefix('#'));
+                    let mut cited = doc_refs_all.iter().filter_map(|r| r.strip_prefix('#'));
                     index.has(Used::Import(file, ImportUse::Static(c, None)))
                         || cited.any(|name| cites_static_member(model, c, name))
                 }),
@@ -1072,7 +1077,7 @@ pub fn unused_imports(
                     index.has(Used::Import(
                         file,
                         ImportUse::Static(c, Some(merapi_span::Symbol::intern(last))),
-                    )) || doc_refs.contains(&format!("#{last}"))
+                    )) || doc_refs_all.contains(&format!("#{last}"))
                         && cites_static_member(model, c, last)
                 }),
                 (false, true) => {

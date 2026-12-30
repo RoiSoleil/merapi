@@ -10982,7 +10982,24 @@ impl Sources {
 
     pub fn find_member_type(&self, model: &Model, owner: ClassId, name: &str) -> Option<ClassId> {
         let mut visited = MemberVisit::new();
-        self.member_type_in(model, owner, Symbol::intern(name), &mut visited, true)
+        self.member_type_in(model, owner, Symbol::intern(name), &mut visited, true, true)
+    }
+
+    pub fn find_member_type_doc(
+        &self,
+        model: &Model,
+        owner: ClassId,
+        name: &str,
+    ) -> Option<ClassId> {
+        let mut visited = MemberVisit::new();
+        self.member_type_in(
+            model,
+            owner,
+            Symbol::intern(name),
+            &mut visited,
+            true,
+            false,
+        )
     }
 
     fn superclass_of(&self, model: &Model, c: ClassId) -> Option<ClassId> {
@@ -11127,7 +11144,7 @@ impl Sources {
         accessible: &dyn Fn(ClassId) -> bool,
     ) -> MemberType {
         let mut visit = MemberVisit::new();
-        let Some(c) = self.member_type_in(model, owner, name, &mut visit, immediate) else {
+        let Some(c) = self.member_type_in(model, owner, name, &mut visit, immediate, true) else {
             return MemberType::NotFound;
         };
         if visit.len() == 1 {
@@ -11196,6 +11213,7 @@ impl Sources {
         name: Symbol,
         visited: &mut MemberVisit,
         immediate: bool,
+        visible_only: bool,
     ) -> Option<ClassId> {
         if visited.contains(owner) || visited.len() > 64 {
             return None;
@@ -11216,13 +11234,14 @@ impl Sources {
                     self.decl(i),
                     Some(ast::TypeDecl::InterfaceDecl(_) | ast::TypeDecl::AnnotationTypeDecl(_))
                 );
-                let inherited = if has(PRIVATE_KW) {
-                    false
-                } else if in_interface || has(PUBLIC_KW) || has(PROTECTED_KW) {
-                    true
-                } else {
-                    self.package_member_inherited(model, visited.first(), owner)
-                };
+                let inherited = !visible_only
+                    || if has(PRIVATE_KW) {
+                        false
+                    } else if in_interface || has(PUBLIC_KW) || has(PROTECTED_KW) {
+                        true
+                    } else {
+                        self.package_member_inherited(model, visited.first(), owner)
+                    };
                 return inherited.then_some(c);
             }
             if self.entering(i) {
@@ -11236,7 +11255,9 @@ impl Sources {
                 return self
                     .anon_type_super(i)
                     .and_then(|sup| sup.class_id())
-                    .and_then(|sup| self.member_type_in(model, sup, name, visited, true));
+                    .and_then(|sup| {
+                        self.member_type_in(model, sup, name, visited, true, visible_only)
+                    });
             }
             if class.supers.get().is_none()
                 && IMPORTS.with(|s| s.borrow().contains(&self.supers_key(class.file)))
@@ -11249,7 +11270,9 @@ impl Sources {
                 .iter()
                 .chain(s.interfaces.iter())
                 .filter_map(Type::class_id)
-                .find_map(|sup| self.member_type_in(model, sup, name, visited, true));
+                .find_map(|sup| {
+                    self.member_type_in(model, sup, name, visited, true, visible_only)
+                });
         }
         let Ok(info) = model.complete(owner) else {
             return None;
@@ -11266,7 +11289,8 @@ impl Sources {
                     Ok(ci) => {
                         if matches!(ci.nesting, Nesting::Member { outer } if outer == owner) {
                             let f = ci.flags;
-                            let accessible = visited.len() == 1
+                            let accessible = !visible_only
+                                || visited.len() == 1
                                 || f.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
                                 || (!f.contains(Flags::PRIVATE)
                                     && self.package_member_inherited(
@@ -11289,7 +11313,7 @@ impl Sources {
             }
         }
         info.supertype_ids()
-            .find_map(|sup| self.member_type_in(model, sup, name, visited, true))
+            .find_map(|sup| self.member_type_in(model, sup, name, visited, true, visible_only))
     }
 
     fn method_type_var(
