@@ -9182,7 +9182,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 None => Type::class(self.syms().object),
             },
-            _ if direct.is_some_and(|p| p.kind() == EXPR_STMT) => Type::Void,
+            _ if direct.is_some_and(|p| {
+                p.kind() == EXPR_STMT
+                    && !p.parent().is_some_and(|rule| {
+                        rule.kind() == SWITCH_RULE
+                            && rule
+                                .ancestors()
+                                .nth(2)
+                                .is_some_and(|s| s.kind() == SWITCH_EXPR)
+                    })
+            }) =>
+            {
+                Type::Void
+            }
             _ => Type::class(self.syms().object),
         };
         (params, ret)
