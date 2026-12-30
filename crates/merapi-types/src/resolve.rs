@@ -4346,6 +4346,8 @@ impl Types<'_> {
             if !(self.ecj && one_abstract) && !self.override_equivalent(&mt1, &mt2) {
                 return ambiguity();
             }
+            let f1 = self.method_flags(m1);
+            let f2 = self.method_flags(m2);
             if f1.contains(Flags::BRIDGE) != f2.contains(Flags::BRIDGE) {
                 return Best::Found(if f1.contains(Flags::BRIDGE) { m2 } else { m1 });
             }

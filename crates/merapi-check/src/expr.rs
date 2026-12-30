@@ -2121,21 +2121,34 @@ impl<'a, 'c> Attr<'a, 'c> {
         cands: &[crate::resolve::Cand],
         args: &[Expr],
     ) -> Option<(usize, bool)> {
-        if !self.syms().ecj || !matches!(selection, Selection::Ambiguous(..)) {
+        if !self.syms().ecj || cands.len() < 2 || matches!(selection, Selection::None) {
             return None;
         }
+        let model = self.model();
         let missing = |c: &crate::resolve::Cand| {
             c.params.iter().any(|p| {
-                matches!(p, Type::Error) || crate::enter::mentions_unresolved_class(self.model(), p)
+                matches!(p, Type::Error) || crate::enter::mentions_unresolved_class(model, p)
             })
         };
+        if matches!(selection, Selection::Found(i, _) if missing(&cands[*i])) {
+            return None;
+        }
+        let fits = |a: &Expr, p: &Type| {
+            matches!(p, Type::Error)
+                || crate::enter::mentions_unresolved_class(model, p)
+                || self.compatible(a, p, true)
+        };
         let index = cands.iter().position(|c| {
+            let fixed = c.params.len() == args.len();
             missing(c)
-                && c.params.len() == args.len()
-                && args
-                    .iter()
-                    .zip(c.params.iter())
-                    .all(|(a, p)| self.compatible(a, p, true))
+                && args.len() >= c.params.len()
+                && c.bad_type_args.is_none()
+                && (fixed && args.iter().zip(c.params.iter()).all(|(a, p)| fits(a, p))
+                    || c.varargs
+                        && args
+                            .iter()
+                            .enumerate()
+                            .all(|(i, a)| c.vararg_param_ref(i).is_none_or(|p| fits(a, p))))
         })?;
         let exact = cands.iter().position(|c| {
             !missing(c)
@@ -8367,7 +8380,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             let selection = self.select(&cands, &cargs.exprs);
             let missing = self.ecj_missing_selection(&selection, &cands, &cargs.exprs);
             match selection {
-                Selection::Found(i, phase) => Some((cands[i].clone(), phase)),
+                Selection::Found(i, phase) if !matches!(missing, Some((_, false))) => {
+                    Some((cands[i].clone(), phase))
+                }
                 _ if self.syms().ecj && cargs.has_erroneous_type() => None,
                 _ if let Some((i, exact)) = missing => match exact {
                     true => Some((cands[i].clone(), 1)),
@@ -8377,6 +8392,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 },
                 Selection::Ambiguous(_, _) if cargs.has_error() => None,
+                Selection::Found(..) => None,
                 Selection::Ambiguous(a, b) => {
                     let (a, b) = (cands[a].clone(), cands[b].clone());
                     self.report_ambiguous(&a, &b, &name, at);
