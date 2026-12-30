@@ -1,0 +1,58 @@
+false
+----------
+1. ERROR in A.java (at line 3)
+	if (o instanceof String s && p instanceof String s) { }
+	                                                 ^
+A pattern variable with the same name is already defined in the statement
+----------
+2. ERROR in A.java (at line 4)
+	if (o instanceof String s || p instanceof String s) { s.length(); }
+	                                                 ^
+A pattern variable with the same name is already defined in the statement
+----------
+3. ERROR in A.java (at line 4)
+	if (o instanceof String s || p instanceof String s) { s.length(); }
+	                                                      ^
+s cannot be resolved
+----------
+4. ERROR in A.java (at line 5)
+	if (!(o instanceof String s) && !(p instanceof String s)) { }
+	                                                      ^
+A pattern variable with the same name is already defined in the statement
+----------
+5. ERROR in A.java (at line 6)
+	boolean b = o instanceof String s ? p instanceof String s : false;
+	                                                        ^
+A pattern variable with the same name is already defined in the statement
+----------
+6. ERROR in A.java (at line 7)
+	b = o instanceof String s ? true : !(p instanceof String s);
+	                                                         ^
+A pattern variable with the same name is already defined in the statement
+----------
+7. ERROR in A.java (at line 8)
+	b = b ? o instanceof String s : p instanceof String s;
+	                                                    ^
+A pattern variable with the same name is already defined in the statement
+----------
+8. ERROR in A.java (at line 12)
+	String s = "";
+	       ^
+A pattern variable with the same name is already defined in the statement
+----------
+9. ERROR in A.java (at line 13)
+	Runnable r = () -> { String s = null; };
+	                            ^
+Lambda expression's local variable s cannot redeclare another local variable defined in an enclosing scope. 
+----------
+10. ERROR in A.java (at line 20)
+	case String s when o instanceof String s -> 1;
+	                                       ^
+A pattern variable with the same name is already defined in the statement
+----------
+11. ERROR in A.java (at line 21)
+	case R(int i, int i) -> 2;
+	                  ^
+A pattern variable with the same name is already defined in the statement
+----------
+11 problems (11 errors)

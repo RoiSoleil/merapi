@@ -10227,6 +10227,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             ExprKind::Field { field, named, .. } | ExprKind::StaticField { field, named, .. } => {
                 if let Some((id, flags)) = self.field_flags(field)
+                    } else if self.syms().ecj && self.pattern_variable(*id) {
+                        let key = crate::ecj_messages::PATTERN_VARIABLE_REASSIGNED;
+                        self.error(key, at, &[name]);
                     && flags.contains(Flags::FINAL)
                 {
                     let is_static = flags.contains(Flags::STATIC);

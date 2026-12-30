@@ -766,9 +766,33 @@ impl<'a, 'c> Attr<'a, 'c> {
         out
     }
 
+    fn ecj_clashing(&mut self, left: &[LocalId], right: &[LocalId]) {
+        for &l in left {
+            for &r in right {
+                if self.binding_name(l) == self.binding_name(r) {
+                    self.ecj_binding_exists(r);
+                }
+            }
+        }
+    }
+
+    fn ecj_binding_exists(&mut self, id: LocalId) {
+        let local = &self.locals[id.index()];
+        let range = self.name_range(local.pos, local.name.as_str());
+        let at = Span::new(self.cx.file, range);
+        self.error(messages::MATCH_BINDING_EXISTS, at, &[]);
+    }
+
     pub(crate) fn and_bindings(&mut self, at: Span, l: &Bindings, r: &Bindings) -> Bindings {
         if l.is_empty() && r.is_empty() {
             return Bindings::default();
+        }
+        if self.syms().ecj {
+            self.ecj_clashing(&l.when_false, &r.when_false);
+            return Bindings {
+                when_true: [&l.when_true[..], &r.when_true].concat(),
+                ..Default::default()
+            };
         }
         let when_true = self.union(at, &[&l.when_true, &r.when_true]);
         let when_false = self.intersection(at, &l.when_false, &r.when_false);
@@ -782,6 +806,13 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn or_bindings(&mut self, at: Span, l: &Bindings, r: &Bindings) -> Bindings {
         if l.is_empty() && r.is_empty() {
             return Bindings::default();
+        }
+        if self.syms().ecj {
+            self.ecj_clashing(&l.when_true, &r.when_true);
+            return Bindings {
+                when_false: [&l.when_false[..], &r.when_false].concat(),
+                ..Default::default()
+            };
         }
         let when_true = self.intersection(at, &l.when_true, &r.when_true);
         let when_false = self.union(at, &[&l.when_false, &r.when_false]);
@@ -800,6 +831,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         f: &Bindings,
     ) -> Bindings {
         if c.is_empty() && t.is_empty() && f.is_empty() {
+            return Bindings::default();
+        }
+        if self.syms().ecj {
+            self.ecj_clashing(&c.when_true, &f.when_true);
+            self.ecj_clashing(&c.when_true, &f.when_false);
+            self.ecj_clashing(&c.when_false, &t.when_true);
+            self.ecj_clashing(&c.when_false, &t.when_false);
+            self.ecj_clashing(&t.when_true, &f.when_true);
+            self.ecj_clashing(&t.when_false, &f.when_false);
             return Bindings::default();
         }
         let xtzt = self.intersection(at, &c.when_true, &f.when_true);
@@ -831,6 +871,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if current.null_pattern {
             return prev;
+        }
+        if self.syms().ecj {
+            return Bindings {
+                when_true: [prev.when_true, current.when_true].concat(),
+                ..Default::default()
+            };
         }
         let when_true = self.intersection(at, &prev.when_true, &current.when_true);
         let when_false = self.intersection(at, &prev.when_false, &current.when_false);
@@ -867,6 +913,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn pattern_variable(&self, id: LocalId) -> bool {
+        matches!(
+            self.locals[id.index()].kind,
+            VarKind::Binding | VarKind::PreservedBinding
+        )
+    }
+
     fn declare_binding(
         &mut self,
         name: Symbol,
@@ -888,7 +941,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             } else {
                 messages::ALREADY_DEFINED_LOCAL
             };
-            self.already_defined(key, at, name.as_str());
+            if !outside_lambda && self.pattern_variable(existing) {
+                let at = Span::new(self.cx.file, self.name_range(pos, name.as_str()));
+                self.error(messages::MATCH_BINDING_EXISTS, at, &[]);
+            } else {
+                self.already_defined(key, at, name.as_str());
+            }
         }
         let found = self
             .scopes

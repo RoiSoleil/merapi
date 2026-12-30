@@ -4370,8 +4370,8 @@ fn ecj_flow_error(d: &Diagnostic) -> bool {
         || d.key == merapi_check::messages::ECJ_COMPACT_FINAL_FIELD_ASSIGNMENT
         || d.key == merapi_check::messages::CANT_ASSIGN_FINAL
         || d.key == merapi_syntax::messages::INVALID_YIELD
+        || d.key == merapi_check::ecj_messages::PATTERN_VARIABLE_REASSIGNED
         || merapi_check::unused::missing_instance(d)
-}
         || d.key == merapi_check::messages::FLOWS_THROUGH_TO_PATTERN
         || d.key == merapi_check::messages::BREAK_OUTSIDE_SWITCH_EXPRESSION
         || d.key == merapi_check::messages::CONTINUE_OUTSIDE_SWITCH_EXPRESSION
@@ -4380,6 +4380,7 @@ fn ecj_flow_error(d: &Diagnostic) -> bool {
         || d.key == merapi_check::messages::UNDEF_LABEL
         || d.key == merapi_check::messages::NOT_LOOP_LABEL
         || d.key == merapi_check::messages::FLOWS_THROUGH_FROM_PATTERN
+}
 
 fn ecj_mandatory(d: &Diagnostic) -> bool {
     crate::ecj::problem_for_template(d.key.ecj).is_none_or(|p| p.option.is_none())

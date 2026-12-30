@@ -824,7 +824,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             } else {
                 at
             };
-            self.already_defined(key, at, name.as_str());
+            let ecj = self.syms().ecj;
+            if ecj && key == messages::ALREADY_DEFINED_LOCAL && self.pattern_variable(existing) {
+                let at = Span::new(at.file, self.name_range(pos, name.as_str()));
+                self.error(messages::MATCH_BINDING_EXISTS, at, &[]);
+            } else {
+                self.already_defined(key, at, name.as_str());
+            }
         }
         if let Some(at) = at.filter(|_| !unnamed && self.untyped_var(name).is_some()) {
             let key = match info.kind {
