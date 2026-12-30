@@ -3067,13 +3067,28 @@ fn required_bits(t: &NType, mode: Mode, top: bool) -> u8 {
     }
 }
 
-fn provided_bits(t: &NType) -> u8 {
+fn provided_bits(t: &NType, cx: Option<&Nulls<'_>>) -> u8 {
     let tag = wildcard_tag(t);
     if tag != 0 {
         return valid_bits(tag);
     }
     match &t.kind {
         NKind::Wildcard(..) => MASK,
+        NKind::Var(v) => {
+            if let Some(n) = cx {
+                let (class_bound, interfaces) = n.var_bounds(*v);
+                if let Some(b) = class_bound.or_else(|| interfaces.first().cloned()) {
+                    let bits = b.tag & MASK;
+                    if bits == NONNULL {
+                        return NONNULL;
+                    }
+                    if bits != 0 {
+                        return MASK;
+                    }
+                }
+            }
+            0
+        }
         _ => 0,
     }
 }
@@ -3434,7 +3449,7 @@ fn analyse_at(
     {
         let rb = required_bits(required, mode, top);
         if !(rb == NULLABLE && status != -1 && mode.required_nullable_matches_all()) {
-            let pb = provided_bits(provided);
+            let pb = provided_bits(provided, cx);
             let mut s = severity_of(rb, pb, status, mode, required);
             if s.is_any_mismatch()
                 && rb != 0

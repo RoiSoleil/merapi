@@ -1900,7 +1900,11 @@ impl<'a> Walker<'a> {
             && provided.tag & NULLABLE == 0
         {
             if self.is_free(provided) && !provided.has_null_annotations() {
-                let p = self.render(provided);
+                let p = if matches!(provided.kind, NKind::Var(_)) {
+                    self.var_name(provided)
+                } else {
+                    self.render(provided)
+                };
                 let nn = n.nonnull_name.clone();
                 let nl = n.nullable_name.clone();
                 self.report(
@@ -1914,6 +1918,28 @@ impl<'a> Walker<'a> {
             let nl = n.nullable_name.clone();
             self.report(em::NULLITY_POTENTIALLY_NULL, &[&r, &nl], range);
             return;
+        }
+        if required.tag & NONNULL != 0 {
+            let s = strip(e);
+            let variable = self
+                .local_of(&s)
+                .and_then(|l| self.decl_type(&l).cloned())
+                .or_else(|| self.null_field(&s).map(|f| f.ty.clone()));
+            if let Some(v) = variable
+                && matches!(v.kind, NKind::Var(_))
+                && self.is_free(&v)
+                && !v.has_null_annotations()
+            {
+                let p = self.var_name(&v);
+                let nn = n.nonnull_name.clone();
+                let nl = n.nullable_name.clone();
+                self.report(
+                    em::NULLITY_PROVIDED_FREE_TYPE_VARIABLE,
+                    &[&nn, &p, &nl],
+                    range,
+                );
+                return;
+            }
         }
         if let Some(hint) = &m.super_hint
             && matches!(&required.kind, NKind::Class { args, .. } if !args.is_empty())
