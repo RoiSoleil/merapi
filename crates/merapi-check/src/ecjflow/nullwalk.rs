@@ -12,7 +12,7 @@ use super::info::{
     UNKNOWN,
 };
 use super::nulls::{self, MASK, Matching, Mode, NKind, NONNULL, NType, NULLABLE};
-use super::walk::{Walker, strip};
+use super::walk::{Walker, cast_operand, strip};
 use crate::ecj_messages as em;
 use crate::unused::trimmed_range;
 use merapi_model::ClassId;
@@ -1379,6 +1379,62 @@ impl<'a> Walker<'a> {
         self.out
             .iter()
             .any(|d| d.key.code == key.code && d.primary.as_ref().is_some_and(|p| p.span == span))
+    }
+
+    pub(super) fn check_cast_null(&mut self, node: &SyntaxNode) {
+        if !self.type_use() {
+            return;
+        }
+        let Some(n) = self.nulls else {
+            return;
+        };
+        let Some(c) = ast::CastExpr::cast(node.clone()) else {
+            return;
+        };
+        let (Some(inner), Some(ty)) = (cast_operand(node), c.ty()) else {
+            return;
+        };
+        let ty_node = ty.syntax();
+        let range = ty_node.text_range();
+        let Some(file_index) = n.sources.files.iter().position(|f| f.file == self.file) else {
+            return;
+        };
+        let resolved = n
+            .sources
+            .ecj_type_refs
+            .lock()
+            .get(&self.file)
+            .and_then(|m| m.get(&range.start()).cloned());
+        let Some((end, resolved)) = resolved else {
+            return;
+        };
+        if end != range.end() {
+            return;
+        }
+        let mut target = n.from_type(&resolved);
+        super::nullbounds::annotate(n, n.sources, file_index, &mut target, ty_node);
+        let inner = strip(&inner);
+        let provided = self.provided_type(&inner);
+        if matches!(provided.kind, NKind::Other) {
+            return;
+        }
+        if !target.is_reference() {
+            return;
+        }
+        let m = self.analyse(&inner, &target, &provided, -1, Mode::Compatible, false);
+        if m.is_any_mismatch() {
+            let from = self.render(&provided);
+            let to = self.render(&target);
+            let mut outer = node.clone();
+            while let Some(p) = outer.parent().filter(|p| p.kind() == PAREN_EXPR) {
+                outer = p;
+            }
+            self.report(
+                em::UNSAFE_NULLNESS_CAST,
+                &[&from, &to],
+                crate::unused::trimmed_range(&outer),
+            );
+        }
     }
 
     pub(super) fn instanceof_null_annotations(&mut self, node: &SyntaxNode) {

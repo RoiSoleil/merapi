@@ -36,6 +36,7 @@ pub struct Diagnostic {
     pub nopos_file: Option<merapi_span::FileId>,
     pub compressed: bool,
     pub declared_at: Option<merapi_span::TextSize>,
+    pub cast_mismatch_guards: bool,
 }
 
 impl Diagnostic {
@@ -59,6 +60,7 @@ impl Diagnostic {
             nopos_file: None,
             compressed: false,
             declared_at: None,
+            cast_mismatch_guards: false,
         }
     }
 

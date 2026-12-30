@@ -806,6 +806,8 @@ impl EcjReport {
                 .contains(&d.key)
                 {
                     5
+                } else if d.key == merapi_check::ecj_messages::UNSAFE_NULLNESS_CAST {
+                    1
                 } else {
                     2
                 },

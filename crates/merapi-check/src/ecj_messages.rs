@@ -571,6 +571,8 @@ pub const NULL_ANNOTATION_AT_QUALIFYING_TYPE: MessageKey = ecj(
     "W4652",
     "The nullness annotation '{0}' is not applicable at this location, it must be placed directly before the nested type name.",
 );
+pub const UNSAFE_NULLNESS_CAST: MessageKey =
+    ecj("W4700", "Null type safety: Unchecked cast from {0} to {1}");
 pub const ILLEGAL_ANNOTATION_FOR_BASE_TYPE: MessageKey = ecj(
     "W4663",
     "The nullness annotation @{0} is not applicable for the primitive type {1}",

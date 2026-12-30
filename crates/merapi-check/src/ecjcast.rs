@@ -635,7 +635,7 @@ impl Attr<'_, '_> {
         }
     }
 
-    fn ecj_unnecessary(&mut self, note: &EcjCast) {
+    fn ecj_unnecessary(&mut self, note: &EcjCast, guarded: bool) {
         if note.poly {
             return;
         }
@@ -643,12 +643,19 @@ impl Attr<'_, '_> {
             self.ecj_cast_name(&note.inner),
             self.ecj_cast_name(&note.target),
         ];
+        let mark = self.diags.len();
         self.warn(
             "cast",
             crate::ecj_messages::UNNECESSARY_CAST,
             note.at,
             &args,
         );
+        if guarded
+            && self.diags.len() > mark
+            && let Some(d) = self.diags.last_mut()
+        {
+            d.cast_mismatch_guards = true;
+        }
     }
 
     pub(crate) fn ecj_char_array_operand(&mut self, l: &Type, r: &Type, node: &SyntaxNode) {
@@ -812,12 +819,12 @@ impl Attr<'_, '_> {
             Context::Disabled => {}
             Context::Own => {
                 if own(self) {
-                    self.ecj_unnecessary(&note);
+                    self.ecj_unnecessary(&note, true);
                 }
             }
             Context::Assigned | Context::Returned => {
                 if own(self) {
-                    self.ecj_unnecessary(&note);
+                    self.ecj_unnecessary(&note, true);
                 } else if !note.tagged
                     && (matches!(ctx, Context::Assigned) || !own_disabled)
                     && let Some(e) = &expected
@@ -826,7 +833,7 @@ impl Attr<'_, '_> {
                     && !matches!(e, Type::Error)
                     && self.ecj_compatible(inner, e)
                 {
-                    self.ecj_unnecessary(&note);
+                    self.ecj_unnecessary(&note, true);
                 }
             }
             Context::LambdaReturn => {
@@ -834,19 +841,19 @@ impl Attr<'_, '_> {
                     && let Some(e) = &expected
                     && self.types().is_same_type(inner, e)
                 {
-                    self.ecj_unnecessary(&note);
+                    self.ecj_unnecessary(&note, true);
                 }
             }
             Context::FieldReceiver => {
                 if self.types().is_same_type(inner, target) {
-                    self.ecj_unnecessary(&note);
+                    self.ecj_unnecessary(&note, false);
                 }
             }
             Context::Unary => {
                 if (note.tagged || !target.is_primitive())
                     && self.ecj_id(inner) == self.ecj_id(target)
                 {
-                    self.ecj_unnecessary(&note);
+                    self.ecj_unnecessary(&note, false);
                 }
             }
             Context::Enclosing(n) => self.ecj_enclosing_cast(&note, &n),
@@ -876,7 +883,7 @@ impl Attr<'_, '_> {
             poly: false,
             at: Span::new(self.cx.file, crate::unused::trimmed_range(&outer)),
         };
-        self.ecj_unnecessary(&note);
+        self.ecj_unnecessary(&note, true);
     }
 
     fn ecj_cast_cast(&mut self, nested: &EcjCast, outer_target: &Type) {
@@ -908,13 +915,13 @@ impl Attr<'_, '_> {
             (s, t) => self.types().is_castable(s, t),
         };
         if ok {
-            self.ecj_unnecessary(nested);
+            self.ecj_unnecessary(nested, false);
         }
     }
 
     fn ecj_enclosing_cast(&mut self, note: &EcjCast, n: &ast::NewExpr) {
         if self.types().is_same_type(&note.inner, &note.target) {
-            self.ecj_unnecessary(note);
+            self.ecj_unnecessary(note, false);
             return;
         }
         let (Some(inner), Some(target)) = (note.inner.class_id(), note.target.class_id()) else {
@@ -929,7 +936,7 @@ impl Attr<'_, '_> {
         };
         let member = self.cx.scope.member_type(target, &name);
         if member.is_some() && self.cx.scope.member_type(inner, &name) == member {
-            self.ecj_unnecessary(note);
+            self.ecj_unnecessary(note, false);
         }
     }
 
@@ -982,10 +989,10 @@ impl Attr<'_, '_> {
             };
             if castable(&al, &ar) || castable(&ar, &al) {
                 if let Some(n) = lu {
-                    self.ecj_unnecessary(n);
+                    self.ecj_unnecessary(n, false);
                 }
                 if let Some(n) = ru {
-                    self.ecj_unnecessary(n);
+                    self.ecj_unnecessary(n, false);
                 }
             }
             return;
@@ -1076,7 +1083,7 @@ impl Attr<'_, '_> {
                 };
             if identity {
                 let n = n.clone();
-                self.ecj_unnecessary(&n);
+                self.ecj_unnecessary(&n, false);
             } else if a == T_NULL {
                 alt[k] = *id;
             } else {
@@ -1098,7 +1105,7 @@ impl Attr<'_, '_> {
         if signature(op, alt[0], alt[1]) == Some(sig) {
             for (note, _, is_cast) in sides {
                 if is_cast && let Some(n) = note {
-                    self.ecj_unnecessary(&n);
+                    self.ecj_unnecessary(&n, false);
                 }
             }
         }
@@ -1182,7 +1189,7 @@ impl Attr<'_, '_> {
                 return;
             }
             if self.types().is_same_type(&note.inner, &args[i].ty) {
-                self.ecj_unnecessary(&note);
+                self.ecj_unnecessary(&note, false);
             } else if matches!(note.inner, Type::Null)
                 || note.target.is_primitive()
                     && cand
@@ -1266,7 +1273,7 @@ impl Attr<'_, '_> {
             {
                 continue;
             }
-            self.ecj_unnecessary(&note);
+            self.ecj_unnecessary(&note, false);
         }
     }
 
@@ -1274,7 +1281,7 @@ impl Attr<'_, '_> {
         if let Some(note) = self.ecj_cast_of(receiver.syntax())
             && matches!(note.inner, Type::Array(_))
         {
-            self.ecj_unnecessary(&note);
+            self.ecj_unnecessary(&note, false);
         }
     }
 
@@ -1402,7 +1409,7 @@ impl Attr<'_, '_> {
             _ => false,
         };
         if same {
-            self.ecj_unnecessary(note);
+            self.ecj_unnecessary(note, true);
         }
     }
 

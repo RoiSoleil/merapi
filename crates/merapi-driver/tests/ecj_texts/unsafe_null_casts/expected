@@ -1,0 +1,28 @@
+true
+----------
+1. WARNING in X.java (at line 6)
+	return (@NonNull X) o;
+	       ^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from @Nullable Object to @NonNull X
+----------
+2. WARNING in X.java (at line 9)
+	((@NonNull Object) f).hashCode();
+	^^^^^^^^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from @Nullable Object to @NonNull Object
+----------
+3. WARNING in X.java (at line 12)
+	@NonNull Object x = (@NonNull Object) f;
+	                    ^^^^^^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from @Nullable Object to @NonNull Object
+----------
+4. WARNING in X.java (at line 16)
+	return ((@NonNull MyList<@NonNull String>) list).getAny().toUpperCase();
+	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from MyList<@Nullable String> to @NonNull MyList<@NonNull String>
+----------
+5. WARNING in X.java (at line 16)
+	return ((@NonNull MyList<@NonNull String>) list).getAny().toUpperCase();
+	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull Object'
+----------
+5 problems (5 warnings)

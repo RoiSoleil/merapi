@@ -2740,6 +2740,9 @@ impl Collect<'_> {
         if !matches!(e.kind, ExprKind::Unbox { .. }) {
             let nt = self.ntype(e);
             let nf = self.facts.nulls.get_or_insert_with(Default::default);
+            if matches!(e.kind, ExprKind::CheckCast(_)) && n.type_use && !e.annos.is_empty() {
+                nf.cast_types.insert(e.pos, nt.clone());
+            }
             nf.exprs.entry(e.pos).or_insert(nt);
         }
         match &e.kind {

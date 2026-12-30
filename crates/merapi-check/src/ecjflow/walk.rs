@@ -2296,6 +2296,14 @@ impl<'a> Walker<'a> {
 
     fn check_npe_ttl(&mut self, e: &SyntaxNode, flow: &mut Flow, ttl: i32) -> bool {
         let s = strip(e);
+        if s.kind() == CAST_EXPR
+            && self
+                .nf()
+                .and_then(|nf| nf.cast_types.get(&crate::attr::pref(&s)))
+                .is_some_and(|t| t.tag & super::nulls::MASK == super::nulls::NONNULL)
+        {
+            return true;
+        }
         if matches!(s.kind(), CONDITIONAL_EXPR | SWITCH_EXPR) {
             let status = self
                 .cond_status
@@ -3346,6 +3354,7 @@ impl<'a> Walker<'a> {
                 let Some(inner) = cast_operand(node) else {
                     return flow;
                 };
+                self.check_cast_null(node);
                 let out = Flow::U(self.expr(&inner, flow.clone()).unconditional_inits());
                 if self.type_use()
                     && strip(&inner).kind() == METHOD_REF

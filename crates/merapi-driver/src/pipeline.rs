@@ -3453,11 +3453,29 @@ fn attempt(
                 }
                 continue;
             }
-            let Some((((i, a), _), _)) = results[k].as_mut() else {
+            let Some((((i, a), flow), ecj)) = results[k].as_mut() else {
                 continue;
             };
             let i = *i;
             let mut attributed_diagnostics = std::mem::take(&mut a.diagnostics);
+            if options.ecj.is_some() && !attributed_diagnostics.is_empty() {
+                let unsafe_spans: Vec<_> = flow
+                    .iter()
+                    .flat_map(|(flow, warn)| flow.iter().chain(warn))
+                    .chain(ecj.iter())
+                    .filter(|d| d.key.code == merapi_check::ecj_messages::UNSAFE_NULLNESS_CAST.code)
+                    .filter_map(|d| d.primary.as_ref().map(|l| (l.span.file, l.span.range)))
+                    .collect();
+                if !unsafe_spans.is_empty() {
+                    attributed_diagnostics.retain(|d| {
+                        !(d.cast_mismatch_guards
+                            && d.key.code == merapi_check::ecj_messages::UNNECESSARY_CAST.code
+                            && d.primary.as_ref().is_some_and(|l| {
+                                unsafe_spans.contains(&(l.span.file, l.span.range))
+                            }))
+                    });
+                }
+            }
             if let Some(mut parts) = paused.remove(&k) {
                 if let Some((_, part)) = parts.pop() {
                     attributed_diagnostics = part;

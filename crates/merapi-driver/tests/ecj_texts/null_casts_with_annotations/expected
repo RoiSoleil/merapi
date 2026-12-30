@@ -1,0 +1,138 @@
+true
+----------
+1. WARNING in X.java (at line 6)
+	Object m1() { return (@NonNull Object) nn; }
+	                     ^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+2. WARNING in X.java (at line 7)
+	@NonNull Object m2() { return (@NonNull Object) nn; }
+	                              ^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+3. WARNING in X.java (at line 8)
+	@Nullable Object m3() { return (@Nullable Object) f; }
+	                               ^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+4. WARNING in X.java (at line 9)
+	Object m4() { return (@NonNull Object) null; }
+	                     ^^^^^^^^^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from null to @NonNull Object
+----------
+5. WARNING in X.java (at line 10)
+	Object m5() { return (Object) (@NonNull Object) null; }
+	                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+6. WARNING in X.java (at line 10)
+	Object m5() { return (Object) (@NonNull Object) null; }
+	                              ^^^^^^^^^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from null to @NonNull Object
+----------
+7. WARNING in X.java (at line 10)
+	Object m5() { return (Object) (@NonNull Object) null; }
+	                              ^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from null to Object
+----------
+8. WARNING in X.java (at line 12)
+	Object a = (@NonNull Object) nn;
+	           ^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+9. WARNING in X.java (at line 13)
+	Object b = (@Nullable Object) f;
+	           ^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+10. WARNING in X.java (at line 14)
+	@NonNull Object c = (@NonNull Object) nn;
+	                    ^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+11. WARNING in X.java (at line 15)
+	@Nullable Object d = (@Nullable Object) f;
+	                     ^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+12. WARNING in X.java (at line 16)
+	Object e = (@NonNull Object) null;
+	           ^^^^^^^^^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from null to @NonNull Object
+----------
+13. WARNING in X.java (at line 17)
+	Object g = (Object) (@NonNull Object) null;
+	           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+14. WARNING in X.java (at line 17)
+	Object g = (Object) (@NonNull Object) null;
+	                    ^^^^^^^^^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from null to @NonNull Object
+----------
+15. WARNING in X.java (at line 17)
+	Object g = (Object) (@NonNull Object) null;
+	                    ^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from null to Object
+----------
+16. WARNING in X.java (at line 18)
+	Object h = (Object) (@NonNull Object) nn;
+	           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+17. WARNING in X.java (at line 18)
+	Object h = (Object) (@NonNull Object) nn;
+	                    ^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+18. WARNING in X.java (at line 19)
+	Object i = (@NonNull Object) un;
+	           ^^^^^^^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from Object to @NonNull Object
+----------
+19. WARNING in X.java (at line 20)
+	Object j = (@Nullable Object) un;
+	           ^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+20. WARNING in X.java (at line 21)
+	Object k = (@NonNull Object) f;
+	           ^^^^^^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from @Nullable Object to @NonNull Object
+----------
+21. WARNING in X.java (at line 22)
+	Object l = (@Nullable Object) nn;
+	           ^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+22. WARNING in X.java (at line 23)
+	((@NonNull Object) nn).hashCode();
+	^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+23. WARNING in X.java (at line 24)
+	((@NonNull Object) f).hashCode();
+	^^^^^^^^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from @Nullable Object to @NonNull Object
+----------
+24. WARNING in X.java (at line 25)
+	take((@NonNull Object) f);
+	     ^^^^^^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from @Nullable Object to @NonNull Object
+----------
+25. WARNING in X.java (at line 25)
+	take((@NonNull Object) f);
+	     ^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+26. WARNING in X.java (at line 26)
+	boolean eq = ((@NonNull Object) f) == un;
+	             ^^^^^^^^^^^^^^^^^^^^^
+Null type safety: Unchecked cast from @Nullable Object to @NonNull Object
+----------
+27. WARNING in X.java (at line 26)
+	boolean eq = ((@NonNull Object) f) == un;
+	             ^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object to Object
+----------
+27 problems (27 warnings)
