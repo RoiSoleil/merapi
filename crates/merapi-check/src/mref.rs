@@ -253,11 +253,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             None => "value",
         };
         let at = self.span_at(crate::attr::pref(node), node);
-        self.error(
-            messages::TYPE_FOUND_REQ,
-            at,
-            &[found.to_string(), "class".to_string()],
-        );
+        let args = [found.to_string(), "class".to_string()];
+        self.error(messages::UNEXPECTED_KIND, at, &args);
     }
 
     pub(crate) fn mref_qualifier(&mut self, m: &ast::MethodRef) -> Option<Qual> {
@@ -1885,21 +1882,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     });
                 }
             }
-            let fragment = if args.len() == 1 {
-                format!(
-                    "incompatible types: {} cannot be converted to int",
-                    self.display(&args[0])
-                )
-            } else {
-                format!(
-                    "constructor Array in class Array cannot be applied to given types\n  required: int\n  found:    {}\n  reason: actual and formal argument lists differ in length",
-                    if args.is_empty() {
-                        "no arguments".to_string()
-                    } else {
-                        self.types().display_list(args)
-                    }
-                )
-            };
+            let fragment = self.array_ctor_error(args);
             return Err(LookupError {
                 fragment,
                 target: true,
@@ -2636,7 +2619,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return true;
         }
         if m.is_constructor_ref() {
-            return false;
+            return !self.constructor_ref_type(m, q.ty());
         }
         let targs = m
             .type_arguments()
@@ -2710,8 +2693,49 @@ impl<'a, 'c> Attr<'a, 'c> {
         out
     }
 
+    fn explicit_targs_allowed(&mut self, m: &ast::MethodRef, c: &merapi_model::ClassType) -> bool {
+        if let Some(written) = m.type_arguments()
+            && c.args.is_empty()
+            && !self.types().type_params(c.class).is_empty()
+            && let Some(qualifier) = m.qualifier()
+        {
+            let place = match (written.args().next(), written.args().last()) {
+                (Some(first), Some(last)) if self.syms().ecj => merapi_span::Span::new(
+                    self.cx.file,
+                    merapi_span::TextRange::new(
+                        start(first.syntax()),
+                        last.syntax().text_range().end(),
+                    ),
+                ),
+                _ => self.span_of(qualifier.syntax()),
+            };
+            self.error(
+                messages::INVALID_MREF,
+                place,
+                &[
+                    "constructor".to_string(),
+                    "cannot use raw constructor reference with explicit type parameters for constructor"
+                        .to_string(),
+                    "Explicit type arguments cannot be specified in raw constructor reference expression"
+                        .to_string(),
+                ],
+            );
+            return false;
+        }
+        true
+    }
+
     fn constructor_ref_type(&mut self, m: &ast::MethodRef, ty: &Type) -> bool {
-        let (Type::Class(c), Some(q)) = (ty, m.qualifier()) else {
+        let Some(q) = m.qualifier() else {
+            return true;
+        };
+        if matches!(ty, Type::Primitive(_)) && !self.syms().ecj {
+            let shown = self.display(ty);
+            let at = self.span_of(q.syntax());
+            self.error(messages::TYPE_FOUND_REQ_CLASS_ARRAY, at, &[shown]);
+            return false;
+        }
+        let Type::Class(c) = ty else {
             return true;
         };
         let written = ast::Type::cast(q.syntax().clone());
@@ -2738,8 +2762,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.enum_instantiation_error(c.class, at, ty) {
             return false;
         }
-        let Some(wildcard) = c.args.iter().find(|a| matches!(a, Type::Wildcard(_))) else {
-            return true;
+        let wildcard = c.args.iter().find(|a| matches!(a, Type::Wildcard(_)));
+        let Some(wildcard) = wildcard else {
+            return self.explicit_targs_allowed(m, c);
         };
         let shown = match self.syms().ecj {
             true => crate::unused::Short(self.model()).short_type(ty),
@@ -2823,36 +2848,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             && let Qual::Type(ty) = &q
             && !self.constructor_ref_type(m, ty)
         {
-            return Expr::error(pos);
-        }
-        if m.is_constructor_ref()
-            && let Some(written) = m.type_arguments()
-            && let Qual::Type(Type::Class(c)) = &q
-            && c.args.is_empty()
-            && !self.types().type_params(c.class).is_empty()
-            && let Some(qualifier) = m.qualifier()
-        {
-            let place = match (written.args().next(), written.args().last()) {
-                (Some(first), Some(last)) if self.syms().ecj => merapi_span::Span::new(
-                    self.cx.file,
-                    merapi_span::TextRange::new(
-                        start(first.syntax()),
-                        last.syntax().text_range().end(),
-                    ),
-                ),
-                _ => self.span_of(qualifier.syntax()),
-            };
-            self.error(
-                messages::INVALID_MREF,
-                place,
-                &[
-                    "constructor".to_string(),
-                    "cannot use raw constructor reference with explicit type parameters for constructor"
-                        .to_string(),
-                    "Explicit type arguments cannot be specified in raw constructor reference expression"
-                        .to_string(),
-                ],
-            );
             return Expr::error(pos);
         }
         let targs = self.mref_targs(m);
@@ -4912,6 +4907,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mark = self.diags.len();
         let found_mark = crate::find::mark();
         let q = self.mref_qualifier(m)?;
+        if m.is_constructor_ref() && matches!(q.ty(), Type::Primitive(_)) && !self.syms().ecj {
+            let _ = self.constructor_ref_type(m, q.ty());
+            return None;
+        }
         self.diags.truncate(mark);
         crate::find::truncate(found_mark);
         if !m.is_constructor_ref()
@@ -5169,29 +5168,18 @@ impl MethodRefArg<'_, '_> {
         cx: &mut ArgCheck<'_, '_>,
         desc: &MethodType,
     ) -> Result<(), MethodCheckDetail> {
-        let types = cx.types;
         let int = Type::Primitive(PrimitiveType::Int);
         if desc.params.len() != 1 {
-            let found = if desc.params.is_empty() {
-                "no arguments".to_string()
-            } else {
-                self.env
-                    .types()
-                    .display_list(&self.env.origins(cx, &desc.params))
-            };
-            return Err(self.fail(format!(
-                "constructor Array in class Array cannot be applied to given types\n  required: int\n  found:    {found}\n  reason: actual and formal argument lists differ in length"
-            )));
+            let found = self.env.origins(cx, &desc.params);
+            return Err(self.fail(self.env.array_ctor_error(&found)));
         }
         let strict = std::mem::replace(&mut cx.strict, false);
         let mut w = Warner::new();
         let ok = cx.compatible_with(&desc.params[0], &int, &mut w);
         cx.strict = strict;
         if !ok {
-            return Err(self.fail(format!(
-                "incompatible types: {} cannot be converted to int",
-                types.display(&cx.origin(&desc.params[0]))
-            )));
+            let found = self.env.origins(cx, &desc.params);
+            return Err(self.fail(self.env.array_ctor_error(&found)));
         }
         if matches!(desc.ret, Type::Void) {
             return Ok(());

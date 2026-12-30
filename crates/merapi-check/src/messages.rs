@@ -1331,6 +1331,14 @@ pub const TYPE_FOUND_REQ: MessageKey = MessageKey {
     raw: "compiler.err.type.found.req: {0:frag}, {1:frag}",
 };
 
+pub const UNEXPECTED_KIND: MessageKey = MessageKey {
+    code: "M2252",
+    merapi: "unexpected type: {1} required, found `{0}`",
+    javac: "unexpected type\n  required: {1}\n  found:    {0}",
+    ecj: "Syntax error, insert \"Dimensions\" to complete ReferenceType",
+    raw: "compiler.err.unexpected.type: kindname.{1}, kindname.{0}",
+};
+
 pub const NOT_WITHIN_BOUNDS: MessageKey = MessageKey {
     code: "M2253",
     merapi: "type argument `{0}` is not within the bounds of type variable `{1}`",
