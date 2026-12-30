@@ -324,6 +324,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 "{shown} is not a functional interface\n  multiple non-overriding abstract methods found in interface {}",
                 symbol(*c)
             ),
+            FunctionalError::IncompatibleDescriptors(c, methods) if !self.syms().ecj => {
+                self.incompatible_descriptors(*c, methods)
+            }
             FunctionalError::IncompatibleDescriptors(c, _) => format!(
                 "{shown} is not a functional interface\n  incompatible function descriptors found in interface {}",
                 symbol(*c)
@@ -332,6 +335,51 @@ impl<'a, 'c> Attr<'a, 'c> {
             FunctionalError::NoSuitableInstance(site) => format!(
                 "cannot infer functional interface descriptor for {}",
                 self.display_target(site)
+            ),
+        }
+    }
+
+    fn incompatible_descriptors(&self, class: ClassId, methods: &[MethodId]) -> String {
+        let shown = self.display(&Type::class(class));
+        let raw = self.types().syms.raw;
+        let mut descriptors = Vec::new();
+        let mut order = Vec::new();
+        let mut stack = vec![class];
+        while let Some(next) = stack.pop() {
+            if order.contains(&next) {
+                continue;
+            }
+            order.push(next);
+            if let Ok(info) = self.model().complete(next) {
+                stack.extend(info.interfaces.iter().filter_map(Type::class_id));
+            }
+        }
+        let mut methods = methods.to_vec();
+        methods.sort_by_key(|m| order.iter().position(|c| *c == m.class));
+        for info in methods.iter().filter_map(|&m| self.model().method(m)) {
+            let types = self.types();
+            let params = types.method_params(None, &info.params, info.is_varargs());
+            let (name, ret) = (info.name, self.display(&info.ret));
+            let throws = types.display_list(&info.throws);
+            descriptors.push(match (raw, throws.is_empty()) {
+                (true, true) => format!("(compiler.misc.descriptor: {name}, {params}, {ret}, )"),
+                (true, false) => {
+                    format!("(compiler.misc.descriptor.throws: {name}, {params}, {ret}, {throws})")
+                }
+                (false, true) => format!("\n    descriptor: {ret} {name}({params})"),
+                (false, false) => {
+                    format!("\n    descriptor: {ret} {name}({params}) throws {throws}")
+                }
+            });
+        }
+        match raw {
+            true => format!(
+                "(compiler.misc.incompatible.descs.in.functional.intf: kindname.interface, {shown},{{{}}})",
+                descriptors.join(",")
+            ),
+            false => format!(
+                "incompatible function descriptors found in interface {shown}{}",
+                descriptors.concat()
             ),
         }
     }
