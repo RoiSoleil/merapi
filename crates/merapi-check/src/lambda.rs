@@ -2228,6 +2228,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Expr::error(pos);
         }
+        if self.syms().ecj
+            && self.cx.sources.options.source < 25
+            && self.in_prologue
+            && ecj_lambda_in_ctor_args(l.syntax())
+            && ecj_lambda_declares_type(l)
+        {
+            self.error(messages::ECJ_THIS_SUPER_IN_CTOR_CALL, at_target, &[]);
+        }
         let last_local = self.locals.len() as u32;
         let func = self.functional_info(&info.target, &info.desc);
         Expr::new(
@@ -3231,6 +3239,97 @@ pub(crate) fn lambda_returns(
     }
 }
 
+fn ecj_lambda_in_ctor_args(node: &merapi_syntax::SyntaxNode) -> bool {
+    use merapi_syntax::SyntaxKind::*;
+    for anc in node.ancestors().skip(1) {
+        match anc.kind() {
+            ARG_LIST
+                if anc
+                    .parent()
+                    .and_then(ast::MethodCall::cast)
+                    .is_some_and(|mc| mc.is_constructor_invocation()) =>
+            {
+                return true;
+            }
+            CLASS_BODY | ENUM_BODY | METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn ecj_collect_local_types(
+    body: &merapi_syntax::SyntaxNode,
+    out: &mut Vec<(String, merapi_syntax::SyntaxNode)>,
+) {
+    use merapi_syntax::SyntaxKind::*;
+    for n in body.descendants() {
+        if !matches!(
+            n.kind(),
+            CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL
+        ) {
+            continue;
+        }
+        if let Some(d) = ast::TypeDecl::cast(n.clone())
+            && let Some(tok) = crate::enter::decl_name(&d)
+        {
+            out.push((ast::token_name(&tok).to_string(), n));
+        }
+    }
+}
+
+fn ecj_lambda_declares_type(l: &ast::LambdaExpr) -> bool {
+    use merapi_syntax::SyntaxKind::*;
+    let Some(body) = l
+        .body_block()
+        .map(|b| b.syntax().clone())
+        .or_else(|| l.body_expr().map(|e| e.syntax().clone()))
+    else {
+        return false;
+    };
+    let mut decls = Vec::new();
+    ecj_collect_local_types(&body, &mut decls);
+    for anc in l.syntax().ancestors().skip(1) {
+        match anc.kind() {
+            LAMBDA_EXPR => {
+                if let Some(outer) = ast::LambdaExpr::cast(anc.clone())
+                    && let Some(outer_body) = outer
+                        .body_block()
+                        .map(|b| b.syntax().clone())
+                        .or_else(|| outer.body_expr().map(|e| e.syntax().clone()))
+                {
+                    ecj_collect_local_types(&outer_body, &mut decls);
+                }
+            }
+            CLASS_BODY | ENUM_BODY | METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
+                break;
+            }
+            _ => {}
+        }
+    }
+    if decls.is_empty() {
+        return false;
+    }
+    body.descendants()
+        .filter_map(ast::ClassType::cast)
+        .any(|t| {
+            t.qualifier().is_none()
+                && t.name().is_some_and(|tok| {
+                    let name = ast::token_name(&tok);
+                    t.syntax().ancestors().all(|n| {
+                        !decls.iter().any(|(decl_name, decl)| {
+                            decl_name == name.as_ref()
+                                && decl.text_range().contains_range(t.syntax().text_range())
+                                && n.text_range() == decl.text_range()
+                        })
+                    }) && decls
+                        .iter()
+                        .any(|(decl_name, _)| decl_name == name.as_ref())
+                })
+        })
+}
 
 fn ecj_shape_dnc_unresolved(l: &ast::LambdaExpr) -> bool {
     let Some(b) = l.body_block() else {

@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in Y.java (at line 7)
+	super( () -> {
+	       ^^^^^
+Cannot refer to 'this' nor 'super' while explicitly invoking a constructor
+----------
+1 problem (1 error)

@@ -31,7 +31,14 @@ fn runs(name: &str, modes: &[&str]) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
         command.arg(format!("--mode={mode}"));
         if *mode == "ecj" {
-            command.arg("-21").args(options.split_whitespace());
+            let options = options.split_whitespace().collect::<Vec<_>>();
+            if !options
+                .iter()
+                .any(|option| *option == "--release" || *option == "-source")
+            {
+                command.arg("-21");
+            }
+            command.args(options);
         }
         let output = command
             .args(["-nowarn", "-proc:none", "-d"])
