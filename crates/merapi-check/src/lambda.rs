@@ -3174,6 +3174,21 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         body
     }
 
+    fn ecj_known_parameters(
+        &self,
+        cx: &ArgCheck<'_, '_>,
+        formal: &Type,
+    ) -> Option<(Vec<Type>, Type)> {
+        if !self.env.syms().ecj || cx.is_inference_var(formal) {
+            return None;
+        }
+        let desc = cx.types.find_descriptor_type(formal).ok()?;
+        let known = desc.params.len() == self.node.parameters().len()
+            && !cx.is_free_any(&desc.params)
+            && cx.is_free_any(std::slice::from_ref(&desc.ret));
+        known.then(|| (desc.params.to_vec(), desc.ret.clone()))
+    }
+
     fn can_complete_normally(&self) -> bool {
         *self.completes.get_or_init(|| {
             let mut a = self.env.fork();
@@ -3512,26 +3527,32 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
         let mut vars = Vec::new();
         let mut deps = Vec::new();
         let mut overload = self.implicit();
-        match &self.explicit {
-            Some(explicit) if !cx.is_inference_var(formal) => {
-                if let Ok(desc) = cx.types.find_descriptor_type(formal) {
-                    for r in &self.explicit_body(explicit).returns {
-                        if let Some(ArgType::Deferred(d)) = &r.arg {
-                            let s = d.stuck(cx, &desc.ret);
-                            overload |= s.overload;
-                            for v in s.vars {
-                                if !vars.contains(&v) {
-                                    vars.push(v);
-                                }
-                            }
-                            for v in s.deps {
-                                if !deps.contains(&v) {
-                                    deps.push(v);
-                                }
-                            }
+        let mut returned = |returns: &[SpecReturn<'c>], ret: &Type| {
+            for r in returns {
+                if let Some(ArgType::Deferred(d)) = &r.arg {
+                    let s = d.stuck(cx, ret);
+                    overload |= s.overload;
+                    for v in s.vars {
+                        if !vars.contains(&v) {
+                            vars.push(v);
+                        }
+                    }
+                    for v in s.deps {
+                        if !deps.contains(&v) {
+                            deps.push(v);
                         }
                     }
                 }
+            }
+        };
+        match &self.explicit {
+            Some(explicit) if !cx.is_inference_var(formal) => {
+                if let Ok(desc) = cx.types.find_descriptor_type(formal) {
+                    returned(&self.explicit_body(explicit).returns, &desc.ret);
+                }
+            }
+            None if let Some((params, ret)) = self.ecj_known_parameters(cx, formal) => {
+                returned(&self.implicit_body(cx, &params, &ret).returns, &ret);
             }
             _ => stuck_vars_of(
                 cx,
