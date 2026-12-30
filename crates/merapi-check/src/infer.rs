@@ -2166,7 +2166,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     });
                 }
                 if let (Some(a), Some(b)) = (list.first(), list.get(1)) {
-                    self.report_ambiguous_call(
+                    let first = self.report_ambiguous_call(
                         site,
                         site_class,
                         [a, b],
@@ -2175,6 +2175,34 @@ impl<'a, 'c> Attr<'a, 'c> {
                         name,
                         at,
                     );
+                    if !self.syms().ecj
+                        && diamond.is_none()
+                        && let Some(m) = first
+                        && let Some(base) = cand_of(m)
+                    {
+                        let checked =
+                            mt.check_method(site, m, &cargs.types, targs, res.phase, Target::None);
+                        let Err(e) = checked else {
+                            self.finish_failed_call(Some(&base), true, cargs);
+                            self.javac_recover_mrefs(cargs);
+                            return Outcome::Failed;
+                        };
+                        self.report_selected_error(
+                            &base,
+                            e,
+                            phase_number(res.phase),
+                            cargs,
+                            diamond,
+                            name,
+                            site_class,
+                            call_at,
+                            diamond_at,
+                            ecj_decl_name,
+                            false,
+                            base.infer,
+                        );
+                        return Outcome::Failed;
+                    }
                 }
                 self.finish_failed_call(None, false, cargs);
                 Outcome::Failed

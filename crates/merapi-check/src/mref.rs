@@ -5249,6 +5249,9 @@ impl MethodRefArg<'_, '_> {
             is_static
         };
         if !ctor && (n == k || unbound) && bad_kind {
+            if !types.ecj {
+                return Err(self.unresolved(cx, desc));
+            }
             let sig = format!(
                 "{}({})",
                 info.name,
@@ -5511,7 +5514,7 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
         let static_sel = matches!(self.qual, Qual::Type(_));
         let mut bound = StaticKind::Undefined;
         let mut unbound = StaticKind::Undefined;
-        for m in ids {
+        for &m in &ids {
             let Some(i) = model.method(m) else {
                 continue;
             };
@@ -5531,10 +5534,29 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
                 || (unbound != StaticKind::Undefined && unbound != StaticKind::Static)
         };
         if ok {
-            Ok(())
-        } else {
-            Err(self.fail("incompatible parameter types in method reference"))
+            return Ok(());
         }
+        let undefined = (bound, unbound) == (StaticKind::Undefined, StaticKind::Undefined);
+        if undefined || self.env.syms().ecj {
+            return Err(self.fail("incompatible parameter types in method reference"));
+        }
+        let (n, bad) = match (static_sel, bound) {
+            (false, _) => (n, BadRef::StaticInBound),
+            (true, StaticKind::Undefined) => (n - 1, BadRef::StaticInUnbound),
+            (true, _) => (n, BadRef::InstanceInStatic),
+        };
+        let args: Vec<ArgType<'_>> = vec![ArgType::Standalone(Type::Error); n];
+        let search = Search {
+            res: Some(cx.types.resolve_method(site, &ids, &args, None)),
+            kind: StaticKind::Undefined,
+            site: site.clone(),
+            args: vec![Type::Error; n],
+            unbound: false,
+            private: None,
+            diamond: false,
+        };
+        let error = self.env.bad_ref(&search, bad, &name);
+        Err(MethodCheckDetail::functional(self.pos(), &error.fragment))
     }
 
     fn check(
@@ -5586,7 +5608,10 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
         let mut env = self.env.fork();
         let lookup = env
             .mref_lookup(&self.qual, &self.node, &params, self.targs.as_deref())
-            .map_err(|e| self.fail(e.fragment))?;
+            .map_err(|e| match self.env.syms().ecj {
+                true => self.fail(e.fragment),
+                false => self.unresolved(cx, &desc),
+            })?;
         let void = matches!(desc.ret, Type::Void);
         if let Some(instance) = env.polymorphic_reference(&lookup, &desc) {
             let ret = cx.as_inst_type(&desc.ret);

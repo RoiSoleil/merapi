@@ -4101,7 +4101,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 Selection::Ambiguous(a, b) => {
                     let (a, b) = (cands[a].clone(), cands[b].clone());
-                    self.report_ambiguous_call(
+                    let _ = self.report_ambiguous_call(
                         &site_ty,
                         site_class,
                         [&a, &b],

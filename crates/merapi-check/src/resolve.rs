@@ -5508,7 +5508,7 @@ impl Attr<'_, '_> {
         targs: Option<&[Type]>,
         name: &str,
         at: Span,
-    ) {
+    ) -> Option<MethodId> {
         let cited = self
             .types()
             .mt
@@ -5528,8 +5528,14 @@ impl Attr<'_, '_> {
                 Some((cand(a)?, cand(b)?))
             });
         match cited {
-            Some((a, b)) => self.report_ambiguous(&a, &b, name, at),
-            None => self.report_ambiguous(cands[0], cands[1], name, at),
+            Some((a, b)) => {
+                self.report_ambiguous(&a, &b, name, at);
+                a.method
+            }
+            None => {
+                self.report_ambiguous(cands[0], cands[1], name, at);
+                cands[0].method
+            }
         }
     }
 
