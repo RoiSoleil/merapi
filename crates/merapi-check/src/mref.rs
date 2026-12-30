@@ -2971,6 +2971,46 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             self.start_missing_lookup(class, None, at, receiver);
         }
+        if !self.syms().ecj
+            && !self.speculative
+            && self.cx.sources.options.javac < 24
+            && m.is_constructor_ref()
+            && let Qual::Type(ty) = &q
+            && let Some(class) = ty.class_id()
+            && self.cx.sources.has_outer_instance(self.model(), class)
+        {
+            let mark = self.diags.len();
+            if self.outer_instance_of(class, false, None, pos).is_none() {
+                let key = crate::ecj_messages::MISSING_ENCLOSING_INSTANCE;
+                self.defer_missing_instance(mark, class, crate::unused::trimmed_range(node), key);
+                let outer = self
+                    .cx
+                    .sources
+                    .instance_outer_class(self.model(), class)
+                    .map(Type::class)
+                    .map(|t| self.display(&t))
+                    .unwrap_or_default();
+                let name = self
+                    .model()
+                    .complete(class)
+                    .map(|i| i.simple_name.to_string())
+                    .unwrap_or_default();
+                let detail = format!(
+                    "cannot access constructor {name}({})\n  an enclosing instance of type {outer} is not in scope",
+                    self.types().display_list(&desc.params)
+                );
+                self.error(
+                    messages::INVALID_MREF,
+                    at,
+                    &[
+                        "constructor".to_string(),
+                        detail.replace('\n', "\n  "),
+                        detail,
+                    ],
+                );
+                return Expr::error(pos);
+            }
+        }
         let mut lookup = match self.mref_lookup(&q, m, &desc.params, targs.as_deref()) {
             Ok(l) => l,
             Err(e) => {
