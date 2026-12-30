@@ -291,7 +291,6 @@ impl Scan {
             Feature::TextBlocks => ("Text Blocks", range),
             Feature::PatternMatchingInstanceof => ("Type Patterns", whole),
             Feature::RecordPatterns => ("Record Pattern", whole),
-            Feature::PatternSwitch => ("Pattern Matching in Switch", whole),
             _ => {
                 let d = self.lang.check(f, at(TextRange::empty(range.start())));
                 return self.out.extend(d);
@@ -303,6 +302,25 @@ impl Scan {
                 .arg(f.min_source().to_string())
                 .arg(self.source.to_string())
                 .at(at(range)),
+        );
+    }
+
+    fn ecj_case_pattern(&mut self, pattern: &SyntaxNode) {
+        let Some(case) = pattern.parent().filter(|p| p.kind() == CASE_PATTERN) else {
+            return;
+        };
+        if self.allows(Feature::PatternSwitch) {
+            return;
+        }
+        let range = crate::unused::trimmed_range(&case);
+        let guard = case.next_sibling().filter(|g| g.kind() == GUARD);
+        let end = guard.map_or(range.end(), |g| crate::unused::trimmed_range(&g).end());
+        self.out.push(
+            Diagnostic::error(messages::JAVA_FEATURE_NOT_SUPPORTED)
+                .arg("Pattern Matching in Switch")
+                .arg("21")
+                .arg(self.source.to_string())
+                .at(Span::new(self.file, TextRange::new(range.start(), end))),
         );
     }
 
@@ -694,7 +712,8 @@ impl Scan {
             SWITCH_EXPR => self.check_switch_expr,
             IMPORT_DECL => self.check_module_import && has_token(g, MODULE_KW),
             TYPE_PATTERN if self.lang.ecj => {
-                self.check_pattern_matching && self.ancestor(1) == Some(INSTANCEOF_EXPR)
+                self.check_pattern_matching
+                    || self.check_pattern_switch && self.ancestor(1) == Some(CASE_PATTERN)
             }
             TYPE_PATTERN => {
                 matches!(self.ancestor(1), Some(INSTANCEOF_EXPR | CASE_PATTERN))
@@ -1031,11 +1050,10 @@ impl Scan {
                 }
             }
             TYPE_PATTERN if self.lang.ecj => {
-                if n.parent().is_some_and(|p| p.kind() == INSTANCEOF_EXPR)
-                    && let Some(name) = ast::TypePattern::cast(n.clone()).and_then(|p| p.name())
-                {
+                if let Some(name) = ast::TypePattern::cast(n.clone()).and_then(|p| p.name()) {
                     self.report_in(Feature::PatternMatchingInstanceof, n, name.text_range());
                 }
+                self.ecj_case_pattern(n);
             }
             TYPE_PATTERN
                 if self.source >= 10 && n.parent().is_some_and(|p| p.kind() == CASE_PATTERN) =>
@@ -1078,6 +1096,7 @@ impl Scan {
                     self.report_in(Feature::RecordPatterns, n, t.text_range());
                 }
                 if self.lang.ecj {
+                    self.ecj_case_pattern(n);
                     return;
                 }
                 let mods = n.children().find(|c| c.kind() == MODIFIERS);
@@ -1149,11 +1168,8 @@ impl Scan {
                         });
                 }
             }
-            CASE_PATTERN => self.report_in(
-                Feature::PatternSwitch,
-                n,
-                TextRange::empty(first_token_pos(n)),
-            ),
+            CASE_PATTERN if self.lang.ecj => {}
+            CASE_PATTERN => self.report(Feature::PatternSwitch, first_token_pos(n)),
             STRING_TEMPLATE => {
                 if let Some(t) = ast::StringTemplate::cast(n.clone())
                     .and_then(|t| t.fragment_tokens().into_iter().next())

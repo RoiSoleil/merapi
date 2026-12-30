@@ -1,0 +1,38 @@
+false
+----------
+1. ERROR in A.java (at line 3)
+	switch (o) {
+	        ^
+Cannot switch on a value of type Object. Only convertible int values, strings or enum variables are permitted
+----------
+2. ERROR in A.java (at line 4)
+	case String s -> { }
+	     ^^^^^^^^
+The Java feature 'Type Patterns' is only available with source level 16 and above
+----------
+3. ERROR in A.java (at line 4)
+	case String s -> { }
+	     ^^^^^^^^
+The Java feature 'Pattern Matching in Switch' is only available with source level 21 and above
+----------
+4. ERROR in A.java (at line 10)
+	case Integer j when j > 1 -> { }
+	     ^^^^^^^^^
+The Java feature 'Type Patterns' is only available with source level 16 and above
+----------
+5. ERROR in A.java (at line 10)
+	case Integer j when j > 1 -> { }
+	     ^^^^^^^^^^^^^^^^^^^^
+The Java feature 'Pattern Matching in Switch' is only available with source level 21 and above
+----------
+6. ERROR in A.java (at line 14)
+	case null -> { }
+	     ^^^^
+The Java feature 'Pattern Matching in Switch' is only available with source level 21 and above
+----------
+7. ERROR in A.java (at line 19)
+	return switch (o) { default -> 1; };
+	               ^
+Cannot switch on a value of type Object. Only convertible int values, strings or enum variables are permitted
+----------
+7 problems (7 errors)
