@@ -1270,29 +1270,48 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut can_complete = false;
         let body = if let Some(b) = l.body_block() {
             let block = self.block(&b);
-            can_complete = crate::flow::can_complete_normally(self.cx.file, &block);
-            if !speculative
-                && can_complete
-                && !matches!(ret, Type::Void | Type::Error)
-                && !(self.syms().ecj && block_has_bare_return(&block))
-            {
+            can_complete =
+                crate::flow::can_complete_normally_for(self.cx.file, &block, self.syms().ecj);
+            if !speculative && can_complete && !matches!(ret, Type::Void | Type::Error) {
                 let at = self.lambda_target_span(l, self.span_at(lambda_pos, node));
-                let missing = if self.types().syms.raw && !self.syms().ecj {
-                    format!(
-                        "bad return type in lambda expression\n  (compiler.misc.missing.ret.val: {})",
-                        self.display(ret)
-                    )
+                if self.syms().ecj {
+                    let mut values = Vec::new();
+                    let mut void = false;
+                    lambda_returns(l, &mut values, &mut void);
+                    if !void {
+                        if values.is_empty() && self.ecj_lambda_argument {
+                            let missing =
+                                "bad return type in lambda expression\n  missing return value";
+                            self.functional_error(
+                                at,
+                                &self.in_context(node, missing),
+                                &format!(
+                                    "This lambda expression must return a result of type {}",
+                                    self.display(ret)
+                                ),
+                            );
+                        } else {
+                            self.error(messages::MISSING_RETURN, at, &[self.display(ret)]);
+                        }
+                    }
                 } else {
-                    "bad return type in lambda expression\n  missing return value".to_string()
-                };
-                self.functional_error(
-                    at,
-                    &self.in_context(node, &missing),
-                    &format!(
-                        "This lambda expression must return a result of type {}",
-                        self.display(ret)
-                    ),
-                );
+                    let missing = if self.types().syms.raw {
+                        format!(
+                            "bad return type in lambda expression\n  (compiler.misc.missing.ret.val: {})",
+                            self.display(ret)
+                        )
+                    } else {
+                        "bad return type in lambda expression\n  missing return value".to_string()
+                    };
+                    self.functional_error(
+                        at,
+                        &self.in_context(node, &missing),
+                        &format!(
+                            "This lambda expression must return a result of type {}",
+                            self.display(ret)
+                        ),
+                    );
+                }
             }
             block
         } else if let Some(e) = l.body_expr() {
@@ -1656,24 +1675,28 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && r.syntax().children().any(|c| c.kind() == ERROR);
                 if !broken {
                     let shown = self.display(ty);
-                    let owner = r.syntax().ancestors().find(|a| a.kind() == LAMBDA_EXPR);
-                    let missing = if self.types().syms.raw && !self.syms().ecj {
-                        format!(
-                            "bad return type in lambda expression\n  (compiler.misc.missing.ret.val: {})",
-                            self.display(ty)
-                        )
+                    if self.syms().ecj {
+                        self.error(messages::MISSING_RETURN, at, &[shown]);
                     } else {
-                        "bad return type in lambda expression\n  missing return value".to_string()
-                    };
-                    let missing = match owner {
-                        Some(l) => self.in_context(&l, &missing),
-                        None => missing,
-                    };
-                    self.functional_error(
-                        at,
-                        &missing,
-                        &format!("This lambda expression must return a result of type {shown}"),
-                    );
+                        let owner = r.syntax().ancestors().find(|a| a.kind() == LAMBDA_EXPR);
+                        let missing = if self.types().syms.raw {
+                            format!(
+                                "bad return type in lambda expression\n  (compiler.misc.missing.ret.val: {})",
+                                self.display(ty)
+                            )
+                        } else {
+                            "bad return type in lambda expression\n  missing return value".to_string()
+                        };
+                        let missing = match owner {
+                            Some(l) => self.in_context(&l, &missing),
+                            None => missing,
+                        };
+                        self.functional_error(
+                            at,
+                            &missing,
+                            &format!("This lambda expression must return a result of type {shown}"),
+                        );
+                    }
                 }
                 StmtKind::Return(None)
             }
@@ -2148,7 +2171,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.serializable_lambda = self
             .types()
             .is_subtype(&info.target, &Type::class(self.syms().serializable));
+        let saved_ecj_arg = std::mem::replace(&mut self.ecj_lambda_argument, argument);
         let body = self.lambda_body(l, &param_types, &ret, false);
+        self.ecj_lambda_argument = saved_ecj_arg;
         self.serializable_lambda = saved_ser_lambda;
         if !self.syms().ecj {
             self.check_accessible_type(&info.target, Some(at), true);
@@ -2197,6 +2222,13 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn is_lambda_var(&self, c: &ast::ClassType) -> bool {
         crate::attr::is_var(c) && self.lambda_var_source() >= 10
+    }
+
+    pub(crate) fn ecj_lambda_elided(&self, l: &ast::LambdaExpr) -> bool {
+        l.parameters().iter().any(|p| {
+            p.ty().is_none()
+                || matches!(p.ty(), Some(ast::Type::ClassType(c)) if self.is_lambda_var(&c))
+        })
     }
 
     pub(crate) fn ecj_mixed_var_param(
@@ -3163,6 +3195,122 @@ pub(crate) fn lambda_returns(
     }
 }
 
+
+fn ecj_shape_dnc_unresolved(l: &ast::LambdaExpr) -> bool {
+    let Some(b) = l.body_block() else {
+        return false;
+    };
+    let Some(last) = b.statements().last() else {
+        return false;
+    };
+    ecj_shape_dnc_stmt_unresolved(&last)
+}
+
+fn ecj_shape_dnc_stmt_unresolved(s: &ast::Stmt) -> bool {
+    match s {
+        ast::Stmt::Block(b) => b
+            .statements()
+            .last()
+            .is_some_and(|s| ecj_shape_dnc_stmt_unresolved(&s)),
+        ast::Stmt::IfStmt(i) => {
+            i.then_branch()
+                .is_some_and(|s| ecj_shape_dnc_stmt_unresolved(&s))
+                && i.else_branch()
+                    .is_some_and(|s| ecj_shape_dnc_stmt_unresolved(&s))
+        }
+        ast::Stmt::WhileStmt(w) => w
+            .body()
+            .is_none_or(|b| !ecj_shape_breaks_out(b.syntax(), None)),
+        ast::Stmt::DoStmt(d) => d
+            .body()
+            .is_none_or(|b| !ecj_shape_breaks_out(b.syntax(), None)),
+        ast::Stmt::ForStmt(f) => f
+            .body()
+            .is_none_or(|b| !ecj_shape_breaks_out(b.syntax(), None)),
+        ast::Stmt::ForeachStmt(_) => false,
+        ast::Stmt::TryStmt(t) => {
+            let try_dnc = t.body().is_some_and(|b| ecj_shape_dnc_block_unresolved(&b));
+            let catches_dnc = t
+                .catches()
+                .all(|c| c.body().is_some_and(|b| ecj_shape_dnc_block_unresolved(&b)));
+            if try_dnc && catches_dnc {
+                true
+            } else if let Some(f) = t.finally() {
+                f.body().is_some_and(|b| ecj_shape_dnc_block_unresolved(&b))
+            } else {
+                false
+            }
+        }
+        ast::Stmt::SynchronizedStmt(s) => {
+            s.body().is_some_and(|b| ecj_shape_dnc_block_unresolved(&b))
+        }
+        ast::Stmt::LabeledStmt(l) => {
+            let label = l.label().map(|t| ast::token_name(&t).into_owned());
+            l.body().is_some_and(|b| {
+                !ecj_shape_breaks_out(b.syntax(), label.as_deref())
+                    && ecj_shape_dnc_stmt_unresolved(&b)
+            })
+        }
+        ast::Stmt::SwitchStmt(sw) => ecj_shape_switch_dnc(sw, false, false),
+        ast::Stmt::ReturnStmt(_)
+        | ast::Stmt::ThrowStmt(_)
+        | ast::Stmt::BreakStmt(_)
+        | ast::Stmt::ContinueStmt(_)
+        | ast::Stmt::YieldStmt(_) => true,
+        _ => false,
+    }
+}
+
+fn ecj_shape_dnc_block_unresolved(b: &ast::Block) -> bool {
+    b.statements()
+        .last()
+        .is_some_and(|s| ecj_shape_dnc_stmt_unresolved(&s))
+}
+
+fn ecj_shape_switch_dnc(sw: &ast::SwitchStmt, exhaustive: bool, default_case: bool) -> bool {
+    let Some(block) = sw.block() else {
+        return false;
+    };
+    let mut statements = Vec::new();
+    for case in block.cases() {
+        match case {
+            ast::SwitchCase::SwitchGroup(g) => statements.extend(g.statements()),
+            ast::SwitchCase::SwitchRule(r) => {
+                if let Some(body) = r.body() {
+                    statements.push(body);
+                }
+            }
+        }
+    }
+    if statements.is_empty() || (!exhaustive && !default_case) {
+        return false;
+    }
+    if statements
+        .iter()
+        .any(|s| ecj_shape_breaks_out(s.syntax(), None))
+    {
+        return false;
+    }
+    statements.last().is_some_and(ecj_shape_dnc_stmt_unresolved)
+}
+
+fn ecj_shape_breaks_out(node: &merapi_syntax::SyntaxNode, label: Option<&str>) -> bool {
+    use merapi_syntax::SyntaxKind::*;
+    match node.kind() {
+        LAMBDA_EXPR | CLASS_BODY => false,
+        WHILE_STMT | DO_STMT | FOR_STMT | FOREACH_STMT | SWITCH_STMT if label.is_none() => false,
+        BREAK_STMT => {
+            let found = ast::BreakStmt::cast(node.clone()).and_then(|b| b.label());
+            match (label, found) {
+                (None, None) => true,
+                (Some(want), Some(got)) => ast::token_name(&got) == want,
+                _ => false,
+            }
+        }
+        _ => node.children().any(|c| ecj_shape_breaks_out(&c, label)),
+    }
+}
+
 impl<'a, 'c> LambdaArg<'a, 'c> {
     fn pos(&self) -> u32 {
         u32::from(start(self.node.syntax()))
@@ -3266,6 +3414,13 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
     ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
         let mut call_thrown = Vec::new();
         let void = matches!(ret, Type::Void);
+        let ecj = self.env.syms().ecj;
+        let elided = ecj && self.env.ecj_lambda_elided(&self.node);
+        let mut values = Vec::new();
+        let mut has_void_return = false;
+        if !body.expression && !void {
+            lambda_returns(&self.node, &mut values, &mut has_void_return);
+        }
         if body.expression {
             let r = body.returns.first();
             if void {
@@ -3308,6 +3463,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                         MethodCheckDetail::functional(pos, "unexpected return value"),
                     ));
                 }
+                (None, false) if elided => {}
                 (None, false) => {
                     let missing = if self.explicit.is_some()
                         && self.env.types().syms.raw
@@ -3330,7 +3486,16 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
             }
         }
         if body.can_complete && !void && !matches!(ret, Type::Error) {
-            return Err(self.wrap_return(pos, self.env.missing_return(cx, pos, ret, true)));
+            let missing = if elided {
+                false
+            } else if ecj {
+                has_void_return || values.is_empty()
+            } else {
+                true
+            };
+            if missing {
+                return Err(self.wrap_return(pos, self.env.missing_return(cx, pos, ret, true)));
+            }
         }
         cx.complete_pending(own)?;
         Ok(call_thrown)
@@ -3355,51 +3520,6 @@ fn void_body_message(target: Option<&'static str>) -> String {
     match target {
         Some(target) => format!("bad return type in lambda expression\n  {target}"),
         None => "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)".to_string(),
-    }
-}
-
-fn block_has_bare_return(block: &Block) -> bool {
-    block.stmts.iter().any(|s| stmt_has_bare_return(s, true))
-}
-
-fn stmt_has_bare_return(s: &Stmt, erroneous: bool) -> bool {
-    if erroneous && matches!(&s.kind, StmtKind::Return(None)) {
-        return true;
-    }
-    s.parts().iter().any(|part| match part {
-        crate::walk::Part::Stmt(st) => stmt_has_bare_return(st, erroneous),
-        crate::walk::Part::Expr(e) => expr_has_bare_return(e, erroneous),
-    })
-}
-
-fn expr_has_bare_return(e: &Expr, erroneous: bool) -> bool {
-    match &e.kind {
-        ExprKind::Lambda(l) => {
-            let inner = !matches!(l.func.desc_ret, Type::Void | Type::Error);
-            l.body.stmts.iter().any(|s| stmt_has_bare_return(s, inner))
-        }
-        ExprKind::Switch(sw) => {
-            expr_has_bare_return(&sw.selector, erroneous)
-                || sw.cases.iter().any(|c| {
-                    c.stmts.iter().any(|s| stmt_has_bare_return(s, erroneous))
-                        || c.guard
-                            .as_ref()
-                            .is_some_and(|g| expr_has_bare_return(g, erroneous))
-                })
-        }
-        ExprKind::Let { stmts, expr } => {
-            stmts.iter().any(|s| stmt_has_bare_return(s, erroneous))
-                || expr_has_bare_return(expr, erroneous)
-        }
-        _ => {
-            let mut found = false;
-            e.for_each_child(&mut |c| {
-                if !found {
-                    found = expr_has_bare_return(c, erroneous);
-                }
-            });
-            found
-        }
     }
 }
 
@@ -3664,6 +3784,21 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
                     false => "unexpected return value",
                 };
                 return Err(MethodCheckDetail::functional(pos, message));
+            }
+        } else if self.env.syms().ecj {
+            let compatible = if has_void_return {
+                false
+            } else if !rets.is_empty() {
+                true
+            } else if self.env.ecj_lambda_elided(&self.node) {
+                ecj_shape_dnc_unresolved(&self.node)
+            } else {
+                !self.can_complete_normally()
+            };
+            if !compatible {
+                return Err(
+                    self.wrap_return(pos, self.env.missing_return(cx, pos, &desc.ret, false))
+                );
             }
         } else if has_void_return || self.can_complete_normally() {
             return Err(self.wrap_return(pos, self.env.missing_return(cx, pos, &desc.ret, false)));

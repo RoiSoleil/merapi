@@ -598,6 +598,10 @@ pub(crate) fn breaks_to(file: FileId, s: &Stmt, target: TargetId) -> bool {
 }
 
 pub(crate) fn can_complete_normally(file: FileId, block: &Block) -> bool {
+    can_complete_normally_for(file, block, false)
+}
+
+pub(crate) fn can_complete_normally_for(file: FileId, block: &Block, ecj: bool) -> bool {
     let mut flow = Alive {
         names: Vec::new(),
         unnamed: Vec::new(),
@@ -609,7 +613,7 @@ pub(crate) fn can_complete_normally(file: FileId, block: &Block) -> bool {
         legacy_exhaustive: false,
         missing_cases: false,
         live_breaks: Vec::new(),
-        ecj: false,
+        ecj,
     };
     flow.stats(&block.stmts);
     flow.alive != Liveness::Dead

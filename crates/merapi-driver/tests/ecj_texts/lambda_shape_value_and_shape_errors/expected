@@ -1,0 +1,23 @@
+false
+----------
+1. ERROR in X.java (at line 11)
+	J assigned = () -> {
+	             ^^^^^
+This method must return a result of type String
+----------
+2. ERROR in X.java (at line 17)
+	goo((x) -> {
+	    ^^^^^^
+This method must return a result of type String
+----------
+3. ERROR in X.java (at line 23)
+	goo((x) -> {
+	    ^^^^^^
+This lambda expression must return a result of type String
+----------
+4. ERROR in X.java (at line 28)
+	gooJ(() -> {});
+	^^^^
+The method gooJ(J) in the type X is not applicable for the arguments (() -> {})
+----------
+4 problems (4 errors)

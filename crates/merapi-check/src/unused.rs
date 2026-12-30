@@ -383,6 +383,16 @@ pub fn is_lambda_missing_return(sources: &Sources, d: &Diagnostic) -> bool {
     lambda_at(sources, l.span.file, l.span.range.start()).is_some()
 }
 
+pub fn is_lambda_should_return(sources: &Sources, d: &Diagnostic) -> bool {
+    if d.key != messages::MISSING_RETURN {
+        return false;
+    }
+    let Some(l) = d.primary.as_ref() else {
+        return false;
+    };
+    lambda_at(sources, l.span.file, l.span.range.start()).is_some()
+}
+
 impl Tainted {
     pub fn new(
         sources: &Sources,
@@ -948,6 +958,21 @@ impl Tainted {
                         )
                 })
         })
+    }
+
+    pub fn suppress_lambda_should_return(&self, sources: &Sources, d: &Diagnostic) -> bool {
+        if self.tagged.is_empty() || d.key != messages::MISSING_RETURN {
+            return false;
+        }
+        let Some(l) = d.primary.as_ref() else {
+            return false;
+        };
+        let Some(lambda) = lambda_at(sources, l.span.file, l.span.range.start()) else {
+            return false;
+        };
+        lambda
+            .ancestors()
+            .any(|n| self.tagged.contains(&(l.span.file, n.text_range())))
     }
 
     pub fn suppress_lambda_missing(&self, sources: &Sources, d: &Diagnostic) -> bool {

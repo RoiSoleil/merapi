@@ -4559,7 +4559,8 @@ fn ecj_attribution_shown(
     sources: &merapi_check::Sources,
     d: &Diagnostic,
 ) -> bool {
-    (!(ecj_flow_error(d) || unlikely_argument(d))
+    let lambda_return = merapi_check::unused::is_lambda_should_return(sources, d);
+    (!((ecj_flow_error(d) && !lambda_return) || unlikely_argument(d))
         || d.primary.as_ref().is_none_or(|l| {
             !tainted.covers_at(sources, l.span.file, l.span.range.start())
                 && (unlikely_argument(d)
@@ -4571,6 +4572,7 @@ fn ecj_attribution_shown(
         && !tainted.flow_suppressed(d)
         && !tainted.body_of_broken_interface(d)
         && !tainted.suppress_lambda_missing(sources, d)
+        && !tainted.suppress_lambda_should_return(sources, d)
         && d.primary
             .as_ref()
             .is_none_or(|l| !tainted.syntax_suppressed(l.span.file, l.span.range.start()))
@@ -4610,7 +4612,8 @@ fn ecj_bodies_only(unit: &ParsedFile, diagnostics: &[Diagnostic]) -> bool {
 }
 
 fn ecj_flow_error(d: &Diagnostic) -> bool {
-    d.key == merapi_check::messages::CANT_ASSIGN_FINAL_FIELD
+    d.key == merapi_check::messages::MISSING_RETURN
+        || d.key == merapi_check::messages::CANT_ASSIGN_FINAL_FIELD
         || d.key == merapi_check::messages::RETURN_OUTSIDE_METHOD
         || d.key == merapi_check::messages::ECJ_COMPACT_FINAL_FIELD_ASSIGNMENT
         || d.key == merapi_check::messages::CANT_ASSIGN_FINAL

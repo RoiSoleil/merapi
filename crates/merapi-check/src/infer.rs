@@ -3276,15 +3276,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 });
             }
             let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, false);
-            let direct = !self.syms().ecj
-                && match node.syntax().kind() {
-                    LAMBDA_EXPR | CONDITIONAL_EXPR | SWITCH_EXPR => true,
-                    PAREN_EXPR => {
-                        let inner = strip(&node);
-                        !matches!(inner, ast::Expr::CastExpr(_)) && !is_poly_call(&inner)
-                    }
-                    _ => false,
-                };
+            let direct = match node.syntax().kind() {
+                LAMBDA_EXPR | CONDITIONAL_EXPR | SWITCH_EXPR => true,
+                PAREN_EXPR => {
+                    let inner = strip(&node);
+                    !matches!(inner, ast::Expr::CastExpr(_)) && !is_poly_call(&inner)
+                }
+                _ => false,
+            };
             let prev_argument = std::mem::replace(&mut self.lambda_is_argument, direct);
             let e = if is_conditional_expr(&node) {
                 self.expr_targeted(&node, &formal)
