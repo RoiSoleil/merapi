@@ -1082,6 +1082,7 @@ errors/lambda-final-field
 errors/lambda-flow
 errors/lambda-functional-anno
 errors/lambda-intersection-component
+errors/lambda-nested-return-context
 errors/lambda-pending-call-thrown
 errors/lambda-pending-infer-caught
 errors/lambda-pretty-nested-block

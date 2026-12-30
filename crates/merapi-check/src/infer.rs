@@ -2513,7 +2513,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Some(vars) => vars,
             None => self.method_tvars(base.method),
         };
-        let checked = matches!(e, MethodCheckError::Inference(_));
+        let checked = true;
         let msg = self.numbered(&tvars, || {
             let reason = self.check_error_message_diamond(cargs, &e);
             let reason = match diamond {
