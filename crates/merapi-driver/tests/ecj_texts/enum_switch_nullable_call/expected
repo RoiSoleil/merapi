@@ -1,0 +1,23 @@
+false
+----------
+1. WARNING in X.java (at line 6)
+	switch (value()) {
+	        ^^^^^^^
+The enum constant A needs a corresponding case label in this enum switch on X.E
+----------
+2. ERROR in X.java (at line 6)
+	switch (value()) {
+	        ^^^^^^^
+Potential null pointer access: The method value() may return null
+----------
+3. WARNING in X.java (at line 9)
+	switch (e) {
+	        ^
+The enum constant A needs a corresponding case label in this enum switch on X.E
+----------
+4. ERROR in X.java (at line 9)
+	switch (e) {
+	        ^
+Potential null pointer access: this expression has a '@Nullable' type
+----------
+4 problems (2 errors, 2 warnings)

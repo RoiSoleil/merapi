@@ -2737,6 +2737,9 @@ impl Collect<'_> {
         let Some(n) = self.nulls else {
             return;
         };
+        if synthetic_enum_selector(e) {
+            return;
+        }
         if !matches!(e.kind, ExprKind::Unbox { .. }) {
             let nt = self.ntype(e);
             let nf = self.facts.nulls.get_or_insert_with(Default::default);
@@ -2881,6 +2884,26 @@ impl Collect<'_> {
             }
             _ => {}
         }
+    }
+}
+
+fn synthetic_enum_selector(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Invoke {
+            receiver: Some(r),
+            method,
+            ..
+        } => {
+            method.name.as_str() == "ordinal"
+                && method.descriptor.as_str() == "()I"
+                && r.pos == e.pos
+        }
+        ExprKind::ArrayElement { array, index } => {
+            index.pos == e.pos
+                && matches!(array.kind, ExprKind::StaticField { .. })
+                && synthetic_enum_selector(index)
+        }
+        _ => false,
     }
 }
 
