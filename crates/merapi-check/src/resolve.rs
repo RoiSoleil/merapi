@@ -3645,6 +3645,7 @@ impl Attr<'_, '_> {
             _ => overrides(a, b),
         };
         let mut found: Vec<MethodId> = Vec::new();
+        let mut implementations: Vec<MethodId> = Vec::new();
         let interfaces = abstracts.iter().chain(&defaults).filter_map(Type::class_id);
         for class in classes.into_iter().chain(interfaces) {
             let named = model.methods_named(class, cand.name.as_str());
@@ -3656,12 +3657,27 @@ impl Attr<'_, '_> {
                     || info.is_varargs() != cand.varargs
                     || !mt.override_equivalent(&mt.method_type(site_ty, m), &wanted)
                     || !self.accessible(m.class, info.flags, site)
-                    || !self.not_overridden_in(mt, site_ty, site, m)
                 {
                     continue;
                 }
                 if !info.flags.intersects(kinds) {
-                    return None;
+                    if !found.iter().any(|&f| overrides(f, m)) {
+                        return None;
+                    }
+                    implementations.push(m);
+                    continue;
+                }
+                let own = mt.method_type(site_ty, m);
+                let implemented = types.is_interface(m.class)
+                    && implementations.iter().any(|&c| {
+                        let implementation = mt.method_type(site_ty, c);
+                        mt.is_sub_signature(&implementation, &own)
+                            && (types.is_same_type(&implementation.ret, &own.ret)
+                                || implementation.ret.is_reference()
+                                    && types.is_subtype(&implementation.ret, &own.ret))
+                    });
+                if implemented || !self.not_overridden_in(mt, site_ty, site, m) {
+                    continue;
                 }
                 match found.as_slice() {
                     [] => found.push(m),
