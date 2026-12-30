@@ -296,10 +296,10 @@ basic/name-clash-overriding-generic
 basic/nested-access
 basic/nested-access-boxed
 basic/nested-access-release8
+basic/nested-call-casts-before-25
 basic/nested-call-eager-capture-once
 basic/nested-call-lambda-bound
 basic/nested-call-overloads
-basic/nested-call-parent-context
 basic/nested-call-reachable-variables
 basic/nested-generic
 basic/nested-lambdas

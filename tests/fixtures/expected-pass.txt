@@ -313,6 +313,7 @@ basic/nested-access
 basic/nested-access-boxed
 basic/nested-access-boxed-release8
 basic/nested-access-release8
+basic/nested-call-casts-before-25
 basic/nested-call-eager-capture-once
 basic/nested-call-lambda-bound
 basic/nested-call-overloads
