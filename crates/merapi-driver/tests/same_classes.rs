@@ -144,3 +144,16 @@ fn equivalent_inherited_methods_are_chosen_like_javac() {
         same_classes(name);
     }
 }
+
+#[test]
+fn references_to_equivalent_inherited_methods_are_chosen_like_javac() {
+    for name in [
+        "InheritedReferences",
+        "References1283",
+        "References0043",
+        "ReferencesToDefaults",
+        "ReferencesToCovariant",
+    ] {
+        same_classes(name);
+    }
+}

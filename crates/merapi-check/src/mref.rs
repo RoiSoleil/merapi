@@ -1556,7 +1556,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.select_super = prev;
         let ids: Vec<MethodId> = cands.iter().filter_map(|c| c.method).collect();
         let arg_types: Vec<ArgType<'_>> = args.iter().cloned().map(ArgType::Standalone).collect();
-        let res = mt.resolve_method(&cap, &ids, &arg_types, targs);
+        let mut res = mt.resolve_method(&cap, &ids, &arg_types, targs);
+        if !self.syms().ecj
+            && let Selection::Found(m) = res.selection
+            && let Some(cand) = cands.iter().find(|c| c.method == Some(m))
+            && (cand.equivalents || cands.len() > 1)
+            && let Some(choice) = self.inherited_choice(site, class, cand)
+        {
+            res.selection = Selection::Found(choice);
+            for c in res.candidates.iter_mut().filter(|c| c.method == m) {
+                c.method = choice;
+            }
+        }
         out.kind = match &res.selection {
             Selection::Found(m) if !static_sel => from_flags(mt.method_flags(*m)),
             Selection::Found(_) | Selection::Ambiguous(_) => res

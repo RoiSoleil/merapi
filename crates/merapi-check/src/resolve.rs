@@ -3672,7 +3672,7 @@ impl Attr<'_, '_> {
         found.reverse();
         let pick = match found.as_slice() {
             [single] => *single,
-            many => mt.merged_inherited(many, site_ty)?,
+            many => mt.merged_abstract(many, site_ty)?,
         };
         let ret = &mt.method_type(site_ty, pick).ret;
         (pick != chosen && types.is_same_type(ret, &wanted.ret)).then_some(pick)

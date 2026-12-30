@@ -573,7 +573,8 @@ impl Types<'_> {
                         .all(|(a, b)| self.is_same_type(a, b))
             })
         });
-        self.merge_abstracts(ambiguous, site)
+        let kinds = Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0);
+        self.merge_methods(ambiguous, site, kinds)
             .filter(|_| same)
             .map(|d| d.method)
     }
@@ -649,11 +650,6 @@ impl Types<'_> {
             others.all(|(_, other)| fits(current, other))
         })?;
         Some(order[first])
-    }
-
-    pub fn merged_inherited(&self, ambiguous: &[MethodId], site: &Type) -> Option<MethodId> {
-        let kinds = Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0);
-        self.merge_methods(ambiguous, site, kinds).map(|d| d.method)
     }
 
     fn merge_abstracts(&self, ambiguous: &[MethodId], site: &Type) -> Option<Descriptor> {
