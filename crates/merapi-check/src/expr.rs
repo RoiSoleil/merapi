@@ -5954,6 +5954,25 @@ impl<'a, 'c> Attr<'a, 'c> {
             Type::Null => "null".to_string(),
             Type::Array(e) => format!("{}[]", self.ecj_captured_type_into(e, captures, seen)),
             Type::TypeVar(v) => self.ecj_short_type(&Type::TypeVar(*v)),
+            Type::Captured(c) if c.is_fresh() && !c.is_unnamed() => {
+                let name = c.name().map(|n| n.to_string()).unwrap_or_default();
+                let key = format!("fresh{}", c.id());
+                let start = format!("capture-Y#0-of {name}");
+                if seen.iter().any(|(k, _)| *k == key) {
+                    return start;
+                }
+                seen.push((key.clone(), 0));
+                let bounds: Vec<String> = match c.upper() {
+                    Type::Intersection(i) => i
+                        .explicit_components()
+                        .iter()
+                        .map(|b| self.ecj_captured_type_into(b, captures, seen))
+                        .collect(),
+                    t => vec![self.ecj_captured_type_into(t, captures, seen)],
+                };
+                seen.retain(|(k, _)| *k != key);
+                format!("{start} extends {}", bounds.join("&"))
+            }
             Type::Captured(c) => {
                 let wildcard_key = match &c.wildcard {
                     Wildcard::Unbounded => "?".to_string(),

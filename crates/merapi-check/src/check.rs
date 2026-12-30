@@ -3882,8 +3882,14 @@ impl<'a> ClassCx<'a> {
                 Diagnostic::error(messages::ANONYMOUS_DIAMOND_METHOD_DOES_NOT_OVERRIDE_SUPERCLASS)
                     .arg("(due to <>, every non-private method declared in this anonymous class must override or implement a method from a supertype)")
                     .arg(self.method_desc(&m))
-                    .arg(self.types.type_class_display(self.class))
-                    .at(Span::new(self.file, TextRange::empty(pos))),
+                    .arg(match ecj {
+                        true => self.ecj_owner_name(self.class),
+                        false => self.types.type_class_display(self.class),
+                    })
+                    .at(match ecj {
+                        true => self.ecj_header_span_for(m.index, pos),
+                        false => Span::new(self.file, TextRange::empty(pos)),
+                    }),
             );
         } else if let Some(at) = annotation
             && !ecj

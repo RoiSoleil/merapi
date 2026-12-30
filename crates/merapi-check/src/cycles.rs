@@ -1044,7 +1044,7 @@ impl Checker<'_> {
     fn ecj_ref_span(&self, c: usize, ct: &ast::ClassType) -> merapi_span::Span {
         let class = &self.sources.classes()[c];
         let file = self.sources.files[class.file].file;
-        node_span(file, ct.syntax().text_range().start(), ct.syntax())
+        crate::sealed::type_ref_span(file, &ast::Type::ClassType(ct.clone()))
     }
 
     fn ecj_active_enclosing(&self, t: usize) -> Option<usize> {
