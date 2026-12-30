@@ -5634,6 +5634,15 @@ impl Attr<'_, '_> {
 
     pub fn report_ambiguous(&mut self, a: &Cand, b: &Cand, name: &str, at: Span) {
         let types = self.types();
+        let derived = self.syms().ecj
+            && a.owner != b.owner
+            && (types.is_subclass(b.owner, a.owner)
+                || types.is_interface(a.owner) && !types.is_interface(b.owner));
+        let (a, b) = match derived {
+            true => (b, a),
+            false => (a, b),
+        };
+        let types = self.types();
         let model = self.model();
         let mut shown_types = Vec::new();
         let mut describe = |c: &Cand| {
