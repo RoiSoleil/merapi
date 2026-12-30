@@ -1,0 +1,48 @@
+false
+----------
+1. WARNING in A.java (at line 3)
+	A: while (i == 0) {
+	^
+The label A is never explicitly referenced
+----------
+2. ERROR in A.java (at line 7)
+	break A;
+	^^^^^^^^
+Breaking out of switch expressions not permitted
+----------
+3. ERROR in A.java (at line 9)
+	yield 1;
+	^^^^^^^^
+Unreachable code
+----------
+4. ERROR in A.java (at line 11)
+	case 1: continue;
+	        ^^^^^^^^^
+Continue out of switch expressions not permitted
+----------
+5. ERROR in A.java (at line 12)
+	default: break B;
+	         ^^^^^^^^
+Breaking out of switch expressions not permitted
+----------
+6. ERROR in A.java (at line 12)
+	default: break B;
+	               ^^
+A switch labeled block in a switch expression must yield a value or throw an an exception
+----------
+7. ERROR in A.java (at line 19)
+	case 0 -> { i = 1; }
+	                  ^^
+A switch labeled block in a switch expression must yield a value or throw an an exception
+----------
+8. ERROR in A.java (at line 24)
+	}
+	^^
+A switch labeled block in a switch expression must yield a value or throw an an exception
+----------
+9. ERROR in A.java (at line 31)
+	default: i = 2;
+	            ^^
+A switch labeled block in a switch expression must yield a value or throw an an exception
+----------
+9 problems (8 errors, 1 warning)

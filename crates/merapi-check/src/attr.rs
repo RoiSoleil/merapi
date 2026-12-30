@@ -1767,6 +1767,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 }
                 match found {
+                    None if pending && self.syms().ecj => {
+                        self.error(crossing, at, &[]);
+                        StmtKind::Break(TargetId(u32::MAX))
+                    }
                     None => {
                         self.error(messages::UNDEF_LABEL, at, &[name.to_string()]);
                         StmtKind::Break(TargetId(u32::MAX))

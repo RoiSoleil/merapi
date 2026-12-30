@@ -540,6 +540,7 @@ impl Alive {
                 if self.alive == Liveness::Alive {
                     self.live_breaks.push(*t);
                 }
+            StmtKind::Break(TargetId(u32::MAX)) if self.ecj => {}
                 self.pending.push(Jump::Break(*t));
                 self.alive = Liveness::Dead;
             }

@@ -4449,7 +4449,7 @@ fn label_referenced(node: &SyntaxNode, label: &str) -> bool {
                     return true;
                 }
             }
-            LAMBDA_EXPR | CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL
+            LAMBDA_EXPR | SWITCH_EXPR | CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL
             | ANNOTATION_TYPE_DECL => {}
             _ => {
                 if label_referenced(&child, label) {
