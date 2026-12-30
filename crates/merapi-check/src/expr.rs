@@ -5216,6 +5216,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let at = match node.parent().filter(|p| p.kind() == EXPR_STMT) {
             Some(stmt) if self.cx.sources.options.ecj.active => self.span_at(start(node), &stmt),
+            _ if !is_this && mc.receiver().is_some() => {
+                let dot = token_of(node, |k| k == DOT)
+                    .map(|t| t.text_range().start())
+                    .unwrap_or_else(|| start(node));
+                self.span_at(dot, node)
+            }
             _ => self.span_at(start(node), node),
         };
         let prologue = std::mem::replace(&mut self.in_prologue, true);

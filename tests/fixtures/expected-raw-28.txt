@@ -1283,6 +1283,7 @@ errors/qualified-new-inaccessible-argument
 errors/qualified-new-inaccessible-member
 errors/qualified-new-of-static-class
 errors/qualified-super
+errors/qualified-super-ctor-position
 errors/qualified-super-errors
 errors/qualified-supertype-order
 errors/qualified-this-final-assign
