@@ -36,6 +36,9 @@ fn compare(jdk: &Jdk, directory: &str) {
                 let text = fs::read_to_string(file.path()).unwrap();
                 fs::write(work.path().join(&name), text.replace("\r\n", "\n")).unwrap();
             }
+            if name.ends_with(".class") {
+                fs::copy(file.path(), work.path().join(&name)).unwrap();
+            }
             if name.ends_with(".java") {
                 sources.push(name);
             }

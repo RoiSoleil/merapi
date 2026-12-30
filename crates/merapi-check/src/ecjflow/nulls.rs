@@ -1617,7 +1617,17 @@ impl<'a> Nulls<'a> {
                 type_params: Vec::new(),
             });
         }
-        if !self.type_use {
+        let binary = !self.env.units.contains_key(&owner);
+        if self.type_use && binary {
+            if ret.is_reference() && ret.tag & MASK == 0 {
+                ret.tag = decl_tag;
+            }
+            for (p, t) in params.iter_mut().zip(&param_decl_tags) {
+                if p.is_reference() && p.tag & MASK == 0 {
+                    p.tag = *t;
+                }
+            }
+        } else if !self.type_use {
             if ret.is_reference() {
                 ret.tag |= decl_tag;
             }
