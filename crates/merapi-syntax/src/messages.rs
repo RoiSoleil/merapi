@@ -664,6 +664,14 @@ pub const PATTERN_MOD_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     raw: "compiler.err.mod.not.allowed.here: {0}",
 };
 
+pub const ILLEGAL_PATTERN_VARIABLE_MODIFIER: MessageKey = MessageKey {
+    code: "M1192",
+    merapi: "only `final` is allowed on the pattern variable `{0}`",
+    javac: "modifier not allowed here",
+    ecj: "Illegal modifier for the pattern variable {0}; only final is permitted",
+    raw: "",
+};
+
 pub const ILLEGAL_MODIFIERS: MessageKey = MessageKey {
     code: "M1190",
     merapi: "modifiers are not allowed here",
@@ -1005,6 +1013,7 @@ pub const ALL: &[MessageKey] = &[
     PROCESSOR_MISSING_FROM_STRING_TEMPLATE,
     PATTERN_MOD_NOT_ALLOWED_HERE,
     ILLEGAL_MODIFIERS,
+    ILLEGAL_PATTERN_VARIABLE_MODIFIER,
     RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED,
     INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT,
     INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME,

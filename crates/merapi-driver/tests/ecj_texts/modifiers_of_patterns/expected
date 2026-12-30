@@ -1,0 +1,48 @@
+false
+----------
+1. ERROR in A.java (at line 4)
+	if (o instanceof public String) { }
+	                 ^^^^^^^^^^^^^
+Syntax error, modifiers are not allowed here
+----------
+2. ERROR in A.java (at line 5)
+	if (o instanceof final String) { }
+	                 ^^^^^^^^^^^^
+Syntax error, modifiers are not allowed here
+----------
+3. ERROR in A.java (at line 6)
+	if (o instanceof public String s) { }
+	                               ^
+Illegal modifier for the pattern variable s; only final is permitted
+----------
+4. ERROR in A.java (at line 7)
+	if (o instanceof static P(int a, final int b)) { }
+	                 ^^^^^^
+Syntax error, modifiers are not allowed here
+----------
+5. ERROR in A.java (at line 8)
+	if (o instanceof P(public int a, final int b)) { }
+	                              ^
+Illegal modifier for the pattern variable a; only final is permitted
+----------
+6. ERROR in A.java (at line 9)
+	if (o instanceof P[](int a, int b)) { }
+	                 ^^^^^^^^^^^^^^^^^
+A record pattern may not specify dimensions
+----------
+7. ERROR in A.java (at line 10)
+	if (o instanceof String(int a)) { }
+	                 ^^^^^^
+Only record types are permitted in a record pattern
+----------
+8. ERROR in A.java (at line 12)
+	case public P(int a, int b): break;
+	     ^^^^^^
+Syntax error, modifiers are not allowed here
+----------
+9. ERROR in A.java (at line 13)
+	case public Object p: break;
+	                   ^
+Illegal modifier for the pattern variable p; only final is permitted
+----------
+9 problems (9 errors)

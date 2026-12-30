@@ -1479,6 +1479,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                         };
                         (ty, Vec::new(), 0)
                     }
+                    Some(ast::Type::ArrayType(a))
+                        if self.syms().ecj
+                            && !top
+                            && a.syntax()
+                                .descendants()
+                                .filter_map(ast::ClassType::cast)
+                                .any(|c| is_var(&c)) =>
+                    {
+                        (target.clone(), Vec::new(), 0)
+                    }
                     Some(t) => {
                         let ty = self.resolve_type_node(&t);
                         let tested = top
@@ -1686,7 +1696,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Type::Class(_) => shown,
                         other => self.display(other),
                     };
-                    self.error(messages::DECONSTRUCTION_PATTERN_ONLY_RECORDS, at, &[shown]);
+                    if self.syms().ecj && matches!(ty, Type::Array(_)) {
+                        let key = crate::ecj_messages::RECORD_PATTERN_DIMENSIONS;
+                        self.error(key, at, &[]);
+                    } else {
+                        let mut at = at;
+                        if let Some(t) = rp.ty().filter(|_| self.syms().ecj) {
+                            at.range = crate::unused::trimmed_range(t.syntax());
+                        }
+                        self.error(messages::DECONSTRUCTION_PATTERN_ONLY_RECORDS, at, &[shown]);
+                    }
                 }
                 Vec::new()
             }

@@ -309,6 +309,7 @@ pub fn lexical(key: MessageKey) -> bool {
 
 pub fn breaks_the_syntax(key: MessageKey) -> bool {
     key.ecj.starts_with("Syntax error")
+        && key != messages::ILLEGAL_MODIFIERS
         && key != messages::TYPE_ANNOTATIONS_ILLEGAL_HERE
         && key != messages::ILLEGAL_MODIFIERS_FOR_ELIDED_TYPE
 }

@@ -468,6 +468,7 @@ fn instanceof_rhs(p: &mut Parser<'_>) {
     }
     match p.current() {
         IDENT | UNDERSCORE => {
+            illegal_variable_modifiers(p, mods);
             p.bump_any();
             m.complete(p, TYPE_PATTERN);
         }
@@ -475,7 +476,11 @@ fn instanceof_rhs(p: &mut Parser<'_>) {
             record_pattern_rest(p, m, mods, annotations);
         }
         _ => {
-            if mods.flags & FINAL_FLAG != 0 {
+            if p.ecj && mods.flags != 0 {
+                let end = p.prev_range().end();
+                let range = merapi_span::TextRange::new(mods.start.start(), end);
+                p.push_error(range, messages::ILLEGAL_MODIFIERS, vec![]);
+            } else if mods.flags & FINAL_FLAG != 0 {
                 p.push_error(
                     type_range,
                     messages::PATTERN_MOD_NOT_ALLOWED_HERE,
@@ -493,6 +498,7 @@ const FINAL_FLAG: u32 = 1 << 5;
 pub(crate) struct PatternMods {
     flags: u32,
     start: merapi_span::TextRange,
+    end: merapi_span::TextSize,
     annotation: Option<merapi_span::TextRange>,
 }
 
@@ -517,7 +523,10 @@ pub(crate) fn pattern_modifiers(p: &mut Parser<'_>) -> PatternMods {
         }
     }
     let flags = super::decls::modifiers(p).map_or(0, |m| m.flags);
-    if let Some(name) = super::decls::javac_lowest_modifier(flags & !FINAL_FLAG) {
+    let end = p.prev_range().end();
+    if !p.ecj
+        && let Some(name) = super::decls::javac_lowest_modifier(flags & !FINAL_FLAG)
+    {
         let range = p.current_range();
         p.push_error(
             range,
@@ -528,6 +537,7 @@ pub(crate) fn pattern_modifiers(p: &mut Parser<'_>) -> PatternMods {
     PatternMods {
         flags,
         start,
+        end,
         annotation,
     }
 }
@@ -561,8 +571,21 @@ pub(crate) fn pattern_rest(p: &mut Parser<'_>, m: Marker, mods: PatternMods) {
         record_pattern_rest(p, m, mods, annotations);
         return;
     }
+    illegal_variable_modifiers(p, mods);
     ident_or_error(p);
     m.complete(p, TYPE_PATTERN);
+}
+
+fn illegal_variable_modifiers(p: &mut Parser<'_>, mods: PatternMods) {
+    if p.ecj && mods.flags & !FINAL_FLAG != 0 {
+        let name = p.nth_text(0).to_string();
+        let range = p.current_range();
+        p.push_error(
+            range,
+            messages::ILLEGAL_PATTERN_VARIABLE_MODIFIER,
+            vec![name],
+        );
+    }
 }
 
 fn parse_type_collecting(
@@ -586,8 +609,9 @@ fn record_pattern_rest(
     annotations: Vec<merapi_span::TextRange>,
 ) {
     if p.ecj {
-        if mods.flags & FINAL_FLAG != 0 {
-            p.push_error(mods.start, messages::ILLEGAL_MODIFIERS, vec![]);
+        if mods.flags != 0 {
+            let range = merapi_span::TextRange::new(mods.start.start(), mods.end);
+            p.push_error(range, messages::ILLEGAL_MODIFIERS, vec![]);
         }
         record_components(p, m);
         return;
