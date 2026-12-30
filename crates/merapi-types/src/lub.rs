@@ -53,6 +53,9 @@ impl Types<'_> {
     }
 
     pub fn lub(&self, ts: &[Type]) -> Type {
+        if self.ecj {
+            return self.ecj_lub(ts);
+        }
         let mut cache = MergeCache::default();
         self.lub_helper(&mut cache, ts)
     }
@@ -315,6 +318,31 @@ impl Types<'_> {
         }
         if self.is_subtype_no_capture(s, t) {
             return s.clone();
+        }
+        if self.ecj {
+            let parts = |t: &Type| match t {
+                Type::Intersection(i) => i.components.to_vec(),
+                t => vec![t.clone()],
+            };
+            let (mut bounds, others) = (parts(t), parts(s));
+            let related = |a: &Type, b: &Type| match (a, b) {
+                (Type::Class(a), Type::Class(b)) => {
+                    self.is_subclass(a.class, b.class) || self.is_subclass(b.class, a.class)
+                }
+                _ => false,
+            };
+            bounds.extend(others.iter().cloned());
+            bounds.retain(|b| !self.is_object_type(b));
+            bounds.sort_by_key(|b| self.is_interface_type(b));
+            let added = |b: &&Type| !self.is_object_type(b);
+            let mut first = parts(t).into_iter().filter(|b| !self.is_object_type(b));
+            let array = |t: &Type| matches!(t, Type::Array(_));
+            if bounds.iter().any(array) && !bounds.iter().all(array) {
+                return Type::Error;
+            }
+            if first.any(|a| others.iter().filter(added).any(|b| related(&a, b))) {
+                return self.make_intersection(bounds);
+            }
         }
         let closure = self.union(&self.closure(t), &self.closure(s));
         self.glb_flattened(&closure, seen)

@@ -1617,7 +1617,11 @@ impl InferenceContext {
                 .next()
                 .unwrap_or(Type::Error)),
             Step::Lower => {
-                let lo = self.filtered_bounds(v, BoundKind::Lower);
+                let mut lo = self.filtered_bounds(v, BoundKind::Lower);
+                if types.ecj {
+                    lo.reverse();
+                    lo.sort_by_key(|t| types.ecj_type_rank(t));
+                }
                 let t = if lo.len() == 1 {
                     lo[0].clone()
                 } else {

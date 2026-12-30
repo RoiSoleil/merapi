@@ -5939,7 +5939,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .iter()
                 .map(|c| self.ecj_captured_type_into(c, captures, seen))
                 .collect::<Vec<_>>()
-                .join("&"),
+                .join(" & "),
             Type::Class(c) => {
                 let leaf = self
                     .model()
@@ -6029,7 +6029,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .iter()
                 .map(|c| self.ecj_short_type(c))
                 .collect::<Vec<_>>()
-                .join("&"),
+                .join(" & "),
             Type::Class(c) => {
                 let leaf = self
                     .model()

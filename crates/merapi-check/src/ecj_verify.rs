@@ -850,7 +850,7 @@ impl Verifier<'_, '_> {
             .arg(self.short_type(&inherited.decl))
             .arg(String::new())
             .arg(self.type_str(&current.sig.ret))
-            .arg(self.type_str(&inherited.sig.ret))
+            .arg(self.type_str(&inherited.sig.ret).replace(" & ", "&"))
             .at(at)
             .lint("unchecked")
     }

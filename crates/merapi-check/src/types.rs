@@ -682,7 +682,7 @@ impl<'a> Types<'a> {
             Type::Intersection(i) => {
                 for (n, c) in i.components.iter().enumerate() {
                     if n > 0 {
-                        out.push('&');
+                        out.push_str(if self.syms.ecj { " & " } else { "&" });
                     }
                     self.write_display(c, out);
                 }
@@ -926,7 +926,7 @@ impl<'a> Types<'a> {
             Type::Intersection(i) => {
                 for (n, c) in i.components.iter().enumerate() {
                     if n > 0 {
-                        out.push('&');
+                        out.push_str(if self.syms.ecj { " & " } else { "&" });
                     }
                     self.write_display_source(c, out);
                 }

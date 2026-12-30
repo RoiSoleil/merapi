@@ -158,6 +158,10 @@ impl Types<'_> {
                     | Type::Error
             ),
             Type::Wildcard(_) => false,
+            Type::Intersection(i) if self.ecj && ics.iter().all(|ic| !ic.free(s)) => i
+                .components
+                .iter()
+                .any(|c| self.is_subtype_in(c, s, false, ics)),
             Type::Class(_) | Type::Intersection(_) => self.is_subtype_class(t, s, ics),
             Type::Array(e) => match s {
                 Type::Array(se) => {
