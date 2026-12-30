@@ -1,0 +1,23 @@
+false
+----------
+1. WARNING in A.java (at line 2)
+	record a;
+	^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+2. ERROR in A.java (at line 3)
+	Object b() { return a; }
+	                    ^
+record cannot be resolved to a type
+----------
+3. ERROR in A.java (at line 4)
+	void c() { a = null; this.a = null; }
+	           ^
+record cannot be resolved to a type
+----------
+4. ERROR in A.java (at line 4)
+	void c() { a = null; this.a = null; }
+	                     ^^^^^^
+record cannot be resolved to a type
+----------
+4 problems (3 errors, 1 warning)

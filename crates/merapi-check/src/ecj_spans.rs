@@ -597,7 +597,9 @@ pub fn restricted_type_name(d: &mut Diagnostic, source: u32, tree: Option<&crate
             }
             Some(None) => return,
             None => {
-                if d.key == messages::PACKAGE_DOES_NOT_EXIST {
+                let token = root.token_at_offset(label.span.range.start());
+                let named = token.right_biased().map(|t| t.text().to_string());
+                if d.key == messages::PACKAGE_DOES_NOT_EXIST || named.as_ref() != d.args.first() {
                     return;
                 }
             }
