@@ -2835,6 +2835,15 @@ fn attempt(
                         .chain(&a.validate_diagnostics)
                 }))
                 .filter(|d| d.severity == merapi_diag::Severity::Error && !ecj_flow_error(d))
+                .filter(|d| {
+                    !options.ecj.as_ref().is_some_and(|c| {
+                        merapi_check::ecj_spans::only_restricted_name(
+                            &sources_db,
+                            d,
+                            c.compliance_level(),
+                        )
+                    })
+                })
                 .filter_map(|d| {
                     merapi_check::unused::tag_position(&sources_db, d).map(|(file, pos)| {
                         (
@@ -2980,6 +2989,9 @@ fn attempt(
                         sources_db.options.javac,
                     );
                     if options.ecj.is_some() {
+                        for d in &mut flow {
+                            merapi_check::ecj_spans::missing_return(&sources_db, d);
+                        }
                         flow.retain(|d| {
                             !(d.key == merapi_check::lint_messages::POSSIBLE_FALL_THROUGH
                                 && d.primary.as_ref().is_some_and(|l| {

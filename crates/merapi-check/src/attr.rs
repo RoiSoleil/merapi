@@ -1879,7 +1879,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 StmtKind::Return(None)
             }
             (Some(e), Some(ty)) => StmtKind::Return(Some(self.expr_to(&e, &ty))),
-            (None, Some(Type::Void)) | (None, Some(Type::Error)) => StmtKind::Return(None),
+            (None, Some(Type::Void)) => StmtKind::Return(None),
+            (None, Some(ty)) if ecj && crate::ecj_spans::unknown_type(&ty) => {
+                let shown = crate::ecj_spans::declared_return_type(node);
+                self.error(messages::MISSING_RETURN_VALUE, at, &[shown]);
+                StmtKind::Return(None)
+            }
+            (None, Some(Type::Error)) => StmtKind::Return(None),
             (None, Some(ty)) => {
                 let broken = self.cx.sources.options.ecj.active
                     && r.syntax().children().any(|c| c.kind() == ERROR);

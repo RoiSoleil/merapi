@@ -1,0 +1,48 @@
+false
+----------
+1. ERROR in A.java (at line 2)
+	Foo a() { return; }
+	^^^
+Foo cannot be resolved to a type
+----------
+2. ERROR in A.java (at line 2)
+	Foo a() { return; }
+	          ^^^^^^^
+This method must return a result of type Foo
+----------
+3. ERROR in A.java (at line 3)
+	Foo.Bar b() { return; }
+	^^^
+Foo cannot be resolved to a type
+----------
+4. ERROR in A.java (at line 3)
+	Foo.Bar b() { return; }
+	              ^^^^^^^
+This method must return a result of type Bar
+----------
+5. ERROR in A.java (at line 4)
+	java.util.List<Foo> c() { return; }
+	               ^^^
+Foo cannot be resolved to a type
+----------
+6. ERROR in A.java (at line 4)
+	java.util.List<Foo> c() { return; }
+	                          ^^^^^^^
+This method must return a result of type List<Foo>
+----------
+7. ERROR in A.java (at line 5)
+	Foo[] d() { }
+	^^^
+Foo cannot be resolved to a type
+----------
+8. ERROR in A.java (at line 6)
+	Foo e() { return null; }
+	^^^
+Foo cannot be resolved to a type
+----------
+9. ERROR in A.java (at line 7)
+	int f() { return; }
+	          ^^^^^^^
+This method must return a result of type int
+----------
+9 problems (9 errors)

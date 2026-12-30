@@ -37,6 +37,59 @@ fn exception_site(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
     })
 }
 
+pub(crate) fn unknown_type(ty: &merapi_model::Type) -> bool {
+    match ty {
+        merapi_model::Type::Array(element) => unknown_type(element),
+        _ => matches!(ty, merapi_model::Type::Error),
+    }
+}
+
+pub(crate) fn declared_return_type(node: &SyntaxNode) -> String {
+    let method = node.ancestors().find_map(ast::MethodDecl::cast);
+    let Some((method, ty)) = method.and_then(|m| m.return_type().map(|ty| (m, ty))) else {
+        return String::new();
+    };
+    let mut shown: Vec<String> = Vec::new();
+    let mut inner = ty.syntax().descendants();
+    let generic = inner.any(|n| n.kind() == TYPE_ARGUMENTS);
+    let tokens = ty.syntax().descendants_with_tokens();
+    for token in tokens.filter_map(|e| e.into_token()) {
+        let mut above = token.parent_ancestors();
+        if token.kind().is_trivia() || above.any(|n| n.kind() == ANNOTATION) {
+            continue;
+        }
+        let package = |name: &String| !generic || name.starts_with(char::is_lowercase);
+        match token.kind() {
+            DOT if shown.last().is_some_and(package) => {
+                shown.pop();
+            }
+            EXTENDS_KW | SUPER_KW | AMP => shown.push(format!(" {} ", token.text())),
+            _ => shown.push(token.text().to_string()),
+        }
+    }
+    let dimensions = method.syntax().children().filter(|n| n.kind() == DIMS);
+    let dimensions = dimensions.flat_map(|n| n.descendants_with_tokens());
+    let count = dimensions.filter(|e| e.kind() == L_BRACK).count();
+    shown.concat() + &"[]".repeat(count)
+}
+
+pub fn missing_return(sources: &crate::Sources, d: &mut Diagnostic) {
+    if d.key != crate::messages::MISSING_RETURN || d.args.first().is_none_or(|a| !a.is_empty()) {
+        return;
+    }
+    let Some(span) = d.primary.as_ref().map(|l| l.span) else {
+        return;
+    };
+    let Some(file) = sources.files.iter().find(|f| f.file == span.file) else {
+        return;
+    };
+    let root = SyntaxNode::new_root(file.green.clone());
+    let token = root.token_at_offset(span.range.start()).right_biased();
+    if let Some(node) = token.and_then(|t| t.parent()) {
+        d.args[0] = declared_return_type(&node);
+    }
+}
+
 pub fn literal_out_of_range(d: &mut Diagnostic, tree: Option<&rowan::GreenNode>) {
     if d.key == merapi_syntax::messages::INT_NUMBER_TOO_LARGE
         && let (Some(label), Some(tree)) = (&mut d.primary, tree)
@@ -503,6 +556,19 @@ pub fn restricted_type_name(d: &mut Diagnostic, source: u32, tree: Option<&crate
     }
     d.key = merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED;
     d.args = vec![candidate, feature.to_string()];
+}
+
+pub fn only_restricted_name(sources: &Sources, d: &Diagnostic, source: u32) -> bool {
+    if source >= 17
+        || d.key != messages::CANT_RESOLVE_TYPE && d.key != messages::CANT_RESOLVE_TYPE_NO_LOCATION
+    {
+        return false;
+    }
+    let file = d.primary.as_ref().map(|l| l.span.file);
+    let tree = sources.files.iter().find(|f| Some(f.file) == file);
+    let mut shown = d.clone();
+    restricted_type_name(&mut shown, source, tree.map(|f| &f.green));
+    shown.severity == merapi_diag::Severity::Warning
 }
 
 pub fn restricted_feature(name: &str) -> Option<u32> {

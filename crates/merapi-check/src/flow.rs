@@ -695,8 +695,9 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
         if flow.alive != Liveness::Dead {
             flow.stats(assigns);
         }
-        let returns_value =
-            !matches!(m.ret, Type::Void | Type::Error) && matches!(m.kind, MethodKind::Method);
+        let unknown = types.syms.ecj && crate::ecj_spans::unknown_type(&m.ret);
+        let returns_value = (unknown || !matches!(m.ret, Type::Void | Type::Error))
+            && matches!(m.kind, MethodKind::Method);
         if flow.alive == Liveness::Alive && returns_value {
             let span = if types.syms.ecj && m.header_end > m.pos {
                 TextRange::new(m.pos, m.header_end)
@@ -705,7 +706,10 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
             };
             flow.diagnostics.push(
                 Diagnostic::error(messages::MISSING_RETURN)
-                    .arg(types.display(&m.ret))
+                    .arg(match unknown {
+                        true => String::new(),
+                        false => types.display(&m.ret),
+                    })
                     .at(Span::new(unit.file, span)),
             );
         }

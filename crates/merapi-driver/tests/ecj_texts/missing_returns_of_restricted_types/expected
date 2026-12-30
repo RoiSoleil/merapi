@@ -1,0 +1,194 @@
+false
+----------
+1. WARNING in A.java (at line 4)
+	record a(int i) { }
+	^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+2. ERROR in A.java (at line 4)
+	record a(int i) { }
+	       ^^^^^^^^
+This method must return a result of type record
+----------
+3. WARNING in A.java (at line 5)
+	record b() { return; }
+	^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+4. ERROR in A.java (at line 5)
+	record b() { return; }
+	             ^^^^^^^
+This method must return a result of type record
+----------
+5. WARNING in A.java (at line 6)
+	static record c(int i) { if (i > 0) return null; }
+	       ^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+6. ERROR in A.java (at line 6)
+	static record c(int i) { if (i > 0) return null; }
+	              ^^^^^^^^
+This method must return a result of type record
+----------
+7. WARNING in A.java (at line 7)
+	record[] d(int i) { }
+	^^^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+8. ERROR in A.java (at line 7)
+	record[] d(int i) { }
+	         ^^^^^^^^
+This method must return a result of type record[]
+----------
+9. WARNING in A.java (at line 8)
+	record[][] e(int i)[] { return; }
+	^^^^^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+10. ERROR in A.java (at line 8)
+	record[][] e(int i)[] { return; }
+	                        ^^^^^^^
+This method must return a result of type record[][][]
+----------
+11. WARNING in A.java (at line 9)
+	List<record> f() { }
+	     ^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+12. ERROR in A.java (at line 9)
+	List<record> f() { }
+	             ^^^
+This method must return a result of type List<record>
+----------
+13. WARNING in A.java (at line 10)
+	Map.Entry<String, ? extends record> g() { }
+	                            ^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+14. ERROR in A.java (at line 10)
+	Map.Entry<String, ? extends record> g() { }
+	                                    ^^^
+This method must return a result of type Map.Entry<String,? extends record>
+----------
+15. WARNING in A.java (at line 11)
+	a.record h() { }
+	^^^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+16. ERROR in A.java (at line 11)
+	a.record h() { }
+	         ^^^
+This method must return a result of type record
+----------
+17. WARNING in A.java (at line 12)
+	sealed i() { }
+	^^^^^^
+'sealed' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+18. ERROR in A.java (at line 12)
+	sealed i() { }
+	       ^^^
+This method must return a result of type sealed
+----------
+19. WARNING in A.java (at line 13)
+	permits[] j() { return; }
+	^^^^^^^^^
+'permits' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+20. ERROR in A.java (at line 13)
+	permits[] j() { return; }
+	                ^^^^^^^
+This method must return a result of type permits[]
+----------
+21. WARNING in A.java (at line 14)
+	yield k() { }
+	^^^^^
+'yield' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+22. ERROR in A.java (at line 14)
+	yield k() { }
+	      ^^^
+This method must return a result of type yield
+----------
+23. WARNING in A.java (at line 15)
+	record l(boolean b) { do { if (b) break; } while (true); }
+	^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+24. ERROR in A.java (at line 15)
+	record l(boolean b) { do { if (b) break; } while (true); }
+	       ^^^^^^^^^^^^
+This method must return a result of type record
+----------
+25. WARNING in A.java (at line 16)
+	Object m = new Object() { record n() { } };
+	                          ^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+26. ERROR in A.java (at line 16)
+	Object m = new Object() { record n() { } };
+	                                 ^^^
+This method must return a result of type record
+----------
+27. WARNING in A.java (at line 17)
+	void o() { class B { record p() { } } }
+	                     ^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+28. ERROR in A.java (at line 17)
+	void o() { class B { record p() { } } }
+	                            ^^^
+This method must return a result of type record
+----------
+29. WARNING in A.java (at line 20)
+	default record a(int i) { }
+	        ^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+30. ERROR in A.java (at line 20)
+	default record a(int i) { }
+	               ^^^^^^^^
+This method must return a result of type record
+----------
+31. WARNING in A.java (at line 21)
+	static record b() { }
+	       ^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+32. ERROR in A.java (at line 21)
+	static record b() { }
+	              ^^^
+This method must return a result of type record
+----------
+33. WARNING in A.java (at line 22)
+	record c();
+	^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+----------
+34. WARNING in D.java (at line 2)
+	record a() { return null; }
+	^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+35. WARNING in D.java (at line 3)
+	record b() { throw new Error(); }
+	^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+36. WARNING in D.java (at line 4)
+	record c() { while (true) { } }
+	^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+37. WARNING in D.java (at line 5)
+	abstract record d();
+	         ^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+38. WARNING in D.java (at line 6)
+	native record e();
+	       ^^^^^^
+'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+38 problems (16 errors, 22 warnings)
