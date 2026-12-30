@@ -2341,8 +2341,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                         && let Some(m) = first
                         && let Some(base) = cand_of(m)
                     {
+                        let target = if poly {
+                            Target::AnyPoly
+                        } else {
+                            match &expected {
+                                Some(t) => Target::Assign(t),
+                                None => Target::None,
+                            }
+                        };
                         let checked =
-                            mt.check_method(site, m, &cargs.types, targs, res.phase, Target::None);
+                            mt.check_method(site, m, &cargs.types, targs, res.phase, target);
                         match checked {
                             Ok(Instantiation::Done(i)) => {
                                 let phase = phase_number(res.phase);

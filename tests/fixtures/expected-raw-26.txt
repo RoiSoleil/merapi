@@ -1075,6 +1075,7 @@ errors/invalid-method-reference-nested
 errors/invalid-method-reference-sort
 errors/jumps
 errors/lambda-ambiguous-recovery
+errors/lambda-ambiguous-target
 errors/lambda-constant-return-ambiguity
 errors/lambda-diamond-captured-arg
 errors/lambda-errors-in-failed-calls
