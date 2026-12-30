@@ -8227,6 +8227,7 @@ impl Sources {
             let mut bound_diagnosed = false;
             let mut no_first_bound = false;
             let mut missing_first_bound = None;
+            let mut bad_tail_bound = false;
             if bounds.is_empty() {
                 class_bound = Some(self.syms.object_type());
             }
@@ -8263,6 +8264,9 @@ impl Sources {
                                 },
                             }
                         }
+                    }
+                    if j > 0 && !self.options.ecj.active {
+                        bad_tail_bound = true;
                     }
                     continue;
                 }
@@ -8414,7 +8418,10 @@ impl Sources {
                 }
             }
             let info = &mut vars[start + i];
-            if class_bound.is_none() && interface_bounds.is_empty() && bound_diagnosed {
+            if bad_tail_bound {
+                class_bound = Some(Type::Error);
+                interface_bounds.clear();
+            } else if class_bound.is_none() && interface_bounds.is_empty() && bound_diagnosed {
                 class_bound = Some(self.syms.object_type());
             }
             info.class_bound = class_bound;
