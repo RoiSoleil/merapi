@@ -1273,8 +1273,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                             let (ty, available) =
                                 self.outer_level_this(c).unwrap_or((Type::Error, false));
                             if !available {
-                                let at = self.this_at(node);
                                 let early = self.outer_level_early(c);
+                                if self.syms().ecj && !self.is_static {
+                                    let range = crate::unused::trimmed_range(node);
+                                    let at = Span::new(self.cx.file, range);
+                                    let shown = self.display(&Type::class(c));
+                                    self.error(messages::NO_ENCL_INSTANCE_IN_SCOPE, at, &[shown]);
+                                    return Expr::error(pos);
+                                }
+                                let at = match self.syms().ecj {
+                                    true => {
+                                        Span::new(self.cx.file, crate::unused::trimmed_range(node))
+                                    }
+                                    false => self.this_at(node),
+                                };
                                 self.this_unavailable(early, at);
                                 if early {
                                     self.early_field_select(node, c);
@@ -10215,6 +10227,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let name = self.locals[id.index()].name.to_string();
                     if info.kind == VarKind::Resource {
                         self.error(messages::TRY_RESOURCE_MAY_NOT_BE_ASSIGNED, at, &[name]);
+                    } else if self.syms().ecj && self.pattern_variable(*id) {
+                        let key = crate::ecj_messages::PATTERN_VARIABLE_REASSIGNED;
+                        self.error(key, at, &[name]);
                     } else {
                         self.error(
                             messages::CANT_ASSIGN_FINAL,
@@ -10227,9 +10242,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             ExprKind::Field { field, named, .. } | ExprKind::StaticField { field, named, .. } => {
                 if let Some((id, flags)) = self.field_flags(field)
-                    } else if self.syms().ecj && self.pattern_variable(*id) {
-                        let key = crate::ecj_messages::PATTERN_VARIABLE_REASSIGNED;
-                        self.error(key, at, &[name]);
                     && flags.contains(Flags::FINAL)
                 {
                     let is_static = flags.contains(Flags::STATIC);
