@@ -559,6 +559,14 @@ impl Types<'_> {
         if self.ecj {
             return self.ecj_merged_abstract(ambiguous, site);
         }
+        self.merged_inherited(ambiguous, site).map(|(m, _)| m)
+    }
+
+    pub fn merged_inherited(
+        &self,
+        ambiguous: &[MethodId],
+        site: &Type,
+    ) -> Option<(MethodId, Option<Vec<Type>>)> {
         let erased = |m: &MethodId| {
             let declared = self.declared_method_type(*m)?;
             Some(self.erasure_all(&declared.params))
@@ -576,7 +584,7 @@ impl Types<'_> {
         let kinds = Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0);
         self.merge_methods(ambiguous, site, kinds)
             .filter(|_| same)
-            .map(|d| d.method)
+            .map(|d| (d.method, d.merged_throws))
     }
 
     pub fn ecj_same_inherited_params(&self, site: &Type, m1: MethodId, m2: MethodId) -> bool {

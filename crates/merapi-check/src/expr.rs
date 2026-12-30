@@ -4649,7 +4649,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             self.inherited_choice(receiver, site_class, &cand)
         });
-        if let Some(m) = choice.flatten()
+        if let Some((m, _)) = choice.flatten()
             && let Some(info) = self.model().method(m)
         {
             let bounded = matches!(&site, Site::Value(v) if self.intersection_site(&v.ty));

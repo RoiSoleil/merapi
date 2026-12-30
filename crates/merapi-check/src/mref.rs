@@ -1561,7 +1561,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && let Selection::Found(m) = res.selection
             && let Some(cand) = cands.iter().find(|c| c.method == Some(m))
             && (cand.inherited || cands.len() > 1)
-            && let Some(choice) = self.inherited_choice(site, class, cand)
+            && let Some((choice, _)) = self.inherited_choice(site, class, cand)
         {
             res.selection = Selection::Found(choice);
             for c in res.candidates.iter_mut().filter(|c| c.method == m) {
@@ -2194,6 +2194,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.method_candidates_at_shared(pos, CAPTURE_SITE, site, class, name, None);
         let found = cands.iter().find(|c| c.method == Some(m))?;
         Some(found.thrown.clone())
+    }
+
+    fn equivalent_cand<'f>(&self, cands: &'f [Cand], m: MethodId, site: &Type) -> Option<&'f Cand> {
+        let mt = self.types().mt?;
+        let wanted = mt.method_type(site, m);
+        cands.iter().find(|c| {
+            c.method.is_some_and(|other| {
+                other == m || mt.override_equivalent(&mt.method_type(site, other), &wanted)
+            })
+        })
     }
 
     fn mref_instantiate_selected(
@@ -4764,17 +4774,42 @@ impl<'a, 'c> Attr<'a, 'c> {
             let member = |c: &Cand| !c.is_static() || !self.types().is_interface(c.owner);
             let mut found: Vec<Cand> = cands.iter().filter(|c| member(c)).cloned().collect();
             for b in self.receiver_components(&site) {
-                if !found.is_empty() {
+                if self.syms().ecj && !found.is_empty() {
                     break;
                 }
                 if let Some(c) = self.site_class(&b) {
                     let (cands, _) = self.method_candidates_shared(&b, c, &name, targs);
-                    found.extend(cands.iter().filter(|c| member(c)).cloned());
+                    for c in cands.iter().filter(|c| member(c)) {
+                        let known = |m| self.equivalent_cand(&found, m, &site).is_some();
+                        let skipped =
+                            c.flags.contains(Flags::PRIVATE) || c.method.is_some_and(known);
+                        if self.syms().ecj || !skipped {
+                            found.push(c.clone());
+                        }
+                    }
                 }
             }
-            return single_exact(&found, mt, given);
+            return self.exact_inherited(&site, class, single_exact(&found, mt, given)?, &found);
         }
-        single_exact(&cands, mt, given)
+        let exact = single_exact(&cands, mt, given)?;
+        match cands[0].inherited {
+            true => self.exact_inherited(&site, class, exact, &cands),
+            false => Some(exact),
+        }
+    }
+
+    fn exact_inherited(
+        &self,
+        site: &Type,
+        class: ClassId,
+        exact: MethodId,
+        cands: &[Cand],
+    ) -> Option<MethodId> {
+        if self.syms().ecj {
+            return Some(exact);
+        }
+        let merged = self.inherited_merge(site, class, cands.first()?);
+        Some(merged.map_or(exact, |(pick, _)| pick))
     }
 }
 

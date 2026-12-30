@@ -3569,7 +3569,21 @@ impl Attr<'_, '_> {
         site_ty: &Type,
         site: ClassId,
         cand: &Cand,
-    ) -> Option<MethodId> {
+    ) -> Option<(MethodId, Option<Vec<Type>>)> {
+        let mt = self.types().mt?;
+        let chosen = cand.method?;
+        let (pick, throws) = self.inherited_merge(site_ty, site, cand)?;
+        let ret = |m: MethodId| mt.method_type(site_ty, m).ret.clone();
+        let same = pick == chosen || self.types().is_same_type(&ret(pick), &ret(chosen));
+        same.then_some((pick, throws))
+    }
+
+    pub(crate) fn inherited_merge(
+        &self,
+        site_ty: &Type,
+        site: ClassId,
+        cand: &Cand,
+    ) -> Option<(MethodId, Option<Vec<Type>>)> {
         let model = self.model();
         let types = self.types();
         let (mt, chosen) = (types.mt?, cand.method?);
@@ -3675,12 +3689,10 @@ impl Attr<'_, '_> {
             }
         }
         found.reverse();
-        let pick = match found.as_slice() {
-            [single] => *single,
-            many => mt.merged_abstract(many, site_ty)?,
-        };
-        let ret = &mt.method_type(site_ty, pick).ret;
-        (pick != chosen && types.is_same_type(ret, &wanted.ret)).then_some(pick)
+        match found.as_slice() {
+            [single] => Some((*single, None)),
+            many => mt.merged_inherited(many, site_ty),
+        }
     }
 
     fn merge_abstract_candidates(
