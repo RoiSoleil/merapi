@@ -2001,7 +2001,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if self.syms().ecj {
             for p in l.parameters() {
-                let flags = crate::enter::modifier_flags(p.modifiers().as_ref()).0;
+                let mods = p.modifiers();
+                let flags = crate::enter::modifier_flags(mods.as_ref());
+                if !self.speculative {
+                    self.diags.extend(crate::enter::strictfp_warnings(
+                        true,
+                        self.cx.sources.options.source,
+                        mods.as_ref(),
+                        flags,
+                        self.span_of(p.syntax()),
+                    ));
+                }
+                let flags = flags.0;
                 if flags & 0xfff & !merapi_model::Flags::FINAL.0 != 0
                     && let Some(name) = p.name()
                 {

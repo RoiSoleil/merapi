@@ -1,0 +1,33 @@
+false
+----------
+1. ERROR in X.java (at line 5)
+	I i = (final @Marker int x, @Undefined static strictfp public Object o, static volatile int p) -> x;
+	                             ^^^^^^^^^
+Undefined cannot be resolved to a type
+----------
+2. WARNING in X.java (at line 5)
+	I i = (final @Marker int x, @Undefined static strictfp public Object o, static volatile int p) -> x;
+	                                              ^^^^^^^^
+Floating-point expressions are always strictly evaluated from source level 17. Keyword 'strictfp' is not required.
+----------
+3. ERROR in X.java (at line 5)
+	I i = (final @Marker int x, @Undefined static strictfp public Object o, static volatile int p) -> x;
+	                                                              ^^^^^^
+Lambda expression's parameter o is expected to be of type int
+----------
+4. ERROR in X.java (at line 5)
+	I i = (final @Marker int x, @Undefined static strictfp public Object o, static volatile int p) -> x;
+	                                                                     ^
+Illegal modifier for parameter o; only final is permitted
+----------
+5. ERROR in X.java (at line 5)
+	I i = (final @Marker int x, @Undefined static strictfp public Object o, static volatile int p) -> x;
+	                                                                                            ^
+Illegal modifier for parameter p; only final is permitted
+----------
+6. ERROR in X.java (at line 5)
+	I i = (final @Marker int x, @Undefined static strictfp public Object o, static volatile int p) -> x;
+	                                                                                                  ^
+Void methods cannot return a value
+----------
+6 problems (5 errors, 1 warning)
