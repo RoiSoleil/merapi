@@ -14918,6 +14918,10 @@ impl TypeScope<'_> {
                         if self.sources.has_outer_instance(self.model, c) {
                             let declared = self.sources.outer_class(self.model, c);
                             let qt = match declared {
+                                Some(o) if Some(o) != qt.class_id() && self.sources.syms.ecj => {
+                                    let found = self.sources.source_as_super(self.model, &qt, o);
+                                    found.unwrap_or(qt)
+                                }
                                 Some(o) if Some(o) != qt.class_id() => {
                                     let types = Types::new(self.model, &self.sources.syms);
                                     crate::generics::TypeOps::as_super(&types, &qt, o).unwrap_or(qt)
