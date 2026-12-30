@@ -257,6 +257,12 @@ impl<'a> Walker<'a> {
             match child.kind() {
                 METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL | INITIALIZER => {
                     if tainted.covers(self.file, &child) {
+                        if self.nulls_active() {
+                            for node in child.descendants().filter(|n| n.kind() == INSTANCEOF_EXPR)
+                            {
+                                self.instanceof_null_annotations(&node);
+                            }
+                        }
                         continue;
                     }
                     if let Some(body) = child.children().find_map(ast::Block::cast) {

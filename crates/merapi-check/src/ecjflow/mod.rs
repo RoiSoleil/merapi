@@ -154,7 +154,8 @@ pub fn analyse(
     }
     if let Some(n) = null_ctx.as_ref() {
         for unit in units {
-            out.extend(nulldefaults::check_unit(n, sources, unit));
+            let facts = facts.get(&unit.file).and_then(|f| f.nulls.as_deref());
+            out.extend(nulldefaults::check_unit(n, sources, unit, facts));
         }
     }
     if let Some(n) = null_ctx.as_ref().filter(|n| n.mt.is_some()) {

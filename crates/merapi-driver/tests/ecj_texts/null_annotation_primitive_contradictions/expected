@@ -1,0 +1,63 @@
+false
+----------
+1. ERROR in X.java (at line 3)
+	@NonNull @Nullable int i = 1;
+	         ^^^^^^^^^
+Contradictory null specification; only one of @NonNull and @Nullable can be specified at any location
+----------
+2. ERROR in X.java (at line 3)
+	@NonNull @Nullable int i = 1;
+	                   ^^^
+The nullness annotation @Nullable is not applicable for the primitive type int
+----------
+3. ERROR in X.java (at line 4)
+	@Nullable @NonNull int j = 2;
+	          ^^^^^^^^
+Contradictory null specification; only one of @NonNull and @Nullable can be specified at any location
+----------
+4. ERROR in X.java (at line 4)
+	@Nullable @NonNull int j = 2;
+	          ^^^^^^^^
+The nullness annotation @Nullable is not applicable for the primitive type int
+----------
+5. ERROR in X.java (at line 5)
+	@NonNull @Nullable void m() {}
+	^^^^^^^^
+Type annotation is illegal for a method that returns void
+----------
+6. ERROR in X.java (at line 5)
+	@NonNull @Nullable void m() {}
+	         ^^^^^^^^^
+Contradictory null specification; only one of @NonNull and @Nullable can be specified at any location
+----------
+7. ERROR in X.java (at line 5)
+	@NonNull @Nullable void m() {}
+	         ^^^^^^^^^
+Type annotation is illegal for a method that returns void
+----------
+8. ERROR in X.java (at line 6)
+	@NonNull void a() {}
+	^^^^^^^^
+Type annotation is illegal for a method that returns void
+----------
+9. ERROR in X.java (at line 7)
+	@Nullable void b() {}
+	^^^^^^^^^
+Type annotation is illegal for a method that returns void
+----------
+10. ERROR in X.java (at line 8)
+	@NonNull int f = 1;
+	^^^^^^^^
+The nullness annotation @NonNull is not applicable for the primitive type int
+----------
+11. ERROR in X.java (at line 9)
+	void ps(@NonNull int p) {}
+	        ^^^^^^^^
+The nullness annotation @NonNull is not applicable for the primitive type int
+----------
+12. ERROR in X.java (at line 10)
+	void local() { @Nullable int l = 1; }
+	               ^^^^^^^^^
+The nullness annotation @Nullable is not applicable for the primitive type int
+----------
+12 problems (12 errors)

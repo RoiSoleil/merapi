@@ -423,7 +423,7 @@ impl EcjReport {
             return Vec::new();
         };
         let problem = problem_for_template(d.key.ecj);
-        if problem.is_some_and(|p| p.option.is_none()) {
+        if problem.is_some_and(|p| p.option.is_none() && p.token.is_none()) {
             return Vec::new();
         }
         let token = problem.and_then(|p| p.token).or(d.lint);
@@ -496,11 +496,13 @@ impl EcjReport {
             return false;
         }
         severity != Severity::Error
-            || (d.severity != Severity::Error
-                && self
-                    .config
-                    .get("org.eclipse.jdt.core.compiler.problem.suppressOptionalErrors")
-                    == ENABLED)
+            || (self
+                .config
+                .get("org.eclipse.jdt.core.compiler.problem.suppressOptionalErrors")
+                == ENABLED
+                && (d.severity != Severity::Error
+                    || problem_for_template(d.key.ecj)
+                        .is_some_and(|p| p.option.is_some() || p.token.is_some())))
     }
 
     fn ignored(&mut self, d: &Diagnostic, path: impl Fn(FileId) -> PathBuf) -> bool {
@@ -745,6 +747,8 @@ impl EcjReport {
                         == merapi_check::ecj_messages::UNINITIALIZED_FREE_TYPE_VARIABLE_FIELD_HINT_MISSING_DEFAULT
                 {
                     4u8
+                } else if d.key == merapi_check::ecj_messages::CONTRADICTORY_NULL_ANNOTATIONS {
+                    2u8
                 } else {
                     3u8
                 },

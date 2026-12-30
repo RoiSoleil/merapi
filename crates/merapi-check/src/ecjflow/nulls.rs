@@ -177,6 +177,35 @@ fn internal(name: &str) -> String {
     name.trim().replace('.', "/")
 }
 
+fn merge_null_tag(current: u8, next: u8) -> u8 {
+    let a = current & MASK;
+    let b = next & MASK;
+    if a == MASK || b == MASK || (a != 0 && b != 0 && a != b) {
+        0
+    } else {
+        a | b
+    }
+}
+
+fn set_tag(nt: &mut NType, tag: u8, anno: Option<ClassId>) {
+    let new = tag & MASK;
+    if new == 0 || !nt.is_reference() {
+        return;
+    }
+    let existing = nt.tag & MASK;
+    if existing == MASK || (existing != 0 && existing != new) {
+        nt.tag &= !(MASK | IMPLICIT);
+        return;
+    }
+    if nt.tag & IMPLICIT != 0 || matches!(nt.kind, NKind::Var(_)) && nt.anno.is_none() {
+        nt.tag &= !(MASK | IMPLICIT);
+    }
+    nt.tag |= new;
+    if nt.anno.is_none() {
+        nt.anno = anno;
+    }
+}
+
 impl<'a> Nulls<'a> {
     pub fn new(
         model: &'a Model,
@@ -379,12 +408,7 @@ impl<'a> Nulls<'a> {
             }
             let rest = &path[steps.min(depth)..];
             match rest.first() {
-                None => {
-                    nt.tag |= tag;
-                    if nt.anno.is_none() {
-                        nt.anno = anno;
-                    }
-                }
+                None => set_tag(nt, tag, anno),
                 Some((3, i)) => {
                     if let NKind::Class { args, .. } = &mut nt.kind
                         && let Some(a) = args.get_mut(*i as usize)
@@ -397,15 +421,7 @@ impl<'a> Nulls<'a> {
             return;
         }
         match path.first() {
-            None => {
-                if nt.tag & IMPLICIT != 0 || matches!(nt.kind, NKind::Var(_)) && nt.anno.is_none() {
-                    nt.tag &= !(MASK | IMPLICIT);
-                }
-                nt.tag |= tag;
-                if nt.anno.is_none() {
-                    nt.anno = anno;
-                }
-            }
+            None => set_tag(nt, tag, anno),
             Some((0, _)) => {
                 if let NKind::Array(c) = &mut nt.kind {
                     self.place(c, &path[1..], tag, anno);
@@ -430,12 +446,7 @@ impl<'a> Nulls<'a> {
     ) {
         if up == 0 {
             match rest.first() {
-                None => {
-                    nt.tag |= tag;
-                    if nt.anno.is_none() {
-                        nt.anno = anno;
-                    }
-                }
+                None => set_tag(nt, tag, anno),
                 Some((3, i)) => {
                     if let NKind::Class { args, .. } = &mut nt.kind
                         && let Some(a) = args.get_mut(*i as usize)
@@ -1491,12 +1502,12 @@ impl<'a> Nulls<'a> {
                         }
                     }
                     for a in &ma.decl {
-                        decl_tag |= self.anno_tag(a.ty) & MASK;
+                        decl_tag = merge_null_tag(decl_tag, self.anno_tag(a.ty));
                     }
                     for (i, ps) in ma.params.iter().enumerate() {
                         if let Some(t) = param_decl_tags.get_mut(i) {
                             for a in ps {
-                                *t |= self.anno_tag(a.ty) & MASK;
+                                *t = merge_null_tag(*t, self.anno_tag(a.ty));
                             }
                         }
                     }
@@ -1520,12 +1531,12 @@ impl<'a> Nulls<'a> {
                     }
                 }
                 for a in m.annotation_types.iter() {
-                    decl_tag |= self.desc_tag(a.as_str()).0 & MASK;
+                    decl_tag = merge_null_tag(decl_tag, self.desc_tag(a.as_str()).0);
                 }
                 for (i, ps) in m.parameter_annotation_types.iter().enumerate() {
                     if let Some(t) = param_decl_tags.get_mut(i) {
                         for a in ps.iter() {
-                            *t |= self.desc_tag(a.as_str()).0 & MASK;
+                            *t = merge_null_tag(*t, self.desc_tag(a.as_str()).0);
                         }
                     }
                 }
@@ -1795,7 +1806,7 @@ impl<'a> Nulls<'a> {
                         }
                     }
                     for a in &ma.decl {
-                        decl_tag |= self.anno_tag(a.ty) & MASK;
+                        decl_tag = merge_null_tag(decl_tag, self.anno_tag(a.ty));
                     }
                 }
             }
@@ -1811,7 +1822,7 @@ impl<'a> Nulls<'a> {
                     }
                 }
                 for a in f.annotation_types.iter() {
-                    decl_tag |= self.desc_tag(a.as_str()).0 & MASK;
+                    decl_tag = merge_null_tag(decl_tag, self.desc_tag(a.as_str()).0);
                 }
             }
         }
@@ -1975,11 +1986,11 @@ impl<'a> Nulls<'a> {
             }
         } else if nt.is_reference() {
             for c in decl_annos {
-                let tag = self.anno_tag(c.ty) & MASK;
-                if tag != 0 {
-                    nt.tag |= tag;
-                    nt.anno = Some(c.ty);
+                let tag = self.anno_tag(c.ty);
+                if tag & MASK == 0 {
+                    continue;
                 }
+                set_tag(&mut nt, tag, Some(c.ty));
             }
         }
         nt

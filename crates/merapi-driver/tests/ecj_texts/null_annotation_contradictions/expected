@@ -1,0 +1,28 @@
+false
+----------
+1. ERROR in X.java (at line 4)
+	void f(@NonNull @Nullable String s) {}
+	                ^^^^^^^^^
+Contradictory null specification; only one of @NonNull and @Nullable can be specified at any location
+----------
+2. ERROR in X.java (at line 5)
+	@Nullable @NonNull String g() { return null; }
+	          ^^^^^^^^
+Contradictory null specification; only one of @NonNull and @Nullable can be specified at any location
+----------
+3. ERROR in X.java (at line 6)
+	@NonNull @Nullable String h;
+	         ^^^^^^^^^
+Contradictory null specification; only one of @NonNull and @Nullable can be specified at any location
+----------
+4. ERROR in X.java (at line 7)
+	String[] a = new String @NonNull @Nullable[] {};
+	                        ^^^^^^^^^^^^^^^^^^
+Contradictory null specification; only one of @NonNull and @Nullable can be specified at any location
+----------
+5. ERROR in X.java (at line 8)
+	void i(List<@Nullable @NonNull ?> l) {}
+	                      ^^^^^^^^
+Contradictory null specification; only one of @NonNull and @Nullable can be specified at any location
+----------
+5 problems (5 errors)

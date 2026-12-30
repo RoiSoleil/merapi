@@ -4,6 +4,7 @@ use merapi_span::{FileId, Span, Symbol, TextRange};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
 
+use super::facts::NullFacts;
 use super::nullbounds::{annotation_tag, annotation_tags, type_location};
 use super::nulls::{self, MASK, NKind, NONNULL, NType, Nulls};
 use crate::ecj_messages as em;
@@ -21,6 +22,7 @@ enum Target {
 struct Checker<'a, 'b> {
     n: &'b Nulls<'a>,
     sources: &'b Sources,
+    facts: Option<&'b NullFacts>,
     file_index: usize,
     file: FileId,
     out: Vec<Diagnostic>,
@@ -107,7 +109,12 @@ pub fn missing_defaults(
     out
 }
 
-pub(super) fn check_unit(n: &Nulls<'_>, sources: &Sources, unit: &ClassUnit) -> Vec<Diagnostic> {
+pub(super) fn check_unit<'a, 'b>(
+    n: &'b Nulls<'a>,
+    sources: &'b Sources,
+    unit: &'b ClassUnit,
+    facts: Option<&'b NullFacts>,
+) -> Vec<Diagnostic> {
     let Some(index) = sources.class_index(unit.class) else {
         return Vec::new();
     };
@@ -117,6 +124,7 @@ pub(super) fn check_unit(n: &Nulls<'_>, sources: &Sources, unit: &ClassUnit) -> 
     let mut c = Checker {
         n,
         sources,
+        facts,
         file_index: sources.classes()[index].file,
         file: unit.file,
         out: Vec::new(),
@@ -206,11 +214,325 @@ pub(super) fn check_unit(n: &Nulls<'_>, sources: &Sources, unit: &ClassUnit) -> 
             }
         }
     }
+    c.validate_tree(&node);
+    c.type_declaration(&node);
     if n.type_use {
-        c.type_declaration(&node);
         c.type_refs(&node);
     }
     c.out
+}
+
+impl Checker<'_, '_> {
+    fn validate_tree(&mut self, node: &SyntaxNode) {
+        for child in node.children() {
+            if self.sources.class_at(self.file_index, &child).is_some() {
+                continue;
+            }
+            self.validate_node(&child);
+            self.validate_tree(&child);
+        }
+    }
+
+    fn validate_node(&mut self, node: &SyntaxNode) {
+        match node.kind() {
+            METHOD_DECL
+            | FIELD_DECL
+            | PARAMETER
+            | LOCAL_VAR_DECL
+            | RECORD_COMPONENT
+            | CONSTRUCTOR_DECL
+            | COMPACT_CONSTRUCTOR_DECL => self.validate_decl(node),
+            PRIMITIVE_TYPE | CLASS_TYPE | ARRAY_TYPE | WILDCARD_TYPE => {
+                self.validate_type_node(node)
+            }
+            DIMS => self.validate_dims(node),
+            DIM_EXPR => {
+                let annos = self.null_annotations(node);
+                if !annos.is_empty() {
+                    self.check_conflict(&annos, true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn modifier_annos(&self, decl: &SyntaxNode) -> Vec<(SyntaxNode, u8, ClassId)> {
+        let Some(m) = decl.children().find(|c| c.kind() == MODIFIERS) else {
+            return Vec::new();
+        };
+        self.null_annotations(&m)
+    }
+
+    fn annotation_simple(&self, class: ClassId) -> String {
+        self.n
+            .model
+            .class_name(class)
+            .as_str()
+            .rsplit(['/', '$'])
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    fn check_conflict(&mut self, annos: &[(SyntaxNode, u8, ClassId)], span_first: bool) -> bool {
+        let mut seen = 0u8;
+        for (i, (a, tag, _)) in annos.iter().enumerate() {
+            if seen != 0 && seen != *tag {
+                let nn = self.n.nonnull_name.clone();
+                let nl = self.n.nullable_name.clone();
+                let range = if span_first {
+                    let first = annos[0].0.text_range();
+                    TextRange::new(first.start(), crate::unused::trimmed_range(a).end())
+                } else {
+                    crate::unused::trimmed_range(a)
+                };
+                self.out.push(
+                    Diagnostic::warning(em::CONTRADICTORY_NULL_ANNOTATIONS)
+                        .arg(nn)
+                        .arg(nl)
+                        .at(Span::new(self.file, range)),
+                );
+                let _ = i;
+                return true;
+            }
+            seen |= *tag;
+        }
+        false
+    }
+
+    fn leaf_type(ty: &SyntaxNode) -> SyntaxNode {
+        let mut t = ty.clone();
+        while t.kind() == ARRAY_TYPE {
+            let Some(c) = t.children().find(|c| is_type(c.kind())) else {
+                break;
+            };
+            t = c;
+        }
+        t
+    }
+
+    fn primitive_text(ty: &SyntaxNode) -> Option<String> {
+        if ty.kind() != PRIMITIVE_TYPE {
+            return None;
+        }
+        let text = ty
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| t.kind() != WHITESPACE)
+            .last()?
+            .text()
+            .to_string();
+        (!text.is_empty()).then_some(text)
+    }
+
+    fn is_var_type(ty: &SyntaxNode) -> bool {
+        ty.kind() == CLASS_TYPE
+            && !ty.children().any(|c| is_type(c.kind()))
+            && ty
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .any(|t| t.kind() == IDENT && t.text() == "var")
+    }
+
+    fn inferred_primitive(&self, ty: &SyntaxNode) -> Option<String> {
+        if !Self::is_var_type(ty) {
+            return None;
+        }
+        let decl = ty.ancestors().skip(1).find(|a| {
+            matches!(
+                a.kind(),
+                LOCAL_VAR_DECL | PARAMETER | FIELD_DECL | RECORD_COMPONENT
+            )
+        })?;
+        let pos = match decl.kind() {
+            LOCAL_VAR_DECL => decl
+                .children()
+                .find(|d| d.kind() == VARIABLE_DECLARATOR)
+                .and_then(|d| {
+                    d.children_with_tokens()
+                        .filter_map(|e| e.into_token())
+                        .find(|t| t.kind() == IDENT)
+                        .map(|t| t.text_range().start())
+                })?,
+            _ => decl
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| t.kind() == IDENT)
+                .last()
+                .map(|t| t.text_range().start())?,
+        };
+        let t = self.facts?.decls.get(&pos)?;
+        match &t.kind {
+            NKind::Prim(p) => Some((*p).to_string()),
+            _ => None,
+        }
+    }
+
+    fn annotated_primitive(&self, ty: &SyntaxNode) -> Option<String> {
+        let leaf = Self::leaf_type(ty);
+        match leaf.kind() {
+            PRIMITIVE_TYPE => Self::primitive_text(&leaf),
+            VOID_TYPE => Some("void".to_string()),
+            CLASS_TYPE => self.inferred_primitive(&leaf),
+            _ => None,
+        }
+    }
+
+    fn report_unsupported(&mut self, a: &SyntaxNode, class: ClassId) {
+        let name = self.annotation_simple(class);
+        self.out.push(
+            Diagnostic::error(em::NULL_ANNOTATION_UNSUPPORTED_LOCATION)
+                .arg(name)
+                .at(Span::new(self.file, crate::unused::trimmed_range(a))),
+        );
+    }
+
+    fn validate_dims(&mut self, node: &SyntaxNode) {
+        let mut group: Vec<(SyntaxNode, u8, ClassId)> = Vec::new();
+        for e in node.children_with_tokens() {
+            match e {
+                rowan::NodeOrToken::Node(n) if n.kind() == ANNOTATION => {
+                    if let Some((tag, class)) =
+                        annotation_tag(self.n, self.sources, self.file_index, &n)
+                    {
+                        group.push((n, tag, class));
+                    }
+                }
+                rowan::NodeOrToken::Token(t) if t.kind() == L_BRACK => {
+                    if !group.is_empty() && self.check_conflict(&group, true) {
+                        group.clear();
+                    } else {
+                        group.clear();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn validate_decl(&mut self, decl: &SyntaxNode) {
+        let annos = self.modifier_annos(decl);
+        if annos.is_empty() {
+            return;
+        }
+        let conflict = self.check_conflict(&annos, false);
+        if matches!(decl.kind(), CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL) {
+            if !conflict {
+                for (a, _, class) in &annos {
+                    self.report_unsupported(a, *class);
+                }
+            }
+            return;
+        }
+        let direct = self.null_annotations(decl);
+        if !conflict && !direct.is_empty() && self.check_conflict(&direct, true) {
+            return;
+        }
+        let Some(ty) = decl.children().find(|t| is_type(t.kind())) else {
+            return;
+        };
+        let Some(prim) = self.annotated_primitive(&ty) else {
+            return;
+        };
+        if decl.kind() == METHOD_DECL && prim == "void" && self.n.type_use {
+            return;
+        }
+        let type_use_annos: Vec<&(SyntaxNode, u8, ClassId)> = annos
+            .iter()
+            .filter(|(_, _, class)| self.has_type_use_target(*class))
+            .collect();
+        let ty_range = crate::unused::trimmed_range(&ty);
+        if !type_use_annos.is_empty() {
+            let bits = type_use_annos.iter().fold(0u8, |b, (_, tag, _)| b | *tag);
+            let name = if bits == nulls::NONNULL {
+                self.n.nonnull_name.clone()
+            } else {
+                self.n.nullable_name.clone()
+            };
+            let type_bit = if bits == nulls::NULLABLE {
+                nulls::NULLABLE
+            } else {
+                nulls::NONNULL
+            };
+            let last = type_use_annos.last().expect("not empty");
+            let range = if last.1 == type_bit {
+                crate::unused::trimmed_range(&last.0)
+            } else {
+                ty_range
+            };
+            self.out.push(
+                Diagnostic::error(em::ILLEGAL_ANNOTATION_FOR_BASE_TYPE)
+                    .arg(name)
+                    .arg(prim)
+                    .at(Span::new(self.file, range)),
+            );
+            return;
+        }
+        if conflict || self.n.type_use {
+            return;
+        }
+        let (a, tag, _) = &annos[0];
+        let name = if *tag == nulls::NONNULL {
+            self.n.nonnull_name.clone()
+        } else {
+            self.n.nullable_name.clone()
+        };
+        self.out.push(
+            Diagnostic::error(em::ILLEGAL_ANNOTATION_FOR_BASE_TYPE)
+                .arg(name)
+                .arg(prim)
+                .at(Span::new(self.file, crate::unused::trimmed_range(a))),
+        );
+    }
+
+    fn has_type_use_target(&self, class: ClassId) -> bool {
+        self.n
+            .model
+            .complete(class)
+            .ok()
+            .and_then(|i| i.annotation_meta.targets.clone())
+            .is_some_and(|t| t.iter().any(|s| s.as_str() == "TYPE_USE"))
+    }
+
+    fn validate_type_node(&mut self, node: &SyntaxNode) {
+        let annos = self.null_annotations(node);
+        if annos.is_empty() {
+            return;
+        }
+        if self.check_conflict(&annos, node.kind() != WILDCARD_TYPE) {
+            return;
+        }
+        if node.kind() != PRIMITIVE_TYPE {
+            return;
+        }
+        let Some(prim) = Self::primitive_text(node) else {
+            return;
+        };
+        let (a, tag, class) = &annos[0];
+        let mut array = false;
+        let mut in_type_arg = false;
+        for anc in node.ancestors().skip(1) {
+            if anc.kind() == ARRAY_TYPE {
+                array = true;
+                continue;
+            }
+            if anc.kind() == TYPE_ARGUMENTS {
+                in_type_arg = true;
+            }
+            break;
+        }
+        let name = if in_type_arg && array && *tag == nulls::NONNULL {
+            self.n.nullable_name.clone()
+        } else {
+            self.annotation_simple(*class)
+        };
+        self.out.push(
+            Diagnostic::error(em::ILLEGAL_ANNOTATION_FOR_BASE_TYPE)
+                .arg(name)
+                .arg(prim)
+                .at(Span::new(self.file, crate::unused::trimmed_range(a))),
+        );
+    }
 }
 
 fn collect_locals(c: &Checker<'_, '_>, node: &SyntaxNode, out: &mut Vec<SyntaxNode>) {

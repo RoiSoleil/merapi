@@ -1,0 +1,48 @@
+false
+----------
+1. ERROR in X.java (at line 3)
+	@DeclNN void a() {}
+	^^^^^^^
+The nullness annotation @DeclNN is not applicable for the primitive type void
+----------
+2. ERROR in X.java (at line 4)
+	@DeclNN int f = 1;
+	^^^^^^^
+The annotation @DeclNN is disallowed for this location
+----------
+3. ERROR in X.java (at line 4)
+	@DeclNN int f = 1;
+	^^^^^^^
+The nullness annotation @DeclNN is not applicable for the primitive type int
+----------
+4. ERROR in X.java (at line 5)
+	@DeclNull int g = 1;
+	^^^^^^^^^
+The nullness annotation @DeclNull is not applicable for the primitive type int
+----------
+5. ERROR in X.java (at line 6)
+	@DeclNN @DeclNull int h = 1;
+	^^^^^^^
+The annotation @DeclNN is disallowed for this location
+----------
+6. ERROR in X.java (at line 6)
+	@DeclNN @DeclNull int h = 1;
+	        ^^^^^^^^^
+Contradictory null specification; only one of @DeclNN and @DeclNull can be specified at any location
+----------
+7. ERROR in X.java (at line 7)
+	void p(@DeclNull int a) {}
+	       ^^^^^^^^^
+The nullness annotation @DeclNull is not applicable for the primitive type int
+----------
+8. ERROR in X.java (at line 8)
+	void q() { @DeclNull int a = 1; }
+	           ^^^^^^^^^
+The nullness annotation @DeclNull is not applicable for the primitive type int
+----------
+9. ERROR in X.java (at line 9)
+	@DeclNN String s;
+	^^^^^^^
+The annotation @DeclNN is disallowed for this location
+----------
+9 problems (9 errors)

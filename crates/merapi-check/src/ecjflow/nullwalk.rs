@@ -232,6 +232,30 @@ impl<'a> Walker<'a> {
             .and_then(|nf| nf.exprs.get(&key))
             .cloned()
             .unwrap_or_else(NType::other);
+        if matches!(nt.kind, NKind::Other) {
+            if let Some(l) = self.local_of(&s) {
+                if let Some(t) = self.decl_type(&l) {
+                    nt = t.clone();
+                }
+            } else if s.kind() == NAME_EXPR
+                && let Some(f) = self.nf()
+            {
+                let name = s.text().to_string();
+                let at = crate::attr::pref(&s);
+                let found = self
+                    .facts
+                    .decls
+                    .values()
+                    .filter(|l| l.name == name && l.pos <= at)
+                    .max_by_key(|l| l.pos)
+                    .and_then(|l| f.decls.get(&l.pos));
+                if let Some(t) = found {
+                    nt = t.clone();
+                }
+            } else if let Some(f) = self.null_field(&s) {
+                nt = f.ty.clone();
+            }
+        }
         if s.kind() == NEW_EXPR
             && !self.type_use()
             && let NKind::Class { args, .. } = &mut nt.kind

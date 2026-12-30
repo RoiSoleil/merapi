@@ -1438,6 +1438,19 @@ impl Attr<'_, '_> {
                 );
                 continue;
             }
+            if self.syms().ecj
+                && matches!(kind, DeclKind::Method { void: true })
+                && names.any(|t| t == "TYPE_USE")
+                && !names.any(|t| t == "METHOD")
+            {
+                let at = self.span_at(pos, a.syntax());
+                self.error(
+                    crate::ecj_messages::ILLEGAL_USAGE_OF_TYPE_ANNOTATIONS,
+                    at,
+                    &[],
+                );
+                continue;
+            }
             let mut is_decl = names.any(|t| decl_applicable(t, place))
                 || type_use_on_field(&names, place, self.syms().ecj);
             let mut is_type =

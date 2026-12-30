@@ -1,0 +1,14 @@
+false
+----------
+1. WARNING in A.java (at line 1)
+	@org.foo.NonNull public @interface A { }
+	^^^^^^^^^^^^^^^^
+The nullness annotation 'NonNull' is not applicable at this location
+----------
+----------
+2. ERROR in OutputHelper.java (at line 1)
+	@org.foo.NonNull public class OutputHelper { public int i; }
+	^^^^^^^^^^^^^^^^
+The nullness annotation 'NonNull' is not applicable at this location
+----------
+2 problems (1 error, 1 warning)

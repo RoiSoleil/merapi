@@ -551,6 +551,10 @@ pub const NULLITY_TO_UNANNOTATED_SUPER: MessageKey = ecj(
     "W4648",
     "Unsafe null type conversion (type annotations): The value of type '{1}' is made accessible using the less-annotated type '{0}', corresponding supertype is '{2}'",
 );
+pub const CONTRADICTORY_NULL_ANNOTATIONS: MessageKey = ecj(
+    "W4698",
+    "Contradictory null specification; only one of @{0} and @{1} can be specified at any location",
+);
 pub const CONTRADICTORY_NULL_ANNOTATIONS_ON_BOUND: MessageKey = ecj(
     "W4649",
     "This nullness annotation conflicts with a '@{0}' annotation which is effective on the same type parameter ",
@@ -566,6 +570,14 @@ pub const NULL_ANNOTATION_UNSUPPORTED_LOCATION_AT_TYPE: MessageKey = ecj(
 pub const NULL_ANNOTATION_AT_QUALIFYING_TYPE: MessageKey = ecj(
     "W4652",
     "The nullness annotation '{0}' is not applicable at this location, it must be placed directly before the nested type name.",
+);
+pub const ILLEGAL_ANNOTATION_FOR_BASE_TYPE: MessageKey = ecj(
+    "W4663",
+    "The nullness annotation @{0} is not applicable for the primitive type {1}",
+);
+pub const ILLEGAL_USAGE_OF_TYPE_ANNOTATIONS: MessageKey = ecj(
+    "W4664",
+    "Type annotation is illegal for a method that returns void",
 );
 pub const CONTRADICTORY_NULL_ANNOTATIONS_INFERRED: MessageKey = ecj(
     "W4653",

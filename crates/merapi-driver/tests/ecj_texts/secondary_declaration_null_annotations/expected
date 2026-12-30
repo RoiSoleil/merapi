@@ -1,0 +1,48 @@
+false
+----------
+1. ERROR in X.java (at line 14)
+	@NonNull int pn = 1;
+	^^^^^^^^
+The nullness annotation @NonNull is not applicable for the primitive type int
+----------
+2. ERROR in X.java (at line 15)
+	@Nullable int pnn = 1;
+	^^^^^^^^^
+The nullness annotation @Nullable is not applicable for the primitive type int
+----------
+3. ERROR in X.java (at line 16)
+	@NonNull void vpn() {}
+	^^^^^^^^
+Type annotation is illegal for a method that returns void
+----------
+4. ERROR in X.java (at line 17)
+	@NonNull @DeclNull int cf = 1;
+	^^^^^^^^
+The nullness annotation @NonNull is not applicable for the primitive type int
+----------
+5. ERROR in X.java (at line 17)
+	@NonNull @DeclNull int cf = 1;
+	         ^^^^^^^^^
+Contradictory null specification; only one of @NonNull and @Nullable can be specified at any location
+----------
+6. ERROR in X.java (at line 18)
+	@DeclNN @Nullable int cf2 = 1;
+	        ^^^^^^^^^
+Contradictory null specification; only one of @NonNull and @Nullable can be specified at any location
+----------
+7. ERROR in X.java (at line 18)
+	@DeclNN @Nullable int cf2 = 1;
+	        ^^^^^^^^^
+The nullness annotation @Nullable is not applicable for the primitive type int
+----------
+8. ERROR in X.java (at line 19)
+	@NonNull @DeclNull void cv() {}
+	^^^^^^^^
+Type annotation is illegal for a method that returns void
+----------
+9. ERROR in X.java (at line 19)
+	@NonNull @DeclNull void cv() {}
+	         ^^^^^^^^^
+Contradictory null specification; only one of @NonNull and @Nullable can be specified at any location
+----------
+9 problems (9 errors)
