@@ -2406,6 +2406,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.finish_failed_call(Some(base), true, cargs);
             return;
         }
+        if self.syms().ecj && self.ecj_failed_lambda_target(base, &e, cargs, name) {
+            self.finish_failed_call(Some(base), true, cargs);
+            return;
+        }
         if self.compressed_functional(&e) {
             self.finish_failed_call(Some(base), true, cargs);
             return;
@@ -2447,7 +2451,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         if nested_vars.is_none()
             && !inferred
             && match e {
-                MethodCheckError::ArgMismatch { .. } => !self.cx.sources.options.compact_diags,
+                MethodCheckError::ArgMismatch { ref infer_vars, .. } => {
+                    (self.syms().ecj || infer_vars.is_none())
+                        && !self.cx.sources.options.compact_diags
+                }
                 MethodCheckError::VarargsMismatch {
                     infer_vars: None, ..
                 } => !self.syms().ecj,
@@ -2663,6 +2670,64 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .filter_map(|r| r.expr())
                 .all(|e| typed(&e)),
         }
+    }
+
+    fn ecj_failed_lambda_target(
+        &mut self,
+        base: &Cand,
+        e: &MethodCheckError,
+        cargs: &CallArgs,
+        name: &str,
+    ) -> bool {
+        if name == "<init>" {
+            return false;
+        }
+        let MethodCheckError::ArgMismatch {
+            infer_vars: Some(_),
+            detail:
+                merapi_types::MethodCheckDetail::Functional {
+                    pos, symbols: true, ..
+                },
+            ..
+        } = e
+        else {
+            return false;
+        };
+        if !base.infer {
+            return false;
+        }
+        let pos = *pos;
+        let root = self.cx.sources.root(self.cx.scope.file_index);
+        let Some(lambda) = root
+            .syntax()
+            .descendants()
+            .filter_map(ast::LambdaExpr::cast)
+            .find(|l| u32::from(crate::attr::start(l.syntax())) == pos)
+        else {
+            return false;
+        };
+        let Some(call) = cargs.list.as_ref().and_then(|l| l.syntax().parent()) else {
+            return false;
+        };
+        let Some(info) = base.method.and_then(|m| self.model().method(m)).cloned() else {
+            return false;
+        };
+        let tvars = self.method_tvars(base.method);
+        let shown: Vec<String> = tvars.iter().map(|v| self.display(v)).collect();
+        let params: Vec<String> = info.params.iter().map(|p| self.display(p)).collect();
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(&call));
+        self.error(
+            crate::ecj_messages::CANNOT_INFER_INVOCATION_TYPE,
+            at,
+            &[shown.join(", "), format!("{name}({})", params.join(","))],
+        );
+        let at_target = self.lambda_target_span(&lambda, self.span_of(lambda.syntax()));
+        self.functional_error(
+            at_target,
+            "",
+            "The target type of this expression must be a functional interface",
+        );
+        true
     }
 
     fn ecj_infers_from_lambdas(&self, base: &Cand) -> bool {

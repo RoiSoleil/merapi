@@ -1042,6 +1042,7 @@ errors/incompatible-types
 errors/inexact-varargs-call
 errors/inference-campaign-negatives
 errors/inference-errors
+errors/inference-generic-lambda-check
 errors/inference-variables-in-mismatches
 errors/inferred-call-erroneous-argument
 errors/inferred-variable-inaccessible-class

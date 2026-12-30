@@ -746,7 +746,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.error(messages::FUNCTIONAL_PROB, at, &[msg, ecj.to_string()]);
     }
 
-    fn lambda_target_span(&self, l: &ast::LambdaExpr, at: merapi_span::Span) -> merapi_span::Span {
+    pub(crate) fn lambda_target_span(
+        &self,
+        l: &ast::LambdaExpr,
+        at: merapi_span::Span,
+    ) -> merapi_span::Span {
         if !self.syms().ecj {
             return at;
         }

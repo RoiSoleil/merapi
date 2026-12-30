@@ -1072,6 +1072,7 @@ errors/inexact-varargs-call
 errors/inference-campaign-negatives
 errors/inference-errors
 errors/inference-family-negatives
+errors/inference-generic-lambda-check
 errors/inference-late-upper-bounds
 errors/inference-variables-in-mismatches
 errors/inferred-call-erroneous-argument
