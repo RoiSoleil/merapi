@@ -719,6 +719,10 @@ impl Zip {
         Ok(Entry { name })
     }
 
+    pub fn name(&self, central_offset: u32) -> Option<&[u8]> {
+        Some(self.entry_at(central_offset as usize).ok()?.name)
+    }
+
     pub fn modified(&self, central_offset: u32) -> Option<ZipTime> {
         let at = central_offset as usize;
         let entry = self.entry_at(at).ok()?;

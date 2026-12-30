@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs::{File, Metadata};
+use std::hash::Hasher;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -238,7 +239,7 @@ pub fn read_source(path: &Path) -> std::io::Result<Vec<u8>> {
     let Some(Entry::Jar(jar)) = opened else {
         return Err(missing());
     };
-    let listed = |entry: &str| Some(jar.index.sources.get(entry.strip_suffix(".java")?)?.offset);
+    let listed = |entry: &str| Some(jar.sources().get(entry.strip_suffix(".java")?)?.offset);
     let offset = found.offset.or_else(|| listed(found.entry));
     let offset = offset.ok_or_else(missing)?;
     let bytes = jar.zip.read(offset);
@@ -277,6 +278,79 @@ fn local_seconds(date: u16, time: u16) -> i64 {
 }
 
 impl Jar {
+    fn sources(&self) -> &FxHashMap<Box<str>, SourceEntry> {
+        self.index.sources.get_or_init(|| self.read_sources())
+    }
+
+    fn source_entry(&self, name: &str) -> Option<SourceEntry> {
+        let package = split(name).0.as_bytes();
+        let known = self.index.source_packages.may_contain(package);
+        known.then(|| self.sources().get(name).copied())?
+    }
+
+    fn read_sources(&self) -> FxHashMap<Box<str>, SourceEntry> {
+        let mut sources: FxHashMap<Box<str>, SourceEntry> = FxHashMap::default();
+        let mut versioned: Vec<(u32, u32, &[u8])> = Vec::new();
+        for &offset in &self.index.source_offsets {
+            let name = self.zip.name(offset).unwrap_or_default();
+            let Some(name) = name.strip_suffix(b".java") else {
+                continue;
+            };
+            if let Some(rest) = name.strip_prefix(VERSIONS.as_bytes()) {
+                let slash = rest.iter().position(|&b| b == b'/');
+                let version = slash.and_then(|i| std::str::from_utf8(&rest[..i]).ok());
+                let version = version.and_then(|v| v.parse::<u32>().ok());
+                if let (Some(slash), Some(version)) = (slash, version)
+                    && version >= 9
+                    && self.index.release.is_some_and(|max| version <= max)
+                {
+                    versioned.push((version, offset, &rest[slash + 1..]));
+                }
+                continue;
+            }
+            let entry = SourceEntry {
+                offset,
+                versioned: false,
+            };
+            sources.insert(decode_name(name).as_ref().into(), entry);
+        }
+        if !versioned.is_empty() && multi_release(&self.zip, self.index.manifest) {
+            versioned.sort_unstable();
+            for (_, offset, name) in versioned {
+                let entry = SourceEntry {
+                    offset,
+                    versioned: true,
+                };
+                sources.insert(decode_name(name).as_ref().into(), entry);
+            }
+        }
+        sources
+    }
+
+    fn listed(&self, name: &str) -> Option<(u32, i64)> {
+        let mut base = None;
+        let mut created: Option<(u32, i64)> = None;
+        let scanned = self.zip.scan_names(|offset, entry| {
+            if entry == name.as_bytes() {
+                base = Some((0, i64::from(offset)));
+                return;
+            }
+            let version = entry
+                .strip_suffix(name.as_bytes())
+                .and_then(|prefix| prefix.strip_prefix(VERSIONS.as_bytes()))
+                .and_then(|prefix| prefix.strip_suffix(b"/"))
+                .and_then(|version| std::str::from_utf8(version).ok()?.parse::<u32>().ok());
+            if let Some(version) = version
+                && self.index.release.is_some_and(|max| version <= max)
+                && created.is_none_or(|(lowest, _)| version <= lowest)
+            {
+                created = Some((version, -i64::from(offset)));
+            }
+        });
+        scanned.ok()?;
+        base.or(created)
+    }
+
     fn class_offset(&self, name: &str) -> Option<u32> {
         let versioned = self.index.versioned.get(name).map(|(offset, _)| *offset);
         versioned.or_else(|| self.index.offsets.get(name).copied())
@@ -307,11 +381,59 @@ struct SourceEntry {
     versioned: bool,
 }
 
+#[derive(Default)]
+struct PackageFilter([u64; 16]);
+
+impl PackageFilter {
+    fn place(package: &[u8]) -> (usize, u64) {
+        let mut hasher = rustc_hash::FxHasher::default();
+        hasher.write(package);
+        let hash = hasher.finish();
+        ((hash >> 6) as usize & 15, 1 << (hash & 63))
+    }
+
+    fn insert(&mut self, package: &[u8]) {
+        let (word, bit) = Self::place(package);
+        self.0[word] |= bit;
+    }
+
+    fn may_contain(&self, package: &[u8]) -> bool {
+        let (word, bit) = Self::place(package);
+        self.0[word] & bit != 0
+    }
+}
+
+#[derive(Default)]
+struct SourceList<'a> {
+    offsets: Vec<u32>,
+    packages: PackageFilter,
+    last: Option<&'a [u8]>,
+}
+
+impl<'a> SourceList<'a> {
+    fn push(&mut self, offset: u32, name: &'a [u8], prefix: usize) {
+        self.offsets.push(offset);
+        if let Some(last) = self.last
+            && name.starts_with(last)
+            && !name[last.len()..].contains(&b'/')
+        {
+            return;
+        }
+        let end = name.iter().rposition(|&b| b == b'/').unwrap_or(0);
+        self.packages
+            .insert(name.get(prefix..end).unwrap_or_default());
+        self.last = name.get(..end + 1).filter(|last| last.ends_with(b"/"));
+    }
+}
+
 struct JarIndex {
     offsets: FxHashMap<Arc<str>, u32>,
     packages: FxHashMap<Box<str>, Vec<Arc<str>>>,
     versioned: FxHashMap<Box<str>, (u32, Box<str>)>,
-    sources: FxHashMap<Box<str>, SourceEntry>,
+    source_offsets: Box<[u32]>,
+    source_packages: PackageFilter,
+    sources: OnceLock<FxHashMap<Box<str>, SourceEntry>>,
+    release: Option<u32>,
     manifest: Option<u32>,
     bytes: usize,
 }
@@ -367,6 +489,7 @@ fn is_listed_class(base: &str) -> bool {
 }
 
 const ALLOCATION_BYTES: usize = 24;
+const SOURCE_BYTES: usize = 96;
 
 fn table_bytes<K, V>(map: &FxHashMap<K, V>) -> usize {
     map.capacity()
@@ -384,8 +507,7 @@ impl JarIndex {
         let mut name_bytes = 0usize;
         let mut has_versioned = false;
         let mut manifest_offset = None;
-        let mut sources: FxHashMap<Box<str>, SourceEntry> = FxHashMap::default();
-        let mut versioned_sources: FxHashMap<Box<str>, (u32, u32)> = FxHashMap::default();
+        let mut sources = SourceList::default();
         let release_for_versions = release.filter(|&r| r >= 9);
         let mut raw_versioned: FxHashMap<Box<str>, (u32, u32, Box<str>)> = FxHashMap::default();
         zip.scan_names(|offset, name| {
@@ -397,8 +519,12 @@ impl JarIndex {
                 let Some(max) = release_for_versions else {
                     return;
                 };
-                let source = name.strip_suffix(b".java");
-                let Some(internal) = source.or_else(|| name.strip_suffix(b".class")) else {
+                let Some(internal) = name.strip_suffix(b".class") else {
+                    if name.ends_with(b".java") {
+                        let versions = VERSIONS.len();
+                        let slash = name[versions..].iter().position(|&b| b == b'/');
+                        sources.push(offset, name, slash.map_or(0, |i| versions + i + 1));
+                    }
                     return;
                 };
                 let Some(rest) = internal.strip_prefix(VERSIONS.as_bytes()) else {
@@ -419,12 +545,6 @@ impl JarIndex {
                     return;
                 }
                 let inner = decode_name(inner);
-                if source.is_some() {
-                    let newest = versioned_sources.entry(inner.as_ref().into());
-                    let newest = newest.or_insert((version, offset));
-                    *newest = (*newest).max((version, offset));
-                    return;
-                }
                 if raw_versioned
                     .get(inner.as_ref())
                     .is_none_or(|(v, _, _)| *v < version)
@@ -460,14 +580,8 @@ impl JarIndex {
                         offsets.insert(internal, offset);
                     }
                 }
-            } else if let Some(source) = name.strip_suffix(b".java") {
-                let source = decode_name(source);
-                name_bytes = name_bytes.saturating_add(source.len());
-                let entry = SourceEntry {
-                    offset,
-                    versioned: false,
-                };
-                sources.insert(source.as_ref().into(), entry);
+            } else if name.ends_with(b".java") {
+                sources.push(offset, name, 0);
             } else if name == MANIFEST {
                 manifest_offset = Some(offset);
             }
@@ -477,13 +591,6 @@ impl JarIndex {
             && release_for_versions.is_some()
             && multi_release(zip, manifest_offset)
         {
-            for (name, (_, offset)) in versioned_sources {
-                let entry = SourceEntry {
-                    offset,
-                    versioned: true,
-                };
-                sources.insert(name, entry);
-            }
             raw_versioned
                 .into_iter()
                 .map(|(name, (_, offset, full))| (name, (offset, full)))
@@ -514,7 +621,7 @@ impl JarIndex {
             .len()
             .saturating_add(packages.len())
             .saturating_add(versioned.len().saturating_mul(3))
-            .saturating_add(sources.len())
+            .saturating_add(sources.offsets.len())
             .saturating_mul(ALLOCATION_BYTES);
         let listed = packages.iter().fold(0usize, |bytes, (package, classes)| {
             bytes.saturating_add(package.len()).saturating_add(
@@ -530,13 +637,16 @@ impl JarIndex {
             .saturating_add(table_bytes(&offsets))
             .saturating_add(table_bytes(&packages))
             .saturating_add(table_bytes(&versioned))
-            .saturating_add(table_bytes(&sources))
+            .saturating_add(sources.offsets.len().saturating_mul(SOURCE_BYTES))
             .saturating_add(std::mem::size_of::<JarIndex>());
         Ok(JarIndex {
             offsets,
             packages,
             versioned,
-            sources,
+            source_offsets: sources.offsets.into_boxed_slice(),
+            source_packages: sources.packages,
+            sources: OnceLock::new(),
+            release: release_for_versions,
             manifest: manifest_offset,
             bytes,
         })
@@ -1001,7 +1111,7 @@ impl Entry {
     pub(crate) fn has_sources(&self) -> bool {
         match self {
             Entry::Directory(_) => true,
-            Entry::Jar(jar) => !jar.index.sources.is_empty(),
+            Entry::Jar(jar) => !jar.index.source_offsets.is_empty(),
         }
     }
 
@@ -1017,15 +1127,14 @@ impl Entry {
         let Entry::Jar(jar) = self else {
             return false;
         };
-        let source = jar.index.sources.get(name).map(|entry| entry.offset);
-        source > jar.class_offset(name)
+        jar.listed(&format!("{name}.java")) > jar.listed(&format!("{name}.class"))
     }
 
     pub(crate) fn source(&self, name: &str) -> Option<PathBuf> {
         match self {
             Entry::Directory(dir) => dir.file(&format!("{name}.java")),
             Entry::Jar(jar) => {
-                let entry = jar.index.sources.get(name)?;
+                let entry = jar.source_entry(name)?;
                 let offset = entry.versioned.then_some(entry.offset);
                 let name = format!("{name}.java");
                 Some(merapi_span::archived::join(jar.zip.path(), offset, &name))
@@ -1036,8 +1145,11 @@ impl Entry {
     pub(crate) fn sources(&self, package: &str) -> Vec<String> {
         match self {
             Entry::Directory(dir) => dir.classes(package, ".java"),
+            Entry::Jar(jar) if !jar.index.source_packages.may_contain(package.as_bytes()) => {
+                Vec::new()
+            }
             Entry::Jar(jar) => {
-                let names = jar.index.sources.keys();
+                let names = jar.sources().keys();
                 let mut out: Vec<String> = names
                     .filter(|name| {
                         let (parent, base) = split(name);
@@ -1055,7 +1167,7 @@ impl Entry {
         match self {
             Entry::Directory(dir) => collect_packages(dir.path(), dir.path(), "java", out),
             Entry::Jar(jar) => {
-                let names = jar.index.sources.keys().map(|name| split(name).0);
+                let names = jar.sources().keys().map(|name| split(name).0);
                 out.extend(names.filter(|p| !p.is_empty()).map(str::to_string));
             }
         }
@@ -1071,7 +1183,7 @@ impl Entry {
     pub(crate) fn source_modified(&self, name: &str) -> Option<SystemTime> {
         match self {
             Entry::Directory(dir) => file_time(&dir.path().join(format!("{name}.java"))),
-            Entry::Jar(jar) => jar.modified(jar.index.sources.get(name)?.offset),
+            Entry::Jar(jar) => jar.modified(jar.source_entry(name)?.offset),
         }
     }
 
@@ -1541,7 +1653,10 @@ mod tests {
             Arc::new(JarIndex {
                 offsets: Default::default(),
                 packages: Default::default(),
+                source_offsets: Default::default(),
+                source_packages: Default::default(),
                 sources: Default::default(),
+                release: None,
                 versioned: Default::default(),
                 manifest: None,
                 bytes,

@@ -126,8 +126,49 @@ fn sources_in_archives_are_found_like_javac() {
                 .unwrap();
             assert!(status.success());
         }
+        let versioned = "versions/META-INF/versions/17/j";
+        for name in ["Q.class", "Q$I.class"] {
+            fs::copy(
+                work.join("lib/j").join(name),
+                work.join(versioned).join(name),
+            )
+            .unwrap();
+            age(&work.join(versioned).join(name), 0);
+        }
+        age(&work.join("lib/j/Q.java"), 0);
+        write(
+            &work.join("only/META-INF/versions/17/j/Q.java"),
+            "package j; public class Q { public int x() { return 1; } public class I { } }",
+        );
+        write(&work.join("only/k/K.java"), "package k; public class K { }");
+        let class = "META-INF/versions/17/j/Q.class";
+        for (name, entries) in [
+            (
+                "moved-class.jar",
+                &[("versions", class), ("lib", same[2]), ("lib", same[0])][..],
+            ),
+            (
+                "moved-source.jar",
+                &[("versions", class), ("lib", same[0]), ("lib", same[2])],
+            ),
+            ("only.jar", &[("only", ".")]),
+        ] {
+            let mut command = Command::new(jdk.tool("jar"));
+            command.current_dir(work).args(["cfm", name, "MANIFEST"]);
+            for (dir, entry) in entries {
+                command.args(["-C", dir, entry]);
+            }
+            command.args(["-C", "lib", same[1]]);
+            assert!(command.status().unwrap().success());
+        }
         for args in [
             &["-sourcepath", "src.jar"][..],
+            &["-cp", "moved-class.jar"],
+            &["-cp", "moved-class.jar", "--release", "11"],
+            &["-cp", "moved-source.jar"],
+            &["-cp", "moved-source.jar", "--release", "17"],
+            &["-cp", "only.jar"],
+            &["-sourcepath", "only.jar"],
             &["-cp", "same-class.jar"],
             &["-cp", "same-source.jar"],
             &["-cp", "same-class.jar", "-sourcepath", "same-src.jar"],
