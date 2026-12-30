@@ -1,0 +1,23 @@
+false
+----------
+1. ERROR in X.java (at line 14)
+	goo((x) -> { while (FALSE) throw new Exception(); });
+	    ^^^^^^
+This lambda expression must return a result of type String
+----------
+2. ERROR in X.java (at line 17)
+	goo((x) -> { while (POI) throw new Exception(); });
+	    ^^^^^^
+This lambda expression must return a result of type String
+----------
+3. ERROR in X.java (at line 19)
+	goo((x) -> { if (TRUE) throw new Exception(); });
+	^^^
+The method goo(I) in the type X is not applicable for the arguments ((<no type> x) -> {})
+----------
+4. ERROR in X.java (at line 22)
+	goo((x) -> { while (BLANK) throw new Exception(); });
+	    ^^^^^^
+This lambda expression must return a result of type String
+----------
+4 problems (4 errors)

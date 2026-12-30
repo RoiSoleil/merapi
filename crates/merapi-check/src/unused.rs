@@ -155,7 +155,7 @@ impl UseIndex {
 
 pub struct Tainted {
     ranges: FxHashSet<(FileId, TextRange)>,
-    tagged: FxHashSet<(FileId, TextRange)>,
+    tagged_positions: FxHashMap<FileId, Vec<TextSize>>,
     files: FxHashSet<FileId>,
     flow: FxHashSet<(FileId, TextRange)>,
     dead_compounds: FxHashSet<(FileId, TextSize)>,
@@ -402,7 +402,7 @@ impl Tainted {
         broken: &[FileId],
     ) -> Tainted {
         let mut ranges = FxHashSet::default();
-        let mut tagged = FxHashSet::default();
+        let mut tagged_positions: FxHashMap<FileId, Vec<TextSize>> = FxHashMap::default();
         let mut exempt = FxHashSet::default();
         let mut nonexempt = FxHashSet::default();
         let mut files = FxHashSet::default();
@@ -414,7 +414,6 @@ impl Tainted {
         for file in broken {
             if let Some(root) = roots.get(file) {
                 ranges.insert((*file, root.text_range()));
-                tagged.insert((*file, root.text_range()));
                 nonexempt.insert((*file, root.text_range()));
             }
         }
@@ -462,12 +461,7 @@ impl Tainted {
         }
         ranges.extend(promoted);
         for (file, pos) in tagged_errors {
-            let Some(root) = roots.get(&file) else {
-                continue;
-            };
-            if let Some(range) = error_tagged_range(root, pos) {
-                tagged.insert((file, range));
-            }
+            tagged_positions.entry(file).or_default().push(pos);
         }
         files.extend(broken.iter().copied());
         let mut collision = FxHashMap::default();
@@ -485,7 +479,7 @@ impl Tainted {
         }
         Tainted {
             ranges,
-            tagged,
+            tagged_positions,
             files,
             flow: FxHashSet::default(),
             dead_compounds: FxHashSet::default(),
@@ -961,7 +955,7 @@ impl Tainted {
     }
 
     pub fn suppress_lambda_should_return(&self, sources: &Sources, d: &Diagnostic) -> bool {
-        if self.tagged.is_empty() || d.key != messages::MISSING_RETURN {
+        if d.key != messages::MISSING_RETURN {
             return false;
         }
         let Some(l) = d.primary.as_ref() else {
@@ -970,13 +964,58 @@ impl Tainted {
         let Some(lambda) = lambda_at(sources, l.span.file, l.span.range.start()) else {
             return false;
         };
-        lambda
-            .ancestors()
-            .any(|n| self.tagged.contains(&(l.span.file, n.text_range())))
+        let lambda_range = lambda.text_range();
+        if self.syntax.iter().any(|(f, r)| {
+            *f == l.span.file && r.start() < lambda_range.end() && r.end() > lambda_range.start()
+        }) {
+            return true;
+        }
+        let Some(positions) = self.tagged_positions.get(&l.span.file) else {
+            return false;
+        };
+        if positions.is_empty() {
+            return false;
+        }
+        if positions.iter().any(|&pos| lambda_range.contains(pos)) {
+            return true;
+        }
+        let Some(scope) = lambda.ancestors().skip(1).find(|n| {
+            matches!(
+                n.kind(),
+                merapi_syntax::SyntaxKind::METHOD_DECL
+                    | merapi_syntax::SyntaxKind::CONSTRUCTOR_DECL
+                    | merapi_syntax::SyntaxKind::COMPACT_CONSTRUCTOR_DECL
+                    | merapi_syntax::SyntaxKind::INITIALIZER
+                    | merapi_syntax::SyntaxKind::FIELD_DECL
+                    | merapi_syntax::SyntaxKind::ENUM_CONSTANT
+            )
+        }) else {
+            return false;
+        };
+        let scope_range = scope.text_range();
+        let Some(backing) = sources.files.iter().find(|f| f.file == l.span.file) else {
+            return false;
+        };
+        let root = SyntaxNode::new_root(backing.green.clone());
+        positions.iter().any(|&pos| {
+            if !scope_range.contains(pos) {
+                return false;
+            }
+            let Some(token) = root.token_at_offset(pos).right_biased() else {
+                return false;
+            };
+            !token
+                .parent_ancestors()
+                .find(|n| {
+                    n.kind() == merapi_syntax::SyntaxKind::LAMBDA_EXPR
+                        && n.text_range().contains(pos)
+                })
+                .is_some_and(|n| n.text_range() == lambda_range)
+        })
     }
 
     pub fn suppress_lambda_missing(&self, sources: &Sources, d: &Diagnostic) -> bool {
-        if self.tagged.is_empty()
+        if self.tagged_positions.is_empty()
             || d.key != messages::FUNCTIONAL_PROB
             || !d
                 .args
@@ -991,9 +1030,33 @@ impl Tainted {
         let Some(lambda) = lambda_at(sources, l.span.file, l.span.range.start()) else {
             return false;
         };
+        let Some(positions) = self.tagged_positions.get(&l.span.file) else {
+            return false;
+        };
+        let range = lambda.text_range();
+        if positions.iter().any(|&pos| range.contains(pos)) {
+            return true;
+        }
         lambda
             .ancestors()
-            .any(|n| self.tagged.contains(&(l.span.file, n.text_range())))
+            .skip(1)
+            .take_while(|n| {
+                !matches!(
+                    n.kind(),
+                    merapi_syntax::SyntaxKind::METHOD_DECL
+                        | merapi_syntax::SyntaxKind::CONSTRUCTOR_DECL
+                        | merapi_syntax::SyntaxKind::COMPACT_CONSTRUCTOR_DECL
+                        | merapi_syntax::SyntaxKind::FIELD_DECL
+                        | merapi_syntax::SyntaxKind::INITIALIZER
+                        | merapi_syntax::SyntaxKind::ENUM_CONSTANT
+                )
+            })
+            .any(|n| {
+                matches!(
+                    n.kind(),
+                    merapi_syntax::SyntaxKind::METHOD_CALL | merapi_syntax::SyntaxKind::NEW_EXPR
+                ) && positions.iter().any(|&pos| n.text_range().contains(pos))
+            })
     }
 }
 

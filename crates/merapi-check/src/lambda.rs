@@ -1283,11 +1283,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut expr_stmt = false;
         let mut void_target = None;
         let mut can_complete = false;
+        let missing_param_type =
+            self.syms().ecj && param_types.iter().any(|t| matches!(t, Type::Error));
         let body = if let Some(b) = l.body_block() {
             let block = self.block(&b);
             can_complete =
                 crate::flow::can_complete_normally_for(self.cx.file, &block, self.syms().ecj);
-            if !speculative && can_complete && !matches!(ret, Type::Void | Type::Error) {
+            if !speculative
+                && can_complete
+                && !missing_param_type
+                && !matches!(ret, Type::Void | Type::Error)
+            {
                 let at = self.lambda_target_span(l, self.span_at(lambda_pos, node));
                 if self.syms().ecj {
                     let mut values = Vec::new();
