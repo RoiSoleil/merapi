@@ -533,6 +533,7 @@ impl EcjReport {
         merapi_check::ecj_spans::module_reference(&mut d, tree);
         merapi_check::ecj_spans::repeated_modifier(&mut d, tree);
         merapi_check::ecj_spans::literal_out_of_range(&mut d, tree);
+        merapi_check::ecj_spans::declaration_places(&mut d, tree);
         if d.key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED
             && let Some(label) = &d.primary
         {

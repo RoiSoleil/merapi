@@ -1,0 +1,67 @@
+false
+----------
+1. ERROR in A.java (at line 1)
+	record A(final int a, int... b, int c) {
+	                   ^
+A record component a cannot have modifiers
+----------
+2. ERROR in A.java (at line 1)
+	record A(final int a, int... b, int c) {
+	                             ^
+The variable argument type int of the record A must be the last parameter
+----------
+3. ERROR in A.java (at line 2)
+	{
+		int d;
+	}
+	^^^^^^^^^^^^^
+Instance Initializer is not allowed in a record declaration
+----------
+4. ERROR in A.java (at line 5)
+	A(int d, int[] b, int e) {
+	      ^
+Illegal parameter name d in canonical constructor, expected a, the corresponding component name
+----------
+5. ERROR in A.java (at line 5)
+	A(int d, int[] b, int e) {
+	                      ^
+Illegal parameter name e in canonical constructor, expected c, the corresponding component name
+----------
+6. ERROR in A.java (at line 10)
+	void f(String... a, int b) { }
+	                 ^
+The variable argument type String of the method f must be the last parameter
+----------
+----------
+7. ERROR in B.java (at line 3)
+	if (this.a > 0) a = 1;
+	         ^
+The blank final field a may not have been initialized
+----------
+----------
+8. ERROR in C.java (at line 3)
+	super();
+	^^^^^^^^
+Constructor call must be the first statement in a constructor
+----------
+9. ERROR in C.java (at line 7)
+	int b() { return a.length + a[0]; }
+	                 ^^^^^^^^
+Cannot make a static reference to the non-static variable a
+----------
+10. ERROR in C.java (at line 7)
+	int b() { return a.length + a[0]; }
+	                            ^
+Cannot make a static reference to the non-static variable a
+----------
+11. ERROR in C.java (at line 12)
+	static int c() { return a.length + b.b.a.length; }
+	                        ^^^^^^^^
+Cannot make a static reference to the non-static field a
+----------
+12. ERROR in C.java (at line 12)
+	static int c() { return a.length + b.b.a.length; }
+	                                   ^^^^^^^^^^^^
+Cannot make a static reference to the non-static field b
+----------
+12 problems (12 errors)

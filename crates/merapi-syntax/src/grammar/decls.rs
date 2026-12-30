@@ -4935,8 +4935,12 @@ fn formal_parameter(
     }
     if component_mods {
         let name = p.nth_text(0).to_string();
+        let range = match p.ecj && ident_like {
+            true => p.current_range(),
+            false => mods_range,
+        };
         p.push_error_force_args(
-            mods_range,
+            range,
             messages::RECORD_CANT_DECLARE_FIELD_MODIFIERS,
             vec![name],
         );

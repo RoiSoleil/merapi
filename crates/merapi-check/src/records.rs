@@ -641,7 +641,23 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
                 .iter()
                 .zip(&record.components)
                 .any(|(n, (c, _, _))| n.as_str() != c.as_str());
-            if mismatch {
+            if ecj {
+                let tokens = c.parameters().into_iter().flat_map(|l| {
+                    let names: Vec<_> = l.params().filter_map(|p| p.name()).collect();
+                    names
+                });
+                for (token, (component, _, _)) in tokens.zip(&record.components) {
+                    let name = ast::token_name(&token);
+                    if name != component.as_str() {
+                        out.push(
+                            Diagnostic::error(crate::ecj_messages::CANONICAL_PARAMETER_NAME)
+                                .arg(name)
+                                .arg(component.as_str())
+                                .at(Span::new(at.file, token.text_range())),
+                        );
+                    }
+                }
+            } else if mismatch {
                 out.push(
                     Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
                         .arg(word)

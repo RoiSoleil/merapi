@@ -1,0 +1,8 @@
+true
+----------
+1. WARNING in B.java (at line 3)
+	B(int a) { this.a = a; }
+	      ^
+The parameter a is hiding a field from type B
+----------
+1 problem (1 warning)

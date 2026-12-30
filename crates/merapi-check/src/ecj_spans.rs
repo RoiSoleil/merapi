@@ -128,6 +128,43 @@ pub fn missing_return(sources: &crate::Sources, d: &mut Diagnostic) {
     }
 }
 
+pub fn declaration_places(d: &mut Diagnostic, tree: Option<&rowan::GreenNode>) {
+    let keys = [
+        merapi_syntax::messages::VARARGS_MUST_BE_LAST,
+        merapi_syntax::messages::INSTANCE_INITIALIZER_NOT_ALLOWED_IN_RECORDS,
+        messages::CALL_MUST_BE_FIRST_STMT_IN_CTOR,
+        messages::CALL_MUST_BE_FIRST,
+        messages::CTOR_CALLS_NOT_ALLOWED_HERE,
+        messages::REDUNDANT_SUPERCLASS_INIT,
+    ];
+    let (Some(label), Some(tree)) = (&mut d.primary, tree) else {
+        return;
+    };
+    if !keys.contains(&d.key) {
+        return;
+    }
+    let root = SyntaxNode::new_root(tree.clone());
+    let pos = label.span.range.start();
+    if d.key == keys[0] {
+        if let Some((ty, owner, record)) = variable_arity(&root, pos) {
+            d.args = vec![ty, owner];
+            if record {
+                d.key = em::RECORD_ILLEGAL_VARARG;
+            }
+        }
+        return;
+    }
+    let kind = match d.key == keys[1] {
+        true => BLOCK,
+        false => EXPR_STMT,
+    };
+    let token = root.token_at_offset(pos).right_biased();
+    let mut around = token.into_iter().flat_map(|t| t.parent_ancestors());
+    if let Some(node) = around.find(|n| n.kind() == kind) {
+        label.span.range = trimmed_range(&node);
+    }
+}
+
 pub fn literal_out_of_range(d: &mut Diagnostic, tree: Option<&rowan::GreenNode>) {
     if d.key == merapi_syntax::messages::INT_NUMBER_TOO_LARGE
         && let (Some(label), Some(tree)) = (&mut d.primary, tree)
@@ -317,6 +354,29 @@ fn missing_qualifier(root: &SyntaxNode, range: TextRange, name: &str) -> Option<
     (found.end() <= range.start()).then_some(found)
 }
 
+fn variable_arity(root: &SyntaxNode, pos: TextSize) -> Option<(String, String, bool)> {
+    let token = root.token_at_offset(pos).right_biased()?;
+    let parameter = token
+        .parent_ancestors()
+        .find(|n| matches!(n.kind(), PARAMETER | RECORD_COMPONENT))?;
+    let ty = parameter.children().find_map(ast::Type::cast)?;
+    let owner = parameter.ancestors().find(|n| {
+        matches!(
+            n.kind(),
+            METHOD_DECL | CONSTRUCTOR_DECL | RECORD_DECL | LAMBDA_EXPR
+        )
+    })?;
+    let tokens = owner.children_with_tokens().filter_map(|e| e.into_token());
+    let name = tokens.filter(|t| t.kind() == IDENT).last()?;
+    let shown = trimmed_text(ty.syntax());
+    Some((shown, name.text().to_string(), owner.kind() == RECORD_DECL))
+}
+
+fn trimmed_text(node: &SyntaxNode) -> String {
+    let text = node.text().to_string();
+    text.trim().to_string()
+}
+
 fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> Option<TextRange> {
     if key == crate::lint_messages::POSSIBLE_FALL_THROUGH {
         let token = root.token_at_offset(range.start()).right_biased()?;
@@ -325,6 +385,27 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
                 && n.text_range().start() == range.start()
         })?;
         return Some(trimmed_range(&label));
+    }
+    if key == messages::RULE_COMPLETES_NORMALLY
+        || key == messages::SWITCH_EXPRESSION_COMPLETES_NORMALLY
+    {
+        let token = root.token_at_offset(range.start()).right_biased()?;
+        let mut tokens = std::iter::successors(Some(token), |t| t.prev_token());
+        let end = match key == messages::RULE_COMPLETES_NORMALLY {
+            true => tokens.next()?.text_range().end(),
+            false => {
+                let last = tokens.skip(1).find(|t| !t.kind().is_trivia())?;
+                let parent = last.parent()?.kind();
+                let before =
+                    last.kind() == SEMICOLON && matches!(parent, EXPR_STMT | LOCAL_VAR_DECL);
+                match before {
+                    true => last.text_range().start(),
+                    false => last.text_range().end(),
+                }
+            }
+        };
+        let start = end.checked_sub(TextSize::from(2))?;
+        return Some(TextRange::new(start, end));
     }
     if key == messages::FLOWS_THROUGH_TO_PATTERN {
         let token = root.token_at_offset(range.start()).right_biased()?;
@@ -386,27 +467,6 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
         return Some(trimmed);
     }
     if key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED {
-    if key == messages::RULE_COMPLETES_NORMALLY
-        || key == messages::SWITCH_EXPRESSION_COMPLETES_NORMALLY
-    {
-        let token = root.token_at_offset(range.start()).right_biased()?;
-        let mut tokens = std::iter::successors(Some(token), |t| t.prev_token());
-        let end = match key == messages::RULE_COMPLETES_NORMALLY {
-            true => tokens.next()?.text_range().end(),
-            false => {
-                let last = tokens.skip(1).find(|t| !t.kind().is_trivia())?;
-                let parent = last.parent()?.kind();
-                let before =
-                    last.kind() == SEMICOLON && matches!(parent, EXPR_STMT | LOCAL_VAR_DECL);
-                match before {
-                    true => last.text_range().start(),
-                    false => last.text_range().end(),
-                }
-            }
-        };
-        let start = end.checked_sub(TextSize::from(2))?;
-        return Some(TextRange::new(start, end));
-    }
         let token = root.token_at_offset(range.start()).right_biased()?;
         let array = token
             .parent_ancestors()
@@ -435,6 +495,16 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
     {
         return selected_expression(root, range);
     }
+    if [
+        messages::CONST_EXPR_REQ,
+        messages::STRING_CONST_REQ,
+        messages::DUPLICATE_CASE_LABEL,
+        messages::GUARD_HAS_CONSTANT_EXPRESSION_FALSE,
+    ]
+    .contains(&key)
+    {
+        return selected_expression(root, range).or_else(|| whole_expression(root, range));
+    }
     if key == messages::NON_STATIC_METHOD {
         let token = root.token_at_offset(range.start()).right_biased()?;
         let call = token
@@ -443,6 +513,30 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
         let name = method_name(&call)?;
         let implicit = trimmed_range(&call).start() == name.start();
         return (implicit && range.contains_range(name)).then_some(name);
+    }
+    if key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED {
+        let dot = root.token_at_offset(range.start()).right_biased();
+        let dot = dot.filter(|t| t.kind() == DOT)?;
+        return std::iter::successors(dot.next_token(), |t| t.next_token())
+            .find(|t| t.kind() == IDENT)
+            .map(|t| t.text_range());
+    }
+    if key == messages::NON_STATIC_VAR || key == em::STATIC_REFERENCE_TO_OUTER_LOCAL {
+        let at = root.token_at_offset(range.start()).right_biased();
+        let name = std::iter::successors(at, |t| t.next_token()).find(|t| t.kind() == IDENT)?;
+        let named = |n: &SyntaxNode| matches!(n.kind(), NAME_EXPR | FIELD_ACCESS);
+        let whole = name.parent_ancestors().take_while(named).last()?;
+        let simple = |n: SyntaxNode| named(&n);
+        let start = if range.start() < name.text_range().start() {
+            range.start()
+        } else {
+            name.text_range().start()
+        };
+        let end = trimmed_range(&whole).end().max(range.end());
+        return whole
+            .descendants()
+            .all(simple)
+            .then(|| TextRange::new(start, end));
     }
     if key == messages::RECURSIVE_CTOR_INVOCATION {
         let token = root.token_at_offset(range.start()).right_biased()?;
@@ -494,16 +588,6 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
             return None;
         }
         let whole = whole_expression(root, range);
-    if [
-        messages::CONST_EXPR_REQ,
-        messages::STRING_CONST_REQ,
-        messages::DUPLICATE_CASE_LABEL,
-        messages::GUARD_HAS_CONSTANT_EXPRESSION_FALSE,
-    ]
-    .contains(&key)
-    {
-        return selected_expression(root, range).or_else(|| whole_expression(root, range));
-    }
         return match key == messages::UNCHECKED_CAST_TO_TYPE {
             true => whole.map(|whole| parenthesized(root, whole)),
             false => whole,

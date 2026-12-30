@@ -118,7 +118,7 @@ impl Attr<'_, '_> {
             })
             .arg(name.as_str()),
             Some(Hidden::Field(site, f)) => {
-                if self.method_params && !checks.special_param_hiding {
+                if self.method_params {
                     let model = self.model();
                     let record_component = model
                         .field(f)
@@ -127,7 +127,9 @@ impl Attr<'_, '_> {
                             .complete(f.class)
                             .is_ok_and(|c| c.flags.contains(Flags::RECORD));
                     let (kind, owner) = self.owner_desc();
-                    if kind == "constructor" || (!record_component && owner.starts_with("set")) {
+                    let canonical = record_component && kind == "constructor";
+                    let special = kind == "constructor" || owner.starts_with("set");
+                    if canonical || !checks.special_param_hiding && special && !record_component {
                         return;
                     }
                 }
