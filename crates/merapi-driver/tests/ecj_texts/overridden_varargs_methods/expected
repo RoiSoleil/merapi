@@ -1,0 +1,23 @@
+false
+----------
+1. WARNING in A.java (at line 5)
+	interface D { default <T> void foo(T... p) {} } abstract class A2 { public void foo(Object[] p) {} } abstract class C extends A2 implements D {} abstract class E implements I { public void foo(Object[] p) {} } class Y { void t(C c, E e, Object[] a) { c.foo("a", "b"); c.foo(a); c.foo(new String[0]); e.foo("a", "b"); } }
+	                                                                                                                    ^
+Varargs methods should only override or be overridden by other varargs methods unlike A2.foo(Object[]) and D.foo(Object...)
+----------
+2. WARNING in A.java (at line 5)
+	interface D { default <T> void foo(T... p) {} } abstract class A2 { public void foo(Object[] p) {} } abstract class C extends A2 implements D {} abstract class E implements I { public void foo(Object[] p) {} } class Y { void t(C c, E e, Object[] a) { c.foo("a", "b"); c.foo(a); c.foo(new String[0]); e.foo("a", "b"); } }
+	                                                                                                                                                                                             ^^^^^^^^^^^^^^^
+Varargs methods should only override or be overridden by other varargs methods unlike E.foo(Object[]) and I.foo(Object...)
+----------
+3. ERROR in A.java (at line 5)
+	interface D { default <T> void foo(T... p) {} } abstract class A2 { public void foo(Object[] p) {} } abstract class C extends A2 implements D {} abstract class E implements I { public void foo(Object[] p) {} } class Y { void t(C c, E e, Object[] a) { c.foo("a", "b"); c.foo(a); c.foo(new String[0]); e.foo("a", "b"); } }
+	                                                                                                                                                                                                                                                             ^^^
+The method foo(T...) of type D cannot be invoked as it is overridden by an inapplicable method
+----------
+4. ERROR in A.java (at line 5)
+	interface D { default <T> void foo(T... p) {} } abstract class A2 { public void foo(Object[] p) {} } abstract class C extends A2 implements D {} abstract class E implements I { public void foo(Object[] p) {} } class Y { void t(C c, E e, Object[] a) { c.foo("a", "b"); c.foo(a); c.foo(new String[0]); e.foo("a", "b"); } }
+	                                                                                                                                                                                                                                                                                                              ^^^
+The method foo(Object[]) in the type E is not applicable for the arguments (String, String)
+----------
+4 problems (2 errors, 2 warnings)

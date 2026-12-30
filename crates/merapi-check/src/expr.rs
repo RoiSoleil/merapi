@@ -4025,6 +4025,27 @@ impl<'a, 'c> Attr<'a, 'c> {
                 *cands = kept;
             }
         }
+        if ecj_active
+            && let Some((declared, method)) = cands
+                .iter()
+                .find_map(|c| c.overridden_varargs.map(|m| (c.flags, m)))
+            && self.only_varargs_fits(&site_ty, &cands, method, &cargs, targs.as_deref())
+            && let Some(info) = self.model().method(method)
+        {
+            let mut cand = self.member_cand(&site_ty, method.class, info, targs.as_deref());
+            cand.method = Some(method);
+            if !declared.contains(Flags::ABSTRACT) {
+                let shown = self.ecj_short_type(&self.types().this_type(method.class));
+                let params = self.ecj_orig_params(&cand);
+                self.error(
+                    crate::ecj_messages::OVERRIDDEN_BY_INAPPLICABLE,
+                    Span::new(self.cx.file, name_tok.text_range()),
+                    &[name.to_string(), params, shown],
+                );
+                return Expr::error(pos);
+            }
+            *cands = vec![cand];
+        }
         let diag_cands: &[crate::resolve::Cand] = if hidden.is_some() && !ecj_active {
             &combined_storage
         } else {
@@ -6995,6 +7016,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             via: None,
             inaccessible: false,
             unmerged: false,
+            overridden_varargs: None,
             may_be_bad: std::cell::Cell::new(None),
         };
         let mvars: Vec<TypeVarId> = info.type_params.to_vec();
@@ -11272,6 +11294,42 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let kept: Vec<_> = cands.iter().filter(|c| valid(c)).cloned().collect();
         (!kept.is_empty() && kept.len() < cands.len()).then_some(kept)
+    }
+
+    #[cold]
+    fn only_varargs_fits(
+        &self,
+        site: &Type,
+        cands: &[crate::resolve::Cand],
+        method: MethodId,
+        cargs: &crate::infer::CallArgs,
+        targs: Option<&[Type]>,
+    ) -> bool {
+        use merapi_types::{Phase, Target};
+        let Some(mt) = self.types().mt else {
+            return false;
+        };
+        let standalone: Vec<merapi_types::ArgType<'_>>;
+        let args = match cargs.types.len() == cargs.exprs.len() {
+            true => &cargs.types,
+            false => {
+                let found = cargs.exprs.iter().map(|a| self.arg_capture(a));
+                standalone = found.map(merapi_types::ArgType::Standalone).collect();
+                &standalone
+            }
+        };
+        let fits = |m: MethodId| {
+            let varargs = self.model().method(m).is_some_and(|i| i.is_varargs());
+            let check = |p| mt.check_method(site, m, args, targs, p, Target::None);
+            [Phase::Basic, Phase::Box, Phase::Varargs]
+                .into_iter()
+                .any(|p| (varargs || !p.varargs()) && check(p).is_ok())
+        };
+        fits(method)
+            && !cands
+                .iter()
+                .filter_map(|c| c.method)
+                .any(|m| m != method && fits(m))
     }
 
     fn unknown_reference(&mut self, arg: &SyntaxNode) -> bool {

@@ -144,6 +144,7 @@ pub struct Cand {
     pub via: Option<ClassId>,
     pub inaccessible: bool,
     pub unmerged: bool,
+    pub overridden_varargs: Option<MethodId>,
     pub may_be_bad: std::cell::Cell<Option<bool>>,
 }
 
@@ -2710,6 +2711,7 @@ impl Attr<'_, '_> {
                 via: None,
                 inaccessible: false,
                 unmerged: false,
+                overridden_varargs: None,
                 may_be_bad: std::cell::Cell::new(None),
             };
         }
@@ -2915,6 +2917,7 @@ impl Attr<'_, '_> {
             via: None,
             inaccessible: false,
             unmerged: false,
+            overridden_varargs: None,
             may_be_bad: std::cell::Cell::new(None),
         }
     }
@@ -3534,6 +3537,11 @@ impl Attr<'_, '_> {
             out[i].equivalents |= differs;
             out[i].inherited = true;
         }
+        if self.cx.sources.options.ecj.active && !site_iface {
+            for cand in &mut out {
+                cand.overridden_varargs = self.ecj_overridden_varargs(site, name, cand);
+            }
+        }
         self.merge_intersection_thrown(site_ty, site, name, &mut out);
         let hidden = hidden_flags.map(|flags| HiddenCands {
             flags,
@@ -3808,6 +3816,36 @@ impl Attr<'_, '_> {
             }
         }
         Some((abstract_ok, default_ok))
+    }
+
+    fn ecj_overridden_varargs(&self, site: ClassId, name: &str, cand: &Cand) -> Option<MethodId> {
+        let types = self.types();
+        if cand.varargs
+            || !matches!(cand.params.last(), Some(Type::Array(_)))
+            || types.is_interface(cand.owner)
+        {
+            return None;
+        }
+        let model = self.model();
+        let own = model.method(cand.method?)?;
+        let erased =
+            |params: &[Type]| -> Vec<Type> { params.iter().map(|p| types.erasure(p)).collect() };
+        let own = erased(&own.params);
+        let (abstracts, defaults) = self.interface_lookup(site)?;
+        let supertypes = model.self_and_supertypes(site).ok()?;
+        supertypes
+            .into_iter()
+            .filter(|c| abstracts.contains(c) || defaults.contains(c) && self.declares_default(*c))
+            .flat_map(|c| model.declared_methods(c, name).unwrap_or_default())
+            .find(|id| {
+                model.method(*id).is_some_and(|m| {
+                    !types.is_subclass(cand.owner, id.class)
+                        && m.is_varargs()
+                        && !m.type_params.is_empty()
+                        && !m.flags.contains(Flags::STATIC)
+                        && erased(&m.params) == own
+                })
+            })
     }
 
     fn declares_default(&self, iface: ClassId) -> bool {

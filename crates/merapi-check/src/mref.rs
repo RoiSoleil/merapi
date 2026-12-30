@@ -3713,6 +3713,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             via: None,
             inaccessible: false,
             unmerged: false,
+            overridden_varargs: None,
             may_be_bad: std::cell::Cell::new(None),
         }
     }

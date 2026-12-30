@@ -1193,6 +1193,19 @@ pub const SWITCH_EXPRESSIONS_NOT_SUPPORTED: MessageKey = ecj(
     "Switch Expressions are supported from Java 14 onwards only",
 );
 
+pub const OVERRIDDEN_BY_INAPPLICABLE: MessageKey = ecj(
+    "W4750",
+    "The method {0}({1}) of type {2} cannot be invoked as it is overridden by an inapplicable method",
+);
+
+pub const VOID_EXPRESSION: MessageKey = ecj("W4751", "This expression yields no value");
+pub const VOID_RESULT: MessageKey = ecj("W4752", "Cannot return a void result");
+
+pub const DIAMOND_WITH_TYPE_ARGUMENTS: MessageKey = ecj(
+    "W4753",
+    "Explicit type arguments cannot be used with '<>' in an allocation expression",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
