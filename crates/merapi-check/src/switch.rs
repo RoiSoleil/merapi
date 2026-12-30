@@ -1492,7 +1492,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         let names = self.enum_constant_names(class);
         let constants = Self::ecj_label_constants(cases, nodes, &names);
         let labels = nodes.len() - usize::from(despite_default);
-        if constants.len() < labels || constants.len() == names.len() {
+        let listed = constants.len() + self.ecj_targeted_fields(nodes);
+        if listed < labels || listed == names.len() {
             return;
         }
         let key = match despite_default {
@@ -1523,6 +1524,23 @@ impl<'a, 'c> Attr<'a, 'c> {
             None => merapi_diag::Diagnostic::warning(crate::ecj_messages::MISSING_DEFAULT_CASE),
         };
         self.diags.push(d.at(at));
+    }
+
+    fn ecj_targeted_fields(&self, nodes: &[ast::SwitchCase]) -> usize {
+        let (Some(first), Some(last)) = (nodes.first(), nodes.last()) else {
+            return 0;
+        };
+        let range = TextRange::new(
+            first.syntax().text_range().start(),
+            last.syntax().text_range().end(),
+        );
+        let targeted = self.diags.iter().filter(|d| {
+            d.key == crate::ecj_messages::ENUM_SWITCH_CANNOT_TARGET_FIELD
+                && d.primary
+                    .as_ref()
+                    .is_some_and(|l| range.contains_range(l.span.range))
+        });
+        targeted.count()
     }
 
     fn ecj_rejected_patterns(&self, nodes: &[ast::SwitchCase]) -> Vec<TextSize> {
@@ -1574,7 +1592,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             });
             let names = self.enum_constant_names(class);
             let constants = Self::ecj_label_constants(cases, nodes, &names);
-            if plain && (constants.len() < nodes.len() || constants.len() == names.len()) {
+            let listed = constants.len() + self.ecj_targeted_fields(nodes);
+            if plain && (listed < nodes.len() || listed == names.len()) {
                 return;
             }
             if expression {
@@ -1587,6 +1606,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         let records = cases.iter().any(|c| {
             c.pats.iter().any(|(l, _)| {
                 matches!(l, CaseLabel::Pattern(p) if matches!(p.kind, PatternKind::Record { .. }))
+                    && d.key.code != messages::INVALID_CASE_LABEL_COMBINATION.code
+                    && d.key.code != messages::INCORRECT_NUMBER_OF_NESTED_PATTERNS.code
             })
         });
         let sealed = self.ecj_sealed(seltype);
@@ -1605,8 +1626,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             false => self.error(key, at, &[]),
         }
-                    && d.key.code != messages::INVALID_CASE_LABEL_COMBINATION.code
-                    && d.key.code != messages::INCORRECT_NUMBER_OF_NESTED_PATTERNS.code
     }
 
     fn rule_yield(&mut self, e: &ast::Expr) -> StmtKind {
@@ -1891,6 +1910,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         pats.push((CaseLabel::Enum { class, name }, lpos));
     }
 
+                Some(PrimitiveType::Char) if self.syms().ecj => own_ty,
     fn enum_label_assignable(&mut self, class: ClassId, seltype: &Type, e: &ast::Expr) -> bool {
         let constant = Expr::new(ExprKind::Null, Type::class(class), start(e.syntax()));
         self.case_label_assignable(&constant, seltype, e.syntax())
@@ -1910,7 +1930,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.ecj_incompatible_case(&v.ty, &captured, node);
         false
     }
-                Some(PrimitiveType::Char) if self.syms().ecj => own_ty,
 
     fn ecj_incompatible_case(&mut self, found: &Type, selector: &Type, node: &SyntaxNode) {
         let at = self.span_of(node);
@@ -1998,20 +2017,55 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !self.cx.sources.options.ecj.active {
             return false;
         }
-        let ast::Expr::NameExpr(n) = strip_parens(e) else {
+        let token = match strip_parens(e) {
+            ast::Expr::NameExpr(n) => n.name(),
+            ast::Expr::FieldAccess(f) => {
+                let mark = self.diags.len();
+                let owner = f.receiver().map(|r| self.qualifier(&r, true, false));
+                self.diags.truncate(mark);
+                f.name()
+                    .filter(|_| matches!(owner, Some(Resolved::Type(c)) if c == enum_class))
+            }
+            _ => None,
+        };
+        let Some(token) = token else {
             return false;
         };
-        let Some(name) = n.name().map(|t| ast::token_name(&t).to_string()) else {
-            return false;
+        let name = ast::token_name(&token).to_string();
+        let found = self.model().find_field(enum_class, &name).ok();
+        let field = found.and_then(|f| f.found());
+        let info = field.and_then(|f| self.model().field(f).map(|i| (i.flags, i.ty.clone())));
+        let ty = info.as_ref().map(|(_, t)| t.clone());
+        let non_static = info
+            .as_ref()
+            .is_some_and(|(flags, _)| !flags.contains(merapi_model::Flags::STATIC));
+        let qualified = matches!(strip_parens(e), ast::Expr::FieldAccess(_));
+        let at = match strip_parens(e) {
+            ast::Expr::NameExpr(_) => self.span_of(e.syntax()),
+            _ => Span::new(self.cx.file, token.text_range()),
         };
-        let field = self
-            .model()
-            .find_field(enum_class, &name)
-            .ok()
-            .and_then(|f| f.found())
-            .map(|f| f.class);
-        let at = self.span_of(e.syntax());
-        match field {
+        if non_static && qualified {
+            let owner = self.display(&Type::class(enum_class));
+            let arg = format!("{owner}.{name}");
+            let at = self.span_at(start(e.syntax()), e.syntax());
+            self.error(messages::NON_STATIC_VAR, at, &[arg]);
+            return true;
+        }
+        match field.map(|f| f.class) {
+            Some(owner) if non_static && self.is_static => {
+                let at = self.span_of(e.syntax());
+                self.error(messages::NON_STATIC_VAR, at, std::slice::from_ref(&name));
+                let args = [self.display(&Type::class(owner)), name];
+                self.error(
+                    crate::ecj_messages::ENUM_SWITCH_CANNOT_TARGET_FIELD,
+                    at,
+                    &args,
+                );
+            }
+            Some(_) if ty.as_ref().is_some_and(|t| self.enum_class_of(t).is_none()) => {
+                let ty = ty.unwrap_or(Type::Error);
+                self.ecj_incompatible_case(&ty, &Type::class(enum_class), e.syntax());
+            }
             Some(owner) => {
                 let args = [self.display(&Type::class(owner)), name];
                 self.error(
@@ -2281,38 +2335,6 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn guard_has_bindings(&self, c: &Case) -> bool {
-        fn expr(e: &Expr) -> bool {
-            if let ExprKind::PatternTest { pattern, .. } = &e.kind
-                && pattern_has_bindings(pattern)
-            {
-                return true;
-            }
-            let mut found = false;
-            e.for_each_child(&mut |x| found |= expr(x));
-            found
-        }
-        c.guard.as_ref().is_some_and(expr)
-    }
-
-    fn label_span(&self, pos: TextSize, node: &SyntaxNode) -> merapi_span::Span {
-        let label = self
-            .syms()
-            .ecj
-            .then(|| node.token_at_offset(pos).right_biased())
-            .flatten()
-            .and_then(|t| {
-                t.parent_ancestors()
-                    .find(|n| matches!(n.kind(), CASE_CONSTANT | CASE_PATTERN | DEFAULT_LABEL))
-            });
-        match label {
-            Some(l) => self.span_of(&l),
-            None => self.span_at(pos, node),
-        }
-    }
-
-    fn label_kinds(&self, c: &Case, lp: &[TextSize]) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut pi = 0;
     fn ecj_named_patterns(&mut self, bindings: &[LocalId]) {
         for id in bindings {
             let local = &self.locals[id.index()];
@@ -2353,6 +2375,38 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+        fn expr(e: &Expr) -> bool {
+            if let ExprKind::PatternTest { pattern, .. } = &e.kind
+                && pattern_has_bindings(pattern)
+            {
+                return true;
+            }
+            let mut found = false;
+            e.for_each_child(&mut |x| found |= expr(x));
+            found
+        }
+        c.guard.as_ref().is_some_and(expr)
+    }
+
+    fn label_span(&self, pos: TextSize, node: &SyntaxNode) -> merapi_span::Span {
+        let label = self
+            .syms()
+            .ecj
+            .then(|| node.token_at_offset(pos).right_biased())
+            .flatten()
+            .and_then(|t| {
+                t.parent_ancestors()
+                    .find(|n| matches!(n.kind(), CASE_CONSTANT | CASE_PATTERN | DEFAULT_LABEL))
+            });
+        match label {
+            Some(l) => self.span_of(&l),
+            None => self.span_at(pos, node),
+        }
+    }
+
+    fn label_kinds(&self, c: &Case, lp: &[TextSize]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut pi = 0;
         for &p in lp {
             match c.pats.get(pi) {
                 Some((l, lpos)) if *lpos == p => {
@@ -2695,6 +2749,13 @@ fn exact_value(value: &Const, from: &Type, to: &Type) -> bool {
         Float => (integer as f32) as i128 == integer,
         Double => (integer as f64) as i128 == integer,
         Boolean => false,
+fn beside_pattern(node: &SyntaxNode) -> bool {
+    [node.prev_sibling(), node.next_sibling()]
+        .into_iter()
+        .flatten()
+        .any(|n| n.kind() == CASE_PATTERN)
+}
+
     }
 }
 
@@ -2724,10 +2785,3 @@ fn simple_pattern(pattern: &str) -> String {
     }
     out
 }
-fn beside_pattern(node: &SyntaxNode) -> bool {
-    [node.prev_sibling(), node.next_sibling()]
-        .into_iter()
-        .flatten()
-        .any(|n| n.kind() == CASE_PATTERN)
-}
-
