@@ -707,14 +707,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !int_switch && !string && enum_class.is_none() {
             let feature = crate::features::Feature::PatternSwitch;
             let level = self.cx.sources.options.source;
+            let void_selector = self.syms().ecj && matches!(selector.ty, Type::Void);
             if self.syms().ecj && !feature.allowed_in(level) {
-                if let Some(at) = sel_node.map(|n| self.span_of(n)) {
-                    let shown = self.display(&selector.ty);
-                    self.error(messages::SELECTOR_TYPE_NOT_ALLOWED, at, &[shown]);
+                if !void_selector {
+                    if let Some(at) = sel_node.map(|n| self.span_of(n)) {
+                        let shown = self.display(&selector.ty);
+                        self.error(messages::SELECTOR_TYPE_NOT_ALLOWED, at, &[shown]);
+                    }
+                    return SelKind::Error;
                 }
-                return SelKind::Error;
-            }
-            if !feature.allowed_in(level)
+            } else if !feature.allowed_in(level)
                 && let Some(at) = sel_at
             {
                 self.diags.push(feature.diagnostic(level, at));
@@ -744,6 +746,15 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) -> SwitchStmt {
         let selector_node = selector.clone();
         let mut selector = match &selector {
+            Some(e) if self.syms().ecj => {
+                let v = self.expr(e);
+                if matches!(v.ty, Type::Void) {
+                    let range = crate::unused::trimmed_range(e.syntax());
+                    let at = Span::new(self.cx.file, range);
+                    self.error(crate::ecj_messages::VOID_EXPRESSION, at, &[]);
+                }
+                v
+            }
             Some(e) => self.value(e),
             None => Expr::error(start(node)),
         };
@@ -768,6 +779,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     ast::CaseLabel::DefaultLabel(_) => false,
                 })
+            })
+        });
+        let has_case_patterns = cases_ast.iter().any(|c| {
+            case_label_of(c).is_some_and(|l| {
+                l.labels()
+                    .any(|x| matches!(x, ast::CaseLabel::CasePattern(_)))
             })
         });
         let sel_at = node
@@ -820,6 +837,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut cases = Vec::new();
         let mut seen: Vec<Const> = Vec::new();
         let mut seen_enums: Vec<(ClassId, Symbol)> = Vec::new();
+        if self.syms().ecj {
+            for label in cases_ast.iter().filter_map(case_label_of) {
+                self.ecj_mixed_labels(&label);
+            }
+        }
         let mut has_default = false;
         let mut has_unconditional = false;
         let mut has_null = false;
@@ -845,14 +867,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                     if !self.syms().ecj {
                         let at = self.span_at(cpos, &cnode);
                         self.error(messages::DIFFERENT_CASE_KINDS, at, &[]);
+                    } else if let Some(label) = label.as_ref()
+                        && self.cx.sources.options.source >= 14
+                    {
+                        let range = crate::unused::trimmed_range(label.syntax());
+                        let at = Span::new(self.cx.file, range);
+                        self.error(crate::ecj_messages::MIXED_CASE_KINDS, at, &[]);
                     }
                     mixing_error = true;
                 }
-        if self.syms().ecj {
-            for label in cases_ast.iter().filter_map(case_label_of) {
-                self.ecj_mixed_labels(&label);
-            }
-        }
                 _ => {}
             }
             let mut labels = Vec::new();
@@ -878,12 +901,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let at = self.span_at(label_pos.text_range().start(), label.syntax());
                     if has_default {
                         self.error(messages::DUPLICATE_DEFAULT_LABEL, at, &[]);
-                    } else if let Some(label) = label.as_ref()
-                        && self.cx.sources.options.source >= 14
-                    {
-                        let range = crate::unused::trimmed_range(label.syntax());
-                        let at = Span::new(self.cx.file, range);
-                        self.error(crate::ecj_messages::MIXED_CASE_KINDS, at, &[]);
                     } else if has_unconditional {
                         self.error(messages::UNCONDITIONAL_PATTERN_AND_DEFAULT, at, &[]);
                     } else if boolean_switch
@@ -906,6 +923,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     match l {
                         ast::CaseLabel::DefaultLabel(_) => {
                             if has_default {
+                                let mut lat = lat;
+                                if self.syms().ecj && label.labels().count() == 1 {
+                                    lat.range = crate::unused::trimmed_range(label.syntax());
+                                }
                                 self.error(messages::DUPLICATE_DEFAULT_LABEL, lat, &[]);
                             } else if has_unconditional {
                                 self.error(messages::UNCONDITIONAL_PATTERN_AND_DEFAULT, lat, &[]);
@@ -934,10 +955,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 let level = self.cx.sources.options.source;
                                 if !feature.allowed_in(level) {
                                     let at = self.span_of(e.syntax());
-                                let mut lat = lat;
-                                if self.syms().ecj && label.labels().count() == 1 {
-                                    lat.range = crate::unused::trimmed_range(label.syntax());
-                                }
                                     self.diags.push(match self.syms().ecj {
                                         true => merapi_diag::Diagnostic::error(
                                             messages::JAVA_FEATURE_NOT_SUPPORTED,
@@ -1056,7 +1073,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                             let bindings = std::mem::take(&mut self.pattern_bindings);
                             let pat_at = self.span_at(start(p.syntax()), p.syntax());
                             let primary = self.tested_type(&pattern, &seltype);
-                            let mixed = primary.is_primitive() || seltype.is_primitive();
+                            let mixed = primary.is_primitive()
+                                || seltype.is_primitive()
+                                || matches!(seltype, Type::Void);
                             let mut rejected = false;
                             if self.syms().ecj && (mixed || kind == SelKind::Error) {
                                 if kind != SelKind::Error
@@ -1105,6 +1124,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     );
                                 }
                             }
+                            let mut bindings = bindings;
+                            if self.syms().ecj && beside_pattern(cp.syntax()) {
+                                self.ecj_named_patterns(&bindings);
+                                bindings.clear();
+                            }
                             lb.when_true = bindings;
                             if guard_bindings.is_none()
                                 && let Some(g) = label.guard().and_then(|g| g.expr())
@@ -1133,11 +1157,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 || self.syms().ecj && kind == SelKind::Error
                             {
                                 Type::Error
-                            let mut bindings = bindings;
-                            if self.syms().ecj && beside_pattern(cp.syntax()) {
-                                self.ecj_named_patterns(&bindings);
-                                bindings.clear();
-                            }
                             } else {
                                 self.types().erasure(&primary)
                             };
@@ -1281,13 +1300,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if pattern_switch || error_primitive_patterns {
             self.check_case_structure(&cases, &label_positions, &case_nodes, has_default);
-            self.check_dominance(
-                &cases,
-                &label_positions,
-                &case_nodes,
-                &cases_ast,
-                unconditional_label,
-            );
+            if !matches!(seltype, Type::Void) {
+                self.check_dominance(
+                    &cases,
+                    &label_positions,
+                    &case_nodes,
+                    &cases_ast,
+                    unconditional_label,
+                );
+            }
         }
         if self.syms().ecj
             && self.cx.preview
@@ -1363,7 +1384,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             self.ecj_missing_default(enum_class, selector.syntax());
         }
-        let needs_exhaustive = pattern_switch;
+        let needs_exhaustive =
+            pattern_switch && (!matches!(seltype, Type::Void) || has_null || has_case_patterns);
         let mut exhaustive = false;
         let mut missing = Vec::new();
         let error_primitive =
@@ -1411,6 +1433,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
         }
         if kind == SelKind::Error && !error_primitive {
+            exhaustive = true;
+        }
+        if self.syms().ecj && !self.ecj_rejected_patterns(&cases_ast).is_empty() {
             exhaustive = true;
         }
         let temps = match kind {
@@ -1497,6 +1522,23 @@ impl<'a, 'c> Attr<'a, 'c> {
             .collect()
     }
 
+    fn ecj_targeted_fields(&self, nodes: &[ast::SwitchCase]) -> usize {
+        let (Some(first), Some(last)) = (nodes.first(), nodes.last()) else {
+            return 0;
+        };
+        let range = TextRange::new(
+            first.syntax().text_range().start(),
+            last.syntax().text_range().end(),
+        );
+        let targeted = self.diags.iter().filter(|d| {
+            d.key == crate::ecj_messages::ENUM_SWITCH_CANNOT_TARGET_FIELD
+                && d.primary
+                    .as_ref()
+                    .is_some_and(|l| range.contains_range(l.span.range))
+        });
+        targeted.count()
+    }
+
     fn ecj_missing_constants(
         &mut self,
         cases: &[Case],
@@ -1526,23 +1568,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .arg(name.as_str())
                     .at(at),
             );
-    fn ecj_targeted_fields(&self, nodes: &[ast::SwitchCase]) -> usize {
-        let (Some(first), Some(last)) = (nodes.first(), nodes.last()) else {
-            return 0;
-        };
-        let range = TextRange::new(
-            first.syntax().text_range().start(),
-            last.syntax().text_range().end(),
-        );
-        let targeted = self.diags.iter().filter(|d| {
-            d.key == crate::ecj_messages::ENUM_SWITCH_CANNOT_TARGET_FIELD
-                && d.primary
-                    .as_ref()
-                    .is_some_and(|l| range.contains_range(l.span.range))
-        });
-        targeted.count()
-    }
-
         }
     }
 
@@ -1577,6 +1602,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 d.severity == merapi_diag::Severity::Error
                     && d.key.code != messages::PATTERN_TYPE_CANNOT_INFER.code
                     && d.key.code != messages::PATTERN_DOMINATED.code
+                    && d.key.code != messages::INVALID_CASE_LABEL_COMBINATION.code
+                    && d.key.code != messages::INCORRECT_NUMBER_OF_NESTED_PATTERNS.code
             })
             .filter_map(|d| d.primary.as_ref())
             .filter(|l| l.span.file == self.cx.file && patterns.contains(&l.span.range))
@@ -1605,8 +1632,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                 c.pats
                     .iter()
                     .all(|(l, _)| matches!(l, CaseLabel::Enum { .. }))
-                    && d.key.code != messages::INVALID_CASE_LABEL_COMBINATION.code
-                    && d.key.code != messages::INCORRECT_NUMBER_OF_NESTED_PATTERNS.code
             });
             let names = self.enum_constant_names(class);
             let constants = Self::ecj_label_constants(cases, nodes, &names);
@@ -1749,6 +1774,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         cpos: TextSize,
         cnode: &SyntaxNode,
     ) {
+        if self.syms().ecj && matches!(seltype, Type::Void) {
+            let _ = self.value(e);
+            return;
+        }
         if let Some(constant) = self.qualified_enum_constant(e) {
             self.enum_constant_label(e, seltype, constant, seen_enums, pats, lpos, lat);
             return;
@@ -1882,6 +1911,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.syms().string_type()
         } else {
             match unboxed_sel {
+                Some(PrimitiveType::Char) if self.syms().ecj => own_ty,
                 Some(p) if self.syms().ecj => Type::Primitive(p),
                 _ => own_ty,
             }
@@ -1910,7 +1940,6 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) {
         if !self.enum_label_assignable(class, seltype, e) {
             return;
-                Some(PrimitiveType::Char) if self.syms().ecj => own_ty,
         }
         let mut label = (class, name);
         if self.cx.sources.options.ecj.active {
@@ -2307,34 +2336,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn ecj_pattern_fall_through(
-        &mut self,
-        cases: &[Case],
-        nodes: &[SyntaxNode],
-        positions: &[Vec<TextSize>],
-    ) {
-        let binds: Vec<bool> = cases
-            .iter()
-            .map(|c| {
-                c.pats
-                    .iter()
-                    .any(|(l, _)| matches!(l, CaseLabel::Pattern(p) if pattern_has_bindings(p)))
-                    || c.guard.is_some() && self.guard_has_bindings(c)
-            })
-            .collect();
-        let mut labels = cases.iter().flat_map(|c| &c.pats);
-        let patterns = labels.any(|(l, _)| matches!(l, CaseLabel::Pattern(_)));
-        for i in 1..cases.len() {
-            let at = |k: usize| positions[k].first().copied().unwrap_or(cases[k].pos);
-            let previous = &cases[i - 1];
-            if previous.stmts.is_empty() && binds[i - 1] {
-                let start = at(i - 1);
-                let label = nodes[i - 1].descendants().find(|n| {
-                    n.kind() == merapi_syntax::SyntaxKind::SWITCH_LABEL
-                        && n.text_range().contains(start)
-                });
-                let at = match label {
-                    Some(n) => Span::new(self.cx.file, crate::unused::trimmed_range(&n)),
     fn ecj_named_patterns(&mut self, bindings: &[LocalId]) {
         for id in bindings {
             let local = &self.locals[id.index()];
@@ -2375,6 +2376,34 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_pattern_fall_through(
+        &mut self,
+        cases: &[Case],
+        nodes: &[SyntaxNode],
+        positions: &[Vec<TextSize>],
+    ) {
+        let binds: Vec<bool> = cases
+            .iter()
+            .map(|c| {
+                c.pats
+                    .iter()
+                    .any(|(l, _)| matches!(l, CaseLabel::Pattern(p) if pattern_has_bindings(p)))
+                    || c.guard.is_some() && self.guard_has_bindings(c)
+            })
+            .collect();
+        let mut labels = cases.iter().flat_map(|c| &c.pats);
+        let patterns = labels.any(|(l, _)| matches!(l, CaseLabel::Pattern(_)));
+        for i in 1..cases.len() {
+            let at = |k: usize| positions[k].first().copied().unwrap_or(cases[k].pos);
+            let previous = &cases[i - 1];
+            if previous.stmts.is_empty() && binds[i - 1] {
+                let start = at(i - 1);
+                let label = nodes[i - 1].descendants().find(|n| {
+                    n.kind() == merapi_syntax::SyntaxKind::SWITCH_LABEL
+                        && n.text_range().contains(start)
+                });
+                let at = match label {
+                    Some(n) => Span::new(self.cx.file, crate::unused::trimmed_range(&n)),
                     None => self.span_at(start, &nodes[i - 1]),
                 };
                 self.error(messages::FLOWS_THROUGH_FROM_PATTERN, at, &[]);
@@ -2721,6 +2750,13 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 }
 
+fn beside_pattern(node: &SyntaxNode) -> bool {
+    [node.prev_sibling(), node.next_sibling()]
+        .into_iter()
+        .flatten()
+        .any(|n| n.kind() == CASE_PATTERN)
+}
+
 fn is_record_pattern(pattern: &Pattern) -> bool {
     matches!(pattern.kind, PatternKind::Record { .. })
 }
@@ -2749,13 +2785,6 @@ fn exact_value(value: &Const, from: &Type, to: &Type) -> bool {
             None => return matches!(to, Double | Float),
         },
         Const::Double(v) => match (exact_integer(*v), to) {
-fn beside_pattern(node: &SyntaxNode) -> bool {
-    [node.prev_sibling(), node.next_sibling()]
-        .into_iter()
-        .flatten()
-        .any(|n| n.kind() == CASE_PATTERN)
-}
-
             (_, Double) => return true,
             (_, Float) => return f64::from(*v as f32).to_bits() == v.to_bits() || v.is_nan(),
             (Some(v), _) => v,

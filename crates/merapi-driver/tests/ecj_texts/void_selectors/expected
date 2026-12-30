@@ -1,0 +1,65 @@
+false
+----------
+1. ERROR in A.java (at line 4)
+	switch (a()) { default: }
+	        ^^^
+This expression yields no value
+----------
+2. ERROR in A.java (at line 5)
+	switch (a()) { case null -> { } }
+	        ^^^
+This expression yields no value
+----------
+3. ERROR in A.java (at line 5)
+	switch (a()) { case null -> { } }
+	        ^^^
+An enhanced switch statement should be exhaustive; a default label expected
+----------
+4. ERROR in A.java (at line 7)
+	int c() { return switch (a()) { default -> 1; }; }
+	                         ^^^
+This expression yields no value
+----------
+----------
+5. ERROR in B.java (at line 4)
+	switch (v()) { case String s -> { } }
+	        ^^^
+This expression yields no value
+----------
+6. ERROR in B.java (at line 4)
+	switch (v()) { case String s -> { } }
+	                    ^^^^^^^^
+Type mismatch: cannot convert from void to String
+----------
+7. ERROR in B.java (at line 7)
+	switch (v()) { case String s -> { } default -> { } }
+	        ^^^
+This expression yields no value
+----------
+8. ERROR in B.java (at line 7)
+	switch (v()) { case String s -> { } default -> { } }
+	                    ^^^^^^^^
+Type mismatch: cannot convert from void to String
+----------
+----------
+9. ERROR in C.java (at line 4)
+	return switch (v()) { case 1 -> 1; default -> 2; };
+	               ^^^
+This expression yields no value
+----------
+10. ERROR in C.java (at line 10)
+	switch (v()) { }
+	        ^^^
+This expression yields no value
+----------
+11. ERROR in C.java (at line 16)
+	switch (v()) { case 1 -> { } default -> { } }
+	        ^^^
+This expression yields no value
+----------
+12. ERROR in C.java (at line 22)
+	switch (v()) { default -> { } case null -> { } }
+	        ^^^
+This expression yields no value
+----------
+12 problems (12 errors)
