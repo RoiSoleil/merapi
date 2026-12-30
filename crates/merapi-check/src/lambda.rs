@@ -217,6 +217,21 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_generic_lambda_message(&self, target: &Type) -> Option<String> {
+        let mt = self.types().mt?;
+        let class = self.functional_class(target)?;
+        let m = mt.find_descriptor_symbol(class).ok()?;
+        let info = self.model().method(m)?;
+        let owner = match target {
+            Type::Class(c) if c.class == m.class => self.display(target),
+            _ => self.display(&Type::class(m.class)),
+        };
+        Some(format!(
+            "Illegal lambda expression: Method {} of type {} is generic ",
+            info.name, owner
+        ))
+    }
+
     pub(crate) fn origins(&self, cx: &ArgCheck<'_, '_>, ts: &[Type]) -> Vec<Type> {
         ts.iter().map(|t| cx.origin(t)).collect()
     }
@@ -2010,11 +2025,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         let info = match self.target_info(&pt, explicit.as_deref(), true) {
             Ok(i) => i,
             Err(frag) => {
-                self.functional_error(
-                    at_target,
-                    &self.in_context(l.syntax(), &frag),
-                    "The target type of this expression must be a functional interface",
-                );
+                let ecj = if self.syms().ecj && frag.contains("is generic") {
+                    self.ecj_generic_lambda_message(&pt).unwrap_or_else(|| {
+                        "The target type of this expression must be a functional interface"
+                            .to_string()
+                    })
+                } else {
+                    "The target type of this expression must be a functional interface".to_string()
+                };
+                self.functional_error(at_target, &self.in_context(l.syntax(), &frag), &ecj);
                 return self.recover_lambda(l);
             }
         };
