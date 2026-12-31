@@ -1556,6 +1556,12 @@ impl<'t> Parser<'t> {
         }
     }
 
+    pub(crate) fn error_expected_at(&mut self, range: TextRange, kinds: &[SyntaxKind]) {
+        let key = Self::expected_key(kinds);
+        let args = self.expected_args(kinds);
+        self.push_error_force_args(range, key, args);
+    }
+
     pub(crate) fn expect_or(&mut self, kind: SyntaxKind, message: &[SyntaxKind]) -> bool {
         if self.eat(kind) {
             return true;

@@ -28360,3 +28360,23 @@ fn ecj_dot_non_ascii_digit_keeps_base_diagnostics() {
         ]
     );
 }
+
+#[test]
+fn ecj_qualified_lambda_parameters_keep_base_diagnostics() {
+    for source in [
+        "interface F { int m(); }\nclass T { Object f = (a.b) -> 1; }\n",
+        "interface F { int m(); }\nclass T { F f = (a.b) -> 1; }\n",
+    ] {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(
+            lines,
+            [
+                "a cannot be resolved to a variable",
+                "Syntax error on token \"->\", invalid AssignmentOperator",
+            ],
+            "{source}"
+        );
+    }
+}

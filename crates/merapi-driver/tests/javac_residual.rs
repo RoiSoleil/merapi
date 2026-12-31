@@ -1191,3 +1191,8 @@ fn character_literal_recovery_matches_javac_across_versions() {
 fn non_ascii_digit_after_dot_matches_javac() {
     compare_raw_across_jdks("class T { double d = .\u{0661}; }\n");
 }
+
+#[test]
+fn qualified_implicit_lambda_parameters_match_javac() {
+    compare_raw_across_jdks("interface F { int m(); }\nclass T { Object f = (a.b) -> 1; }\n");
+}

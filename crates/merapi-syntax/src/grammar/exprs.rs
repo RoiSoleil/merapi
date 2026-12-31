@@ -893,8 +893,7 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
             } else {
                 if !p.at(COLON2) {
                     let selected = (type_start..p.position()).any(|i| p.kind_at(i) == DOT);
-                    let suffix =
-                        matches!(p.current(), L_PAREN | L_BRACK | PLUS2 | MINUS2 | COLON2);
+                    let suffix = matches!(p.current(), L_PAREN | L_BRACK | PLUS2 | MINUS2 | COLON2);
                     let at = if !p.ecj && selected && !suffix {
                         p.current_range()
                     } else {
@@ -1560,9 +1559,21 @@ fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMark
             p.bump(L_PAREN);
             if !p.at(R_PAREN) {
                 loop {
+                    let start_range = p.current_range();
                     let param = p.start();
-                    if p.ecj || is_lax_ident(p.current()) {
+                    if p.ecj {
                         ident_or_error(p);
+                    } else if is_lax_ident(p.current()) {
+                        let simple = matches!(p.current(), IDENT | UNDERSCORE) && !p.nth_at(1, DOT);
+                        ident_or_error(p);
+                        while p.eat(DOT) {
+                            if !ident_or_error(p) {
+                                break;
+                            }
+                        }
+                        if !simple {
+                            p.error_expected_at(start_range, &[IDENT]);
+                        }
                     }
                     param.complete(p, PARAMETER);
                     if !p.eat(COMMA) {
