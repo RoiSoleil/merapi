@@ -1699,6 +1699,7 @@ modules/patch-module-too-many
 modules/patch-sources-uses
 modules/plain-bad-option-value
 modules/recovery-directives
+modules/release-platform-module-version
 modules/requires-cycle
 modules/requires-deprecated
 modules/requires-java-base

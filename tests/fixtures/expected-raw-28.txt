@@ -1730,6 +1730,8 @@ modules/patch-module-too-many
 modules/patch-sources-uses
 modules/plain-bad-option-value
 modules/recovery-directives
+modules/release-platform-module-version
+modules/release-platform-module-version-current
 modules/requires-cycle
 modules/requires-deprecated
 modules/requires-java-base

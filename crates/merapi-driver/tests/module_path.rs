@@ -1375,3 +1375,69 @@ fn reads_the_modules_of_jmod_files() {
     assert!(!success);
     assert!(text.contains("error: cannot read file bad.jmod"), "{text}");
 }
+
+fn java_base_requires_version(bytes: &[u8]) -> String {
+    let cf = merapi_classfile::ClassFile::parse(bytes).unwrap();
+    let raw = cf
+        .attributes
+        .find(&cf.constant_pool, "Module")
+        .expect("Module attribute");
+    let merapi_classfile::Attribute::Module(module) = raw.decode(&cf.constant_pool).unwrap() else {
+        panic!("expected Module attribute");
+    };
+    let require = module
+        .requires
+        .iter()
+        .find(|r| cf.constant_pool.module_name(r.module).unwrap() == "java.base")
+        .expect("java.base requirement");
+    cf.constant_pool.str(require.version).unwrap().into_owned()
+}
+
+#[test]
+fn release_sets_platform_module_requires_version() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let info = write(root, "src/module-info.java", "module test {}\n");
+    let class = write(
+        root,
+        "src/test/Test.java",
+        "package test;\npublic class Test {}\n",
+    );
+    let mut targets = vec!["21".to_string()];
+    let current = jdk.feature.to_string();
+    if !targets.contains(&current) {
+        targets.push(current);
+    }
+    for target in targets {
+        let expected = root.join(format!("expected-{target}"));
+        let actual = root.join(format!("actual-{target}"));
+        let mut javac = Command::new(jdk.javac());
+        javac
+            .current_dir(root)
+            .env_remove("JDK_JAVAC_OPTIONS")
+            .args(["--release", &target, "-d"])
+            .arg(&expected)
+            .args([&info, &class]);
+        run(&mut javac);
+        let mut merapi = Command::new(env!("CARGO_BIN_EXE_merapi"));
+        merapi
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .env_remove("JDK_JAVAC_OPTIONS")
+            .args(["--mode=javac", "--release", &target, "-d"])
+            .arg(&actual)
+            .args([&info, &class]);
+        run(&mut merapi);
+        let expected_version =
+            java_base_requires_version(&std::fs::read(expected.join("module-info.class")).unwrap());
+        let actual_version =
+            java_base_requires_version(&std::fs::read(actual.join("module-info.class")).unwrap());
+        assert!(expected_version.starts_with(&target), "{expected_version}");
+        assert_eq!(actual_version, expected_version);
+    }
+}
+

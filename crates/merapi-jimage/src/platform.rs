@@ -207,6 +207,21 @@ impl Platform {
         self.inner.release
     }
 
+    pub fn current_release(&self) -> bool {
+        self.inner.current_release
+    }
+
+    pub fn release_module_info(&self, module: &str, release: u32) -> Option<Vec<u8>> {
+        let ctsym = CtSym::open_shared(&ct_sym_path(&self.inner.java_home)).ok()?;
+        let candidates = ctsym.release_candidates(release).ok()?;
+        let index = ctsym
+            .release_index_shared(release, candidates.as_slice())
+            .ok()?;
+        let id = index.module_id(module)?;
+        let central = (*index.module_info.get(id as usize)?)?;
+        ctsym.read(central).ok().map(Cow::into_owned)
+    }
+
     pub fn image(&self) -> Option<&JImage> {
         match &self.inner.backend {
             Backend::Image { image, .. } => Some(image.as_ref()),

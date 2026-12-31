@@ -1881,7 +1881,21 @@ impl Model {
                     return Ok(None);
                 };
                 match platform.module_info(entry.name.as_str())? {
-                    Some(bytes) => reader::read_module_info(&bytes).map(Some),
+                    Some(bytes) => {
+                        let release = if self.ecj_class_reader {
+                            None
+                        } else {
+                            platform.release_number().or_else(|| {
+                                platform.current_release().then_some(self.target).flatten()
+                            })
+                        };
+                        let release_bytes = release.and_then(|release| {
+                            platform.release_module_info(entry.name.as_str(), release)
+                        });
+                        let selected = release_bytes.as_deref().unwrap_or(bytes.as_ref());
+                        let info = reader::read_module_info(selected)?;
+                        Ok(Some(info))
+                    }
                     None => Ok(None),
                 }
             })
