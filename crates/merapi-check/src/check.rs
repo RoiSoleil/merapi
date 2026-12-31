@@ -742,6 +742,7 @@ impl<'a> ClassCx<'a> {
                 unchecked_warning: true,
                 ecj_unsafe_return: false,
             },
+            None,
         );
     }
 
@@ -777,12 +778,14 @@ impl<'a> ClassCx<'a> {
                         unchecked_warning: false,
                         ecj_unsafe_return,
                     },
+                    None,
                 );
             }
             out.extend(c.bridge.iter().cloned());
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_override_pair_with(
         &self,
         out: &mut Vec<Diagnostic>,
@@ -791,6 +794,7 @@ impl<'a> ClassCx<'a> {
         other: &Meth<'_>,
         site: Option<&Type>,
         check: OverrideCheck,
+        m_throws: Option<&[Type]>,
     ) {
         let mf = m.info.flags;
         let of = other.info.flags;
@@ -957,6 +961,10 @@ impl<'a> ClassCx<'a> {
                     index: m.index as u32,
                 },
             );
+            let mtype_throws: Vec<Type> = match m_throws {
+                Some(throws) => throws.to_vec(),
+                None => mtype.throws.to_vec(),
+            };
             let otype = mt.method_type(
                 &origin,
                 MethodId {
@@ -977,8 +985,7 @@ impl<'a> ClassCx<'a> {
                 })
                 .collect();
             let unhandled = |handled: &[Type]| {
-                mtype
-                    .throws
+                mtype_throws
                     .iter()
                     .rev()
                     .find(|t| !self.is_unchecked(t) && !handled.iter().any(|h| mt.is_subtype(t, h)))
@@ -2401,8 +2408,51 @@ impl<'a> ClassCx<'a> {
                         mt.find_descriptor_type(&site)
                             .is_ok_and(|t| t.throws != mt.method_type(&site, d).throws)
                     });
-                let imp =
-                    desc_imp.or_else(|| self.intersection_implementation(mt, &site, &abs, false));
+                let synthetic = if desc_imp.is_none() {
+                    desc.and_then(|d| {
+                        let info = self.model.method(d)?;
+                        let params_ok = info.name == absm.name
+                            && !info.is_constructor()
+                            && !info.is_static_init()
+                            && {
+                                let params: Vec<Type> = info
+                                    .params
+                                    .iter()
+                                    .map(|p| mt.member_type_of(&site, d.class, p, false))
+                                    .collect();
+                                params == abs_params || params == abs_erased
+                            };
+                        params_ok.then_some(Meth {
+                            owner: d.class,
+                            index: d.index as usize,
+                            info,
+                        })
+                    })
+                } else {
+                    None
+                };
+                let synthetic_throws = synthetic.as_ref().and_then(|_| {
+                    let class = site.class_id().or_else(|| {
+                        mt.closure(&site)
+                            .iter()
+                            .filter_map(|t| t.class_id())
+                            .find(|&c| mt.find_descriptor_symbol(c).ok() == desc)
+                    });
+                    if let Some(class) = class {
+                        let declared = mt.declared_type(class);
+                        mt.find_descriptor_type(&declared)
+                            .ok()
+                            .map(|t| t.throws.into_vec())
+                    } else {
+                        mt.find_descriptor_type(&site)
+                            .ok()
+                            .map(|t| t.throws.into_vec())
+                    }
+                });
+                let desc_imp_present = desc_imp.is_some();
+                let imp = desc_imp
+                    .or(synthetic)
+                    .or_else(|| self.intersection_implementation(mt, &site, &abs, false));
                 let Some(imp) = imp else {
                     continue;
                 };
@@ -2410,14 +2460,29 @@ impl<'a> ClassCx<'a> {
                     continue;
                 }
                 let start = out.len();
-                self.check_override_pair(&mut out, pos, &imp, &abs, Some(&site));
-                if merged_throws {
-                    let thrown = [
-                        messages::OVERRIDE_METH_DOESNT_THROW,
-                        crate::lint_messages::OVERRIDE_UNCHECKED_THROWN,
-                    ];
-                    let added = out.split_off(start);
-                    out.extend(added.into_iter().filter(|d| !thrown.contains(&d.key)));
+                if desc_imp_present {
+                    self.check_override_pair(&mut out, pos, &imp, &abs, Some(&site));
+                    if merged_throws {
+                        let added = out.split_off(start);
+                        out.extend(
+                            added
+                                .into_iter()
+                                .filter(|d| d.key != messages::OVERRIDE_METH_DOESNT_THROW),
+                        );
+                    }
+                } else {
+                    self.check_override_pair_with(
+                        &mut out,
+                        pos,
+                        &imp,
+                        &abs,
+                        Some(&site),
+                        OverrideCheck {
+                            unchecked_warning: true,
+                            ecj_unsafe_return: false,
+                        },
+                        synthetic_throws.as_deref(),
+                    );
                 }
             }
         }
