@@ -3770,6 +3770,17 @@ impl<'a> ClassCx<'a> {
         if self.sources.options.ecj.active {
             self.ecj_method_modifier_checks(&mut out, member, minfo);
         }
+        let enum_finalize = !self.sources.options.ecj.active
+            && self.info.flags.contains(Flags::ENUM)
+            && minfo.name.as_str() == "finalize"
+            && minfo.params.is_empty()
+            && minfo.type_params.is_empty();
+        if enum_finalize {
+            out.push(
+                Diagnostic::error(messages::ENUM_NO_FINALIZE)
+                    .at(Span::new(self.file, TextRange::empty(pos))),
+            );
+        }
         if self.sources.options.value_classes()
             && self.info.flags.contains(Flags::VALUE_CLASS)
             && minfo.name.as_str() == "finalize"
@@ -3811,7 +3822,8 @@ impl<'a> ClassCx<'a> {
                 accessor,
             );
         }
-        if !self.sources.options.ecj.active
+        if !enum_finalize
+            && !self.sources.options.ecj.active
             && let Some(methods) = self.override_methods_by_name().get(&minfo.name)
         {
             for &(id, other_info) in methods {
@@ -3837,6 +3849,7 @@ impl<'a> ClassCx<'a> {
         let ecj = self.sources.options.ecj.active;
         if let Some(at) = annotation
             && !ecj
+            && !enum_finalize
             && !minfo.flags.contains(Flags::STATIC)
             && !accessor
             && !self.is_overrider(&m)

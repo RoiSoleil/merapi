@@ -1971,6 +1971,14 @@ pub const ENUM_NO_SUBCLASSING: MessageKey = MessageKey {
     raw: "compiler.err.enum.no.subclassing",
 };
 
+pub const ENUM_NO_FINALIZE: MessageKey = MessageKey {
+    code: "M4772",
+    merapi: "enums cannot declare a `finalize` method",
+    javac: "enums cannot have finalize methods",
+    ecj: "Enums cannot have a finalize() method",
+    raw: "compiler.err.enum.no.finalize",
+};
+
 pub const INVALID_SUPERTYPE_RECORD: MessageKey = MessageKey {
     code: "M4150",
     merapi: "classes cannot directly extend `{0}`",

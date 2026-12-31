@@ -963,6 +963,8 @@ errors/enum-and-record-constructor-errors
 errors/enum-constant-body-position
 errors/enum-constant-missing-interface-method
 errors/enum-constant-type-arguments
+errors/enum-finalize-declaration
+errors/enum-generic-finalize
 errors/enum-label-qualified
 errors/enum-label-qualified-release17
 errors/enum-static-ref-in-lambda
