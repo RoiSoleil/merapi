@@ -977,11 +977,60 @@ pub fn graph_diagnostics(
             .module(name)
             .is_some_and(|m| model.module_kind(m) == merapi_model::ModuleKind::Platform)
     };
+    let bad_name = |option: &str, name: &str| {
+        Diagnostic::warning(messages::WARN_BAD_NAME_FOR_OPTION)
+            .arg(option)
+            .arg(name)
+    };
+    let ecj = options.mode == merapi_diag::Mode::Ecj;
+    if !ecj {
+        for value in &options.modules.add_exports {
+            let Some((source, targets)) = value.split_once('=') else {
+                continue;
+            };
+            let Some((module, package)) = source.split_once('/') else {
+                continue;
+            };
+            if !crate::options::is_name(module) {
+                out.push(bad_name("--add-exports", module));
+            }
+            if !crate::options::is_name(package) {
+                out.push(bad_name("--add-exports", package));
+            }
+            for target in targets.split(',') {
+                if target.is_empty() || target == merapi_model::ALL_UNNAMED {
+                    continue;
+                }
+                if !crate::options::is_name(target) {
+                    out.push(bad_name("--add-exports", target));
+                }
+            }
+        }
+        for value in &options.modules.add_reads {
+            let Some((module, targets)) = value.split_once('=') else {
+                continue;
+            };
+            if !crate::options::is_name(module) {
+                out.push(bad_name("--add-reads", module));
+            }
+            for target in targets.split(',') {
+                if target.is_empty() || target == merapi_model::ALL_UNNAMED {
+                    continue;
+                }
+                if !crate::options::is_name(target) {
+                    out.push(bad_name("--add-reads", target));
+                }
+            }
+        }
+    }
     let release = options.release.is_some();
     for value in &options.modules.add_reads {
         let Some(r) = merapi_model::parse_add_reads(value) else {
             continue;
         };
+        if !ecj && !crate::options::is_name(&r.module) {
+            continue;
+        }
         if !known(&r.module) {
             let mut d = not_found("--add-reads", &r.module);
             if untagged {
@@ -997,7 +1046,7 @@ pub fn graph_diagnostics(
             continue;
         }
         for t in &r.targets {
-            if t != merapi_model::ALL_UNNAMED && !known(t) {
+            if t != merapi_model::ALL_UNNAMED && (ecj || crate::options::is_name(t)) && !known(t) {
                 out.push(not_found("--add-reads", t));
             }
         }
@@ -1007,6 +1056,9 @@ pub fn graph_diagnostics(
         let Some(e) = merapi_model::parse_add_exports(value) else {
             continue;
         };
+        if !ecj && !crate::options::is_name(&e.module) {
+            continue;
+        }
         if !known(&e.module) {
             if !unknown.contains(&e.module) {
                 out.push(not_found("--add-exports", &e.module));
@@ -1019,7 +1071,11 @@ pub fn graph_diagnostics(
             continue;
         }
         for t in &e.targets {
-            if t != merapi_model::ALL_UNNAMED && !known(t) && !unknown.contains(t) {
+            if t != merapi_model::ALL_UNNAMED
+                && (ecj || crate::options::is_name(t))
+                && !known(t)
+                && !unknown.contains(t)
+            {
                 out.push(not_found("--add-exports", t));
                 unknown.push(t.clone());
             }

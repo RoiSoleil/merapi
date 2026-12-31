@@ -376,6 +376,14 @@ pub const BAD_NAME_FOR_OPTION: MessageKey = MessageKey {
     raw: "compiler.err.bad.name.for.option: {0}, {1}",
 };
 
+pub const WARN_BAD_NAME_FOR_OPTION: MessageKey = MessageKey {
+    code: "M4763",
+    merapi: "bad name `{1}` in the value of option `{0}`",
+    javac: "bad name in value for {0} option: '{1}'",
+    ecj: "bad name in value for {0} option: '{1}'",
+    raw: "compiler.warn.bad.name.for.option: {0}, {1}",
+};
+
 pub const ADD_EXPORTS_WITH_RELEASE: MessageKey = MessageKey {
     code: "M0116",
     merapi: "a package of system module `{0}` cannot be exported with `--release`",

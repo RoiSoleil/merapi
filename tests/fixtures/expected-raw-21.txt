@@ -1645,6 +1645,8 @@ modules/too-many-modules
 modules/type-clashes-required-package
 modules/unnamed-not-visible
 modules/unresolved-module-lints
+modules/warn-bad-name-each-component
+modules/warn-bad-name-for-option
 plugins/attr-error
 plugins/both
 plugins/error
