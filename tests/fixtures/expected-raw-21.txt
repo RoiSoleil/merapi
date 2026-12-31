@@ -551,6 +551,7 @@ errors/annotation-locals
 errors/annotation-not-annotation-type
 errors/annotation-of-unresolved-import
 errors/annotation-targets
+errors/annotation-value-unresolved
 errors/annotation-values
 errors/annotation-varargs-element
 errors/anon-init-exceptions

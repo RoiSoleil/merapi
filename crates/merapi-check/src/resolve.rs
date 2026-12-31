@@ -1939,11 +1939,19 @@ impl Attr<'_, '_> {
             return Resolved::Error;
         }
         let location = self.location();
-        self.error(
-            messages::CANT_RESOLVE_VAR,
-            at,
-            &[name.to_string(), location],
-        );
+        if self.no_var_location {
+            self.error(
+                messages::CANT_RESOLVE_VAR_NO_LOCATION,
+                at,
+                &[name.to_string()],
+            );
+        } else {
+            self.error(
+                messages::CANT_RESOLVE_VAR,
+                at,
+                &[name.to_string(), location],
+            );
+        }
         Resolved::Error
     }
 

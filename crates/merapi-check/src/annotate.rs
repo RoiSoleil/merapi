@@ -1946,7 +1946,13 @@ impl Attr<'_, '_> {
             .and_then(type_parameters_end);
         for a in list {
             let pos = start(a.syntax());
-            let Some(compound) = self.compound(&a, None) else {
+            let saved_no_var_location = self.no_var_location;
+            if !self.syms().ecj && self.header_annotation_outer(&a) == Some(None) {
+                self.no_var_location = true;
+            }
+            let compound = self.compound(&a, None);
+            self.no_var_location = saved_no_var_location;
+            let Some(compound) = compound else {
                 continue;
             };
             let on_result =
@@ -3272,7 +3278,13 @@ impl Attr<'_, '_> {
     ) -> Vec<Compound> {
         let mut occurrences = Vec::new();
         for a in list {
-            if let Some((compound, applicable)) = self.type_use_checked(&a, type_param) {
+            let saved_no_var_location = self.no_var_location;
+            if !self.syms().ecj && self.header_annotation_outer(&a) == Some(None) {
+                self.no_var_location = true;
+            }
+            let checked = self.type_use_checked(&a, type_param);
+            self.no_var_location = saved_no_var_location;
+            if let Some((compound, applicable)) = checked {
                 occurrences.push(Occurrence {
                     compound,
                     pos: start(a.syntax()),
