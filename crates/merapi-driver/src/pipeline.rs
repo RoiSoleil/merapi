@@ -4892,10 +4892,14 @@ impl<'a> Schedule<'a> {
                     )
                 )
             {
-                return (false, i);
+                return (0u8, i);
             }
-            let package_info = kind == Some(merapi_syntax::SyntaxKind::PACKAGE_DECL);
-            (!package_info, rank.get(&i).copied().unwrap_or(usize::MAX))
+            let priority = match kind {
+                Some(merapi_syntax::SyntaxKind::MODULE_DECL) => 0u8,
+                Some(merapi_syntax::SyntaxKind::PACKAGE_DECL) => 1,
+                _ => 2,
+            };
+            (priority, rank.get(&i).copied().unwrap_or(usize::MAX))
         });
         for (position, &k) in schedule.envs.iter().enumerate() {
             schedule.positions[k] = position;
