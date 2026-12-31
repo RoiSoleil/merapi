@@ -6132,16 +6132,10 @@ fn repeatable_containers_like_ecj() {
                 r#"The container annotation type @R4s is allowed at targets where the repeatable annotation type @R4 is not: TYPE_USE"#,
             ),
             (
-                10,
-                13,
-                r#"R5s.class"#,
-                r#"The container annotation type @R5s is allowed at targets where the repeatable annotation type @R5 is not: TYPE_PARAMETER"#,
-            ),
-            (
                 14,
                 13,
                 r#"R7s.class"#,
-                r#"The container annotation type @R7s is allowed at targets where the repeatable annotation type @R7 is not: FIELD, METHOD, PARAMETER, CONSTRUCTOR, LOCAL_VARIABLE, ANNOTATION_TYPE, PACKAGE, TYPE_PARAMETER, MODULE, RECORD_COMPONENT"#,
+                r#"The container annotation type @R7s is allowed at targets where the repeatable annotation type @R7 is not: FIELD, METHOD, PARAMETER, CONSTRUCTOR, LOCAL_VARIABLE, PACKAGE, MODULE, RECORD_COMPONENT"#,
             ),
             (
                 16,

@@ -1,0 +1,28 @@
+false
+----------
+1. ERROR in A.java (at line 7)
+	<@A T> void one() {}
+	 ^^
+The annotation @A is disallowed for this location
+----------
+2. ERROR in A.java (at line 9)
+	<@A @A T> void two() {}
+	 ^^
+The annotation @A is disallowed for this location
+----------
+3. ERROR in A.java (at line 9)
+	<@A @A T> void two() {}
+	 ^^
+Duplicate annotation of non-repeatable type @A. Only annotation types marked @Repeatable can be used multiple times at one target.
+----------
+4. ERROR in A.java (at line 9)
+	<@A @A T> void two() {}
+	    ^^
+The annotation @A is disallowed for this location
+----------
+5. ERROR in A.java (at line 9)
+	<@A @A T> void two() {}
+	    ^^
+Duplicate annotation of non-repeatable type @A. Only annotation types marked @Repeatable can be used multiple times at one target.
+----------
+5 problems (5 errors)

@@ -859,6 +859,24 @@ pub const INCOMPATIBLE_CASE_TYPE: MessageKey = ecj(
     "M3199",
     "Case constant of type {0} is incompatible with switch selector type {1}",
 );
+pub const REPEATABLE_WITH_REPEATING_CONTAINER: MessageKey = ecj(
+    "W4703",
+    "The repeatable annotation @{0} may not be present where its container annotation type @{1} is repeated",
+);
+pub const ILLEGAL_CLASS_LITERAL_TYPE_VAR: MessageKey =
+    ecj("M3298", "Illegal class literal for the type parameter {0}");
+pub const ILLEGAL_MODIFIER_FOR_ANNOTATION_FIELD: MessageKey = ecj(
+    "M3296",
+    "Illegal modifier for the annotation field {0}.{1}; only public, static & final are permitted",
+);
+pub const ILLEGAL_MODIFIER_FOR_ANNOTATION_METHOD: MessageKey = ecj(
+    "M3297",
+    "Illegal modifier for the annotation attribute {0}.{1}; only public & abstract are permitted",
+);
+pub const ANNOTATION_CIRCULARITY: MessageKey = ecj(
+    "M3294",
+    "Cycle detected: a cycle exists between annotation attributes of {0} and {1}",
+);
 pub const ILLEGAL_TYPE_ANNOTATION_FOR_VOID_METHOD: MessageKey = ecj(
     "M3147",
     "Type annotation is illegal for a method that returns void",

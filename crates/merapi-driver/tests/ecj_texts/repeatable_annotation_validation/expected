@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in A.java (at line 3)
+	@Repeatable(Container.class)
+	            ^^^^^^^^^^^^^^^
+Retention 'RUNTIME' of @Foo is longer than the retention of its container annotation type @Container, which is 'CLASS'
+----------
+1 problem (1 error)

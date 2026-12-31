@@ -1553,7 +1553,7 @@ impl Attr<'_, '_> {
                 order.push((o.compound.ty, o.on_result));
             }
         }
-        let mut containers: Vec<(ClassId, TextSize, SyntaxNode)> = Vec::new();
+        let mut containers: Vec<(ClassId, ClassId, TextSize, SyntaxNode)> = Vec::new();
         for (ty, on_result) in order {
             let group: Vec<&Occurrence> = occurrences
                 .iter()
@@ -1569,9 +1569,12 @@ impl Attr<'_, '_> {
                 }
                 continue;
             }
+            if self.syms().ecj {
+                self.ecj_repeatable_with_container_warning(ty, &occurrences);
+            }
             if let Some(container) = self.repeated_container(&group, kind, element, None) {
                 let first = group[0];
-                containers.push((container.ty, first.pos, first.node.clone()));
+                containers.push((container.ty, ty, first.pos, first.node.clone()));
                 let names = target_set(self.cx, container.ty);
                 let c_decl = names.any(|t| decl_applicable(t, kind))
                     || kind == DeclKind::RecordComponent
@@ -1587,18 +1590,76 @@ impl Attr<'_, '_> {
                 }
             }
         }
-        for (container, _, _) in &containers {
+        for (container, repeatable, pos, node) in &containers {
             if let Some(manual) = occurrences.iter().find(|o| o.compound.ty == *container) {
-                let at = self.span_at(manual.pos, &manual.node);
-                let shown = self.display(&Type::class(*container));
-                self.error(
-                    messages::INVALID_REPEATABLE_ANNOTATION_REPEATED_AND_CONTAINER_PRESENT,
-                    at,
-                    &[shown],
-                );
+                let container_shown = self.display(&Type::class(*container));
+                if self.syms().ecj {
+                    let at = self.annotation_name_span(*pos, node);
+                    let repeatable_shown = self.display(&Type::class(*repeatable));
+                    self.error(
+                        messages::INVALID_REPEATABLE_ANNOTATION_REPEATED_AND_CONTAINER_PRESENT,
+                        at,
+                        &[repeatable_shown, container_shown],
+                    );
+                } else {
+                    let at = self.span_at(manual.pos, &manual.node);
+                    self.error(
+                        messages::INVALID_REPEATABLE_ANNOTATION_REPEATED_AND_CONTAINER_PRESENT,
+                        at,
+                        &[container_shown],
+                    );
+                }
             }
         }
         out
+    }
+
+    fn ecj_repeatable_with_container_warning(
+        &mut self,
+        repeated: ClassId,
+        occurrences: &[Occurrence],
+    ) {
+        let Ok(info) = self.model().complete(repeated) else {
+            return;
+        };
+        let values: Vec<_> = info
+            .methods
+            .iter()
+            .filter(|m| m.name.as_str() == "value" && m.params.is_empty())
+            .collect();
+        let [method] = values.as_slice() else {
+            return;
+        };
+        let Type::Array(element) = &method.ret else {
+            return;
+        };
+        if matches!(**element, Type::Array(_)) {
+            return;
+        }
+        let Some(element) = element.class_id() else {
+            return;
+        };
+        if !self.is_annotation_type(element)
+            || self
+                .model()
+                .complete(element)
+                .is_ok_and(|i| i.annotation_meta.repeatable.is_none())
+        {
+            return;
+        }
+        let Some(occurrence) = occurrences.iter().find(|o| o.compound.ty == element) else {
+            return;
+        };
+        let at = self.annotation_name_span(occurrence.pos, &occurrence.node);
+        let args = [
+            self.display(&Type::class(element)),
+            self.display(&Type::class(repeated)),
+        ];
+        let d = Diagnostic::warning(crate::ecj_messages::REPEATABLE_WITH_REPEATING_CONTAINER)
+            .arg(args[0].clone())
+            .arg(args[1].clone())
+            .at(at);
+        self.diags.push(d);
     }
 
     fn repeated_container(
@@ -1616,13 +1677,22 @@ impl Attr<'_, '_> {
             .map(|i| i.annotation_meta.clone())
             .unwrap_or_default();
         let Some(container) = meta.repeatable.filter(|&c| c != ty) else {
-            for o in &group[1..] {
-                let at = self.span_at(o.pos, &o.node);
-                self.error(
-                    messages::DUPLICATE_ANNOTATION_MISSING_CONTAINER,
-                    at,
-                    std::slice::from_ref(&shown),
-                );
+            let items: &[&Occurrence] = if self.syms().ecj { group } else { &group[1..] };
+            for o in items {
+                let at = self.annotation_name_span(o.pos, &o.node);
+                if self.syms().ecj {
+                    self.validation_error(
+                        messages::DUPLICATE_ANNOTATION_MISSING_CONTAINER,
+                        at,
+                        std::slice::from_ref(&shown),
+                    );
+                } else {
+                    self.error(
+                        messages::DUPLICATE_ANNOTATION_MISSING_CONTAINER,
+                        at,
+                        std::slice::from_ref(&shown),
+                    );
+                }
             }
             return None;
         };
@@ -1635,8 +1705,9 @@ impl Attr<'_, '_> {
         let expected = Type::array(Type::class(ty));
         let container_shown = self.display(&Type::class(container));
         let mut valid = true;
-        for o in group {
-            let at = self.span_at(o.pos, &o.node);
+        let items: &[&Occurrence] = if self.syms().ecj { &group[..1] } else { group };
+        for o in items {
+            let at = self.annotation_name_span(o.pos, &o.node);
             match &value {
                 None => {
                     self.error(
@@ -1678,7 +1749,7 @@ impl Attr<'_, '_> {
             )],
         };
         let first = group[0];
-        let at = self.span_at(first.pos, &first.node);
+        let at = self.annotation_name_span(first.pos, &first.node);
         let names = target_set(self.cx, container);
         match type_use {
             Some(type_param) => {
@@ -1687,16 +1758,26 @@ impl Attr<'_, '_> {
                     _ => names.any(|t| t == "TYPE_USE" || (type_param && t == "TYPE_PARAMETER")),
                 };
                 if !applicable && type_param {
+                    let args = if self.syms().ecj {
+                        vec![shown.clone(), container_shown.clone()]
+                    } else {
+                        vec![container_shown.clone(), element.to_string()]
+                    };
                     self.error(
                         messages::INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE,
                         at,
-                        &[container_shown.clone(), element.to_string()],
+                        &args,
                     );
                 } else if !applicable {
+                    let args = if self.syms().ecj {
+                        vec![shown.clone(), container_shown.clone()]
+                    } else {
+                        vec![container_shown.clone()]
+                    };
                     self.error(
                         messages::INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE_IN_CONTEXT,
                         at,
-                        std::slice::from_ref(&container_shown),
+                        &args,
                     );
                 }
             }
@@ -1705,10 +1786,15 @@ impl Attr<'_, '_> {
                     || (names.any(|t| t == "TYPE_USE")
                         && type_use_applicable(kind, self.var_rules()));
                 if !applicable && kind != DeclKind::RecordComponent {
+                    let args = if self.syms().ecj {
+                        vec![shown.clone(), container_shown.clone()]
+                    } else {
+                        vec![container_shown.clone(), element.to_string()]
+                    };
                     self.error(
                         messages::INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE,
                         at,
-                        &[container_shown.clone(), element.to_string()],
+                        &args,
                     );
                 }
             }
@@ -2449,7 +2535,7 @@ impl Attr<'_, '_> {
                     self.validation_error(key, at, &[shown]);
                 }
             }
-            return Some((c, false));
+            return self.syms().ecj.then_some((c, false));
         }
         Some((c, true))
     }
@@ -2533,7 +2619,7 @@ impl Attr<'_, '_> {
     ) -> Vec<Compound> {
         let mut occurrences = Vec::new();
         for a in list {
-            if let Some(compound) = self.type_use(&a, type_param) {
+            if let Some((compound, applicable)) = self.type_use_checked(&a, type_param) {
                 occurrences.push(Occurrence {
                     compound,
                     pos: start(a.syntax()),
@@ -2541,6 +2627,7 @@ impl Attr<'_, '_> {
                     is_type: true,
                     is_decl: false,
                     on_result: false,
+                    applicable,
                 });
             }
         }
@@ -2555,13 +2642,16 @@ impl Attr<'_, '_> {
             let group: Vec<&Occurrence> =
                 occurrences.iter().filter(|o| o.compound.ty == ty).collect();
             if group.len() == 1 {
-                out.push(group[0].compound.clone());
+                if group[0].applicable {
+                    out.push(group[0].compound.clone());
+                }
             } else if let Some(container) = self.repeated_container(
                 &group,
                 DeclKind::Local { var: false },
                 element,
                 Some(type_param),
-            ) {
+            ) && group.iter().all(|o| o.applicable)
+            {
                 out.push(container);
             }
         }
@@ -4457,35 +4547,48 @@ fn child_token_kind(node: &SyntaxNode, kind: merapi_syntax::SyntaxKind) -> bool 
 }
 
 fn ecj_missing_targets(container: &TargetSet<'_>, contained: &TargetSet<'_>) -> Vec<&'static str> {
-    const TARGETS: [&str; 12] = [
-        "TYPE",
-        "FIELD",
-        "METHOD",
-        "PARAMETER",
-        "CONSTRUCTOR",
-        "LOCAL_VARIABLE",
-        "ANNOTATION_TYPE",
-        "PACKAGE",
-        "TYPE_PARAMETER",
-        "TYPE_USE",
-        "MODULE",
-        "RECORD_COMPONENT",
+    const TARGETS: [(&str, u32); 12] = [
+        ("TYPE", 1 << 0),
+        ("FIELD", 1 << 1),
+        ("METHOD", 1 << 2),
+        ("PARAMETER", 1 << 3),
+        ("CONSTRUCTOR", 1 << 4),
+        ("LOCAL_VARIABLE", 1 << 5),
+        ("ANNOTATION_TYPE", 1 << 6),
+        ("PACKAGE", 1 << 7),
+        ("TYPE_PARAMETER", 1 << 8),
+        ("TYPE_USE", 1 << 9),
+        ("MODULE", 1 << 10),
+        ("RECORD_COMPONENT", 1 << 11),
     ];
-    let has = |set: &TargetSet<'_>, target: &str| match set {
-        TargetSet::Explicit(list) => list.iter().any(|t| t.as_str() == target),
-        TargetSet::Default => target != "TYPE_USE",
+    const DECLARATION: u32 = !(1 << 9);
+    let mask = |set: &TargetSet<'_>| match set {
+        TargetSet::Default => DECLARATION,
+        TargetSet::Explicit(list) => list.iter().fold(0, |m, t| {
+            TARGETS
+                .iter()
+                .find(|(name, _)| *name == t.as_str())
+                .map_or(m, |(_, bit)| m | bit)
+        }),
     };
-    TARGETS
-        .into_iter()
-        .filter(|&target| {
-            has(container, target)
-                && !has(contained, target)
-                && !(target == "TYPE" && has(contained, "TYPE_USE"))
-                && !(target == "ANNOTATION_TYPE" && has(contained, "TYPE"))
-        })
-        .collect()
+    let container_mask = mask(container);
+    let contained_mask = mask(contained);
+    let missing = container_mask & !contained_mask;
+    let mut out = Vec::new();
+    for (name, bit) in TARGETS {
+        if missing & bit == 0 {
+            continue;
+        }
+        if (name == "TYPE" || name == "TYPE_PARAMETER") && contained_mask & (1 << 9) != 0 {
+            continue;
+        }
+        if name == "ANNOTATION_TYPE" && contained_mask & ((1 << 6) | (1 << 0) | (1 << 9)) != 0 {
+            continue;
+        }
+        out.push(name);
+    }
+    out
 }
-
 fn validate_repeatable(
     cx: &ClassCx<'_>,
     attr: &mut Attr<'_, '_>,
@@ -4497,6 +4600,9 @@ fn validate_repeatable(
     let Ok(cinfo) = model.complete(container) else {
         return;
     };
+    if attr.syms().ecj && !cinfo.flags.contains(Flags::ANNOTATION) {
+        return;
+    }
     let cname = cx.types.display(&Type::class(container));
     let shown = cx.types.display(&Type::class(contained));
     let expected = Type::array(Type::class(contained));
@@ -4527,26 +4633,45 @@ fn validate_repeatable(
     let mine = &cx.info.annotation_meta;
     let theirs = &cinfo.annotation_meta;
     if theirs.retention() < mine.retention() {
-        let args = [
-            cname.clone(),
-            theirs.retention().name().to_string(),
-            shown.clone(),
-            mine.retention().name().to_string(),
-        ];
+        let args = if attr.syms().ecj {
+            vec![
+                shown.clone(),
+                mine.retention().name().to_string(),
+                cname.clone(),
+                theirs.retention().name().to_string(),
+            ]
+        } else {
+            vec![
+                cname.clone(),
+                theirs.retention().name().to_string(),
+                shown.clone(),
+                mine.retention().name().to_string(),
+            ]
+        };
         attr.error(messages::INVALID_REPEATABLE_ANNOTATION_RETENTION, at, &args);
     }
     if mine.documented && !theirs.documented {
+        let args = if attr.syms().ecj {
+            vec![shown.clone(), cname.clone()]
+        } else {
+            vec![cname.clone(), shown.clone()]
+        };
         attr.error(
             messages::INVALID_REPEATABLE_ANNOTATION_NOT_DOCUMENTED,
             at,
-            &[cname.clone(), shown.clone()],
+            &args,
         );
     }
     if mine.inherited && !theirs.inherited {
+        let args = if attr.syms().ecj {
+            vec![shown.clone(), cname.clone()]
+        } else {
+            vec![cname.clone(), shown.clone()]
+        };
         attr.error(
             messages::INVALID_REPEATABLE_ANNOTATION_NOT_INHERITED,
             at,
-            &[cname.clone(), shown.clone()],
+            &args,
         );
     }
     let container_targets = target_set(cx, container);
@@ -4594,10 +4719,15 @@ fn validate_repeatable(
             && !m.is_constructor()
             && !m.is_static_init()
         {
+            let element = if attr.syms().ecj {
+                m.name.as_str().to_string()
+            } else {
+                format!("{}()", m.name)
+            };
             attr.error(
                 messages::INVALID_REPEATABLE_ANNOTATION_ELEM_NONDEFAULT,
                 at,
-                &[cname.clone(), format!("{}()", m.name)],
+                &[cname.clone(), element],
             );
         }
     }

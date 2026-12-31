@@ -479,3 +479,37 @@ class Main<@R @R T> { <@R @R U> void m() { } }
 ";
     compare_since(21, source, &["-proc:none"]);
 }
+
+#[test]
+fn repeated_type_annotations_do_not_add_javac_diagnostics() {
+    let source = r#"import java.lang.annotation.*;
+@Target(ElementType.FIELD) @interface A {}
+class Main {
+    <@A T> void one() {}
+    <@A @A T> void two() {}
+}
+"#;
+    let work = tempfile::tempdir().unwrap();
+    let path = work.path().join("Main.java");
+    std::fs::write(&path, source).unwrap();
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=javac", "--release", "21", "-proc:none", "-d", "out"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{text}");
+        assert_eq!(
+            text.matches("not applicable in this type context").count(),
+            3,
+            "{text}"
+        );
+        assert!(
+            !text.contains("not a repeatable annotation interface"),
+            "{text}"
+        );
+    }
+}

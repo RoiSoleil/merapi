@@ -2407,7 +2407,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_RETENTION: MessageKey = MessageKey {
     code: "M2622",
     merapi: "retention of containing annotation interface `{0}` is shorter than the retention of repeatable annotation interface `{2}`",
     javac: "retention of containing annotation interface ({0}) is shorter than the retention of repeatable annotation interface ({2})",
-    ecj: "Retention '{1}' of @{0} is shorter than the retention '{3}' of @{2}",
+    ecj: "Retention '{1}' of @{0} is longer than the retention of its container annotation type @{2}, which is '{3}'",
     raw: "compiler.err.invalid.repeatable.annotation.retention: {0}, , {2}",
 };
 
@@ -2415,7 +2415,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_NOT_DOCUMENTED: MessageKey = MessageKey 
     code: "M2623",
     merapi: "repeatable annotation interface `{1}` is @Documented while containing annotation interface `{0}` is not",
     javac: "repeatable annotation interface ({1}) is @Documented while containing annotation interface ({0}) is not",
-    ecj: "The repeatable annotation type @{1} is marked @Documented, but the container annotation type @{0} is not",
+    ecj: "The repeatable annotation type @{0} is marked @Documented, but its container annotation type @{1} is not",
     raw: "compiler.err.invalid.repeatable.annotation.not.documented: {0}, {1}",
 };
 
@@ -2423,7 +2423,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_NOT_INHERITED: MessageKey = MessageKey {
     code: "M2624",
     merapi: "repeatable annotation interface `{1}` is @Inherited while containing annotation interface `{0}` is not",
     javac: "repeatable annotation interface ({1}) is @Inherited while containing annotation interface ({0}) is not",
-    ecj: "The repeatable annotation type @{1} is marked @Inherited, but the container annotation type @{0} is not",
+    ecj: "The repeatable annotation type @{0} is marked @Inherited, but its container annotation type @{1} is not",
     raw: "compiler.err.invalid.repeatable.annotation.not.inherited: {0}, {1}",
 };
 
@@ -2439,7 +2439,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_REPEATED_AND_CONTAINER_PRESENT: MessageK
     code: "M2626",
     merapi: "container `{0}` must not be present at the same time as the element it contains",
     javac: "container {0} must not be present at the same time as the element it contains",
-    ecj: "The repeatable annotation @{0} may not be present along with its container annotation",
+    ecj: "The repeatable annotation @{0} may not be repeated where its container annotation type @{1} is also used directly",
     raw: "compiler.err.invalid.repeatable.annotation.repeated.and.container.present: {0}",
 };
 
@@ -2447,7 +2447,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE: MessageKey = MessageKey 
     code: "M2627",
     merapi: "container `{0}` is not applicable to element `{1}`",
     javac: "container {0} is not applicable to element {1}",
-    ecj: "The container annotation type @{0} is disallowed for this location",
+    ecj: "The annotation @{0} cannot be repeated at this location since its container annotation type @{1} is disallowed at this location",
     raw: "compiler.err.invalid.repeatable.annotation.not.applicable: {0}, {1}",
 };
 
@@ -3706,7 +3706,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE_IN_CONTEXT: MessageKey = 
     code: "M2689",
     merapi: "container `{0}` is not applicable in this type context",
     javac: "container {0} is not applicable in this type context",
-    ecj: "The container annotation type @{0} is disallowed for this location",
+    ecj: "The annotation @{0} cannot be repeated at this location since its container annotation type @{1} is disallowed at this location",
     raw: "compiler.err.invalid.repeatable.annotation.not.applicable.in.context: {0}",
 };
 
