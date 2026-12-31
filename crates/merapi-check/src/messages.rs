@@ -1867,6 +1867,14 @@ pub const RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL: MessageKey = MessageKey {
     raw: "compiler.err.resource.local.must.be.effectively.final: {0}",
 };
 
+pub const FIELD_MUST_BE_FINAL_FOR_RESOURCE: MessageKey = MessageKey {
+    code: "M4766",
+    merapi: "field `{0}` used as a resource in a try with resources statement must be declared final",
+    javac: "field {0} used as a resource in a try with resources statement must be declared final",
+    ecj: "Field {0} used as a resource in a try with resources statement must be declared final",
+    raw: "compiler.err.field.must.be.final: {0}",
+};
+
 pub const FINAL_OUTER_LOCAL_ASSIGNMENT: MessageKey = MessageKey {
     code: "M2514",
     merapi: "cannot assign to final variable `{0}` defined in an enclosing scope",

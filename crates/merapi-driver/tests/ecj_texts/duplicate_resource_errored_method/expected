@@ -1,0 +1,23 @@
+false
+----------
+1. WARNING in A.java (at line 3)
+	void good() { Y y = new Y(); try (y; y) {} }
+	                                     ^
+Duplicate resource reference y
+----------
+2. ERROR in A.java (at line 4)
+	void same() { Y y = new Y(); try (y; y) {} int x; x = "s"; }
+	                                                      ^^^
+Type mismatch: cannot convert from String to int
+----------
+3. ERROR in A.java (at line 5)
+	void bad() { int x; x = "s"; }
+	                        ^^^
+Type mismatch: cannot convert from String to int
+----------
+4. ERROR in A.java (at line 9)
+	void lambda() { Runnable r = () -> { int x; x = "s"; }; }
+	                                                ^^^
+Type mismatch: cannot convert from String to int
+----------
+4 problems (3 errors, 1 warning)

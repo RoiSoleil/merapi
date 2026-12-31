@@ -73,23 +73,33 @@ impl Capture<'_, '_> {
                 self.has_to.insert(pair);
                 self.resource_has_to.insert(pair);
                 self.not_effectively_final(*id, e.pos)
-                    .then(|| self.table[id.index()].name)
+                    .then(|| (self.table[id.index()].name, false))
             }
             ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
-                (!self.field_is_final(field)).then_some(field.name)
+                (!self.field_is_final(field)).then_some((field.name, true))
             }
             _ => None,
         };
-        if let Some(name) = bad {
+        if let Some((name, field)) = bad {
             let key = if self.ecj {
-                messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL
+                if field {
+                    messages::FIELD_MUST_BE_FINAL_FOR_RESOURCE
+                } else {
+                    messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL
+                }
             } else {
                 messages::TRY_WITH_RESOURCES_EXPR_EFFECTIVELY_FINAL_VAR
+            };
+            let range = if self.ecj {
+                let end = r.close_end;
+                TextRange::new(end - TextSize::from(name.as_str().len() as u32), end)
+            } else {
+                TextRange::empty(r.pos)
             };
             self.diagnostics.push(
                 Diagnostic::error(key)
                     .arg(name.to_string())
-                    .at(Span::new(self.file, TextRange::empty(r.pos))),
+                    .at(Span::new(self.file, range)),
             );
         }
     }

@@ -1,0 +1,18 @@
+false
+----------
+1. ERROR in A.java (at line 6)
+	try (this.y2; super.yz; y2) {}
+	          ^^
+Field y2 used as a resource in a try with resources statement must be declared final
+----------
+2. ERROR in A.java (at line 6)
+	try (this.y2; super.yz; y2) {}
+	                    ^^
+Field yz used as a resource in a try with resources statement must be declared final
+----------
+3. ERROR in A.java (at line 6)
+	try (this.y2; super.yz; y2) {}
+	                        ^^
+Field y2 used as a resource in a try with resources statement must be declared final
+----------
+3 problems (3 errors)

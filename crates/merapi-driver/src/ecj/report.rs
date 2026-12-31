@@ -6,7 +6,8 @@ use merapi_diag::{Diagnostic, Severity};
 use merapi_span::{FileId, Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{
     ANNOTATION, BLOCK, CLASS_BODY, COMPACT_CONSTRUCTOR_DECL, COMPILATION_UNIT, CONSTRUCTOR_DECL,
-    EMPTY_DECL, LAMBDA_EXPR, METHOD_DECL, MODIFIERS, NEW_EXPR, STATIC_KW, STRING_LITERAL,
+    EMPTY_DECL, ENUM_BODY, FIELD_DECL, INITIALIZER, LAMBDA_EXPR, METHOD_DECL, MODIFIERS, NEW_EXPR,
+    STATIC_KW, STRING_LITERAL,
 };
 
 use super::{Config, DISABLED, ENABLED, ERROR, IGNORE, INFO, WARNING, problem_for_template};
@@ -140,6 +141,46 @@ fn drop_low_priorities<'t>(
     }
     let mut dropped = dropped.into_iter();
     all.retain(|_| !dropped.next().unwrap_or(false));
+}
+
+enum ErrorScope {
+    Method(TextRange),
+    Type(TextRange),
+}
+
+fn error_scope(root: &merapi_syntax::SyntaxNode, range: TextRange) -> Option<ErrorScope> {
+    let token = root.token_at_offset(range.start()).right_biased()?;
+    let mut lambda = false;
+    let mut blocked = false;
+    for n in token.parent_ancestors() {
+        if merapi_check::is_type_decl(n.kind()) {
+            return Some(ErrorScope::Type(n.text_range()));
+        }
+        match n.kind() {
+            LAMBDA_EXPR => lambda = true,
+            METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
+                if !lambda && !blocked {
+                    return Some(ErrorScope::Method(n.text_range()));
+                }
+                blocked = true;
+            }
+            FIELD_DECL | INITIALIZER => blocked = true,
+            CLASS_BODY | ENUM_BODY => return Some(ErrorScope::Type(n.text_range())),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn warning_method(root: &merapi_syntax::SyntaxNode, range: TextRange) -> Option<TextRange> {
+    let token = root.token_at_offset(range.start()).right_biased()?;
+    token.parent_ancestors().find_map(|n| {
+        matches!(
+            n.kind(),
+            METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+        )
+        .then(|| n.text_range())
+    })
 }
 
 fn problem_contexts(
@@ -711,6 +752,48 @@ impl EcjReport {
         let mut all = std::mem::take(&mut self.buffered);
         let _ = std::mem::take(&mut self.buffered_mandatory);
         drop_unimplemented(&mut all);
+        let mut roots: FxHashMap<FileId, merapi_syntax::SyntaxNode> = FxHashMap::default();
+        let mut method_errors: FxHashSet<(FileId, TextRange)> = FxHashSet::default();
+        let mut type_errors: Vec<(FileId, TextRange)> = Vec::new();
+        for d in all.iter().filter(|d| d.severity == Severity::Error) {
+            let Some(label) = d.primary.as_ref() else {
+                continue;
+            };
+            let file = label.span.file;
+            let Some(tree) = trees.get(&file) else {
+                continue;
+            };
+            let root = roots
+                .entry(file)
+                .or_insert_with(|| merapi_syntax::SyntaxNode::new_root(tree.clone()));
+            match error_scope(root, label.span.range) {
+                Some(ErrorScope::Method(context)) => {
+                    method_errors.insert((file, context));
+                }
+                Some(ErrorScope::Type(range)) => type_errors.push((file, range)),
+                None => {}
+            }
+        }
+        all.retain(|d| {
+            if d.key != merapi_check::ecj_messages::DUPLICATE_RESOURCE {
+                return true;
+            }
+            let Some(label) = d.primary.as_ref() else {
+                return true;
+            };
+            let file = label.span.file;
+            let Some(root) = roots.get(&file) else {
+                return true;
+            };
+            if type_errors
+                .iter()
+                .any(|(f, range)| *f == file && range.contains_range(label.span.range))
+            {
+                return false;
+            }
+            warning_method(root, label.span.range)
+                .is_none_or(|context| !method_errors.contains(&(file, context)))
+        });
         let modules_first = self.config.compliance_level() >= 9;
         let originals = std::mem::take(&mut self.originals);
         let original = |file: FileId| *originals.get(&file).unwrap_or(&file);
