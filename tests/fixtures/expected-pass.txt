@@ -591,6 +591,7 @@ errors/annotation-places
 errors/annotation-targets
 errors/annotation-value-unresolved
 errors/annotation-values
+errors/annotation-var-self
 errors/annotation-varargs-element
 errors/anon-init-exceptions
 errors/anon-init-lambda-inference

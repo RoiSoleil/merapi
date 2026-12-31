@@ -1100,6 +1100,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 });
                 let shown = ast::token_name(&tok).to_string();
                 let explicit = if var { None } else { p.ty() };
+                let untyped = var && p.ty().is_some() && !self.syms().ecj;
+                if untyped {
+                    self.untyped_vars.push((name, at));
+                }
                 decl_annos = self.body_annotations(
                     p.modifiers().as_ref(),
                     explicit.as_ref(),
@@ -1110,6 +1114,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     },
                     &shown,
                 );
+                if untyped {
+                    self.untyped_vars.pop();
+                }
                 if let Some(t) = &explicit {
                     let varargs = usize::from(p.is_varargs());
                     let depth = crate::annotate::type_array_depth(Some(t));

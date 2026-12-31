@@ -1710,6 +1710,30 @@ impl Attr<'_, '_> {
             return None;
         }
         let expr = ast::Expr::cast(node.clone())?;
+        if let ast::Expr::NameExpr(n) = &expr
+            && let Some(tok) = n.name()
+            && self
+                .untyped_var(Symbol::intern(&ast::token_name(&tok)))
+                .is_some()
+        {
+            let at = self.attribute_span(node);
+            let string = self.syms().string_type();
+            if matches!(expected, Type::Primitive(_)) || *expected == string {
+                self.error(messages::ATTRIBUTE_VALUE_MUST_BE_CONSTANT, at, &[]);
+            } else if expected.class_id() == Some(self.syms().class) {
+                self.error(messages::ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL, at, &[]);
+            } else if let Some(c) = expected.class_id()
+                && self
+                    .model()
+                    .complete(c)
+                    .is_ok_and(|i| i.flags.contains(Flags::ENUM))
+            {
+                self.error(messages::ENUM_ANNOTATION_MUST_BE_ENUM_CONSTANT, at, &[]);
+            } else {
+                self.error(messages::ATTRIBUTE_VALUE_MUST_BE_CONSTANT, at, &[]);
+            }
+            return None;
+        }
         if !self.syms().ecj
             && let ast::Expr::ArrayCreationExpr(n) = &expr
         {

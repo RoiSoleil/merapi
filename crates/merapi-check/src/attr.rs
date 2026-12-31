@@ -2571,7 +2571,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             let name = name_tok.as_ref().map_or("", |t| t.as_str());
             let kind = crate::annotate::DeclKind::Local { var: is_var_decl };
             let ty = if is_var_decl { None } else { ty_node.as_ref() };
+            let untyped = is_var_decl && !self.syms().ecj;
+            if untyped {
+                let at = node_span(
+                    self.cx.file,
+                    name_tok
+                        .as_ref()
+                        .map_or_else(|| start(decl.syntax()), |t| t.range.start()),
+                    decl.syntax(),
+                );
+                self.untyped_vars.push((Symbol::intern(name), at));
+            }
             decl_annos = self.body_annotations(decl.modifiers().as_ref(), ty, kind, name);
+            if untyped {
+                self.untyped_vars.pop();
+            }
         }
         let diag_mark = self.diags.len();
         let base = match (&ty_node, is_var_decl) {
