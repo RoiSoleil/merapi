@@ -1524,6 +1524,7 @@ errors/try-attr
 errors/try-resource-null
 errors/try-resource-parentheses
 errors/twr-effectively-final
+errors/type-annotation-inadmissible-declaration-annotation
 errors/type-annotation-inadmissible-position
 errors/type-annotation-inadmissible-qualifier
 errors/type-annotation-values-hide-locals

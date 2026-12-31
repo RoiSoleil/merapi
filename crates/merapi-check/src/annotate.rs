@@ -3968,6 +3968,10 @@ impl ClassCx<'_> {
                     } else {
                         format!("type annotations {} are", shown.join(","))
                     };
+                    let displayed: Vec<String> = types
+                        .iter()
+                        .map(|(c, _)| format!("@{}", attr.display(&Type::class(c.ty))))
+                        .collect();
                     let mut leaf = ty;
                     while let Type::Array(e) = leaf {
                         leaf = e;
@@ -4014,7 +4018,7 @@ impl ClassCx<'_> {
                                 &[
                                     what.clone(),
                                     qualifier.clone(),
-                                    format!("{} {}", shown.join(" "), simple),
+                                    format!("{} {}", displayed.join(" "), simple),
                                 ],
                             );
                         }
@@ -4066,7 +4070,11 @@ impl ClassCx<'_> {
                         attr.error(
                             messages::TYPE_ANNOTATION_INADMISSIBLE,
                             span,
-                            &[what, qualifier, format!("{} {}", shown.join(" "), simple)],
+                            &[
+                                what,
+                                qualifier,
+                                format!("{} {}", displayed.join(" "), simple),
+                            ],
                         );
                     }
                 }
