@@ -701,6 +701,10 @@ fn compile(
     emitter: &mut Emitter,
     out: &mut Output<'_>,
 ) -> ExitCode {
+    let encoding_name = options
+        .encoding
+        .clone()
+        .unwrap_or_else(|| charset.name().to_string());
     if options.mode == Mode::Javac
         && let Some(flag) = lints::invalid_for_javac(&options.flags, pipeline::host_javac())
     {
@@ -891,7 +895,7 @@ fn compile(
                     let span = merapi_span::Span::new(file, merapi_span::TextRange::empty(offset));
                     let diagnostic = Diagnostic::error(messages::UNMAPPABLE_CHARACTER)
                         .arg(format!("{:X}", unmappable.byte))
-                        .arg(charset.name())
+                        .arg(encoding_name.as_str())
                         .arg(shown)
                         .at(span);
                     let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));

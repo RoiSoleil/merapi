@@ -272,6 +272,7 @@ type LoadedModuleInfo = (PathBuf, FileId, ParsedFile, Vec<Diagnostic>);
 fn load_source(
     sources: &SourceMap,
     charset: crate::encoding::Charset,
+    encoding_name: &str,
     replace_malformed: bool,
     path: &Path,
 ) -> Result<(FileId, Option<Diagnostic>), Box<Diagnostic>> {
@@ -298,7 +299,7 @@ fn load_source(
             let span = merapi_span::Span::new(file, merapi_span::TextRange::empty(offset));
             let diagnostic = Diagnostic::error(messages::UNMAPPABLE_CHARACTER)
                 .arg(format!("{:X}", unmappable.byte))
-                .arg(charset.name())
+                .arg(encoding_name)
                 .arg(shown)
                 .at(span);
             (file, Some(diagnostic))
@@ -1175,6 +1176,10 @@ fn attempt(
     charset: crate::encoding::Charset,
     trial: Option<&crate::processing::Trial>,
 ) -> ExitCode {
+    let encoding_name = options
+        .encoding
+        .as_deref()
+        .unwrap_or_else(|| charset.name());
     let mut reporter = crate::report::Reporter::new(options, emitter, out, sources);
     reporter.trial = trial;
     if let Some(reason) = trial.and_then(|trial| trial.reason()) {
@@ -1847,7 +1852,7 @@ fn attempt(
             {
                 Some((id, (unit, diagnostics))) => (id, unit.clone(), diagnostics.clone()),
                 None => {
-                    let (id, _) = load_source(sources, charset, lang.ecj, path)?;
+                    let (id, _) = load_source(sources, charset, encoding_name, lang.ecj, path)?;
                     let (_, unit, diagnostics) = parse_file(sources, id, lang, &deepest);
                     (id, unit, diagnostics)
                 }
@@ -2529,8 +2534,10 @@ fn attempt(
                     let text = charset.decode_ecj(&bytes);
                     (sources.add(path.clone(), text), None)
                 });
-                let loaded =
-                    archived.map_or_else(|| load_source(sources, charset, lang.ecj, &path), Ok);
+                let loaded = archived.map_or_else(
+                    || load_source(sources, charset, encoding_name, lang.ecj, &path),
+                    Ok,
+                );
                 match loaded {
                     Ok((file, unmappable)) => {
                         implicit_diagnostics.extend(unmappable);
