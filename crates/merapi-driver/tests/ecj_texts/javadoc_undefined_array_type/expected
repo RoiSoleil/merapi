@@ -1,0 +1,13 @@
+true
+----------
+1. WARNING in X.java (at line 2)
+	* @see String#valueOf(no_test.Object[])
+	                      ^^^^^^^^^^^^^^
+Javadoc: no_test[] cannot be resolved to a type
+----------
+2. WARNING in X.java (at line 3)
+	* @see String#valueOf(java[])
+	                      ^^^^
+Javadoc: java[] cannot be resolved to a type
+----------
+2 problems (2 warnings)

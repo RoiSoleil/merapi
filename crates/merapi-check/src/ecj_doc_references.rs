@@ -1205,6 +1205,19 @@ impl Attr<'_, '_> {
     fn doc_argument(&mut self, cx: &Context, argument: &Argument) -> Option<Type> {
         let before = self.diags.len();
         let found = self.doc_type(cx, &argument.ty, true);
+        let dims = "[]".repeat(argument.dims);
+        if argument.dims > 0
+            && self.diags.len() > before
+            && self
+                .diags
+                .last()
+                .is_some_and(|d| d.key == em::JAVADOC_UNDEFINED_TYPE)
+            && let Some(last) = self.diags.last_mut()
+        {
+            for arg in &mut last.args {
+                arg.push_str(&dims);
+            }
+        }
         let mut ty = match found {
             Found::Class(class) => {
                 if argument.ty.names.len() > 1
@@ -1236,10 +1249,11 @@ impl Attr<'_, '_> {
             Found::Package => {
                 let shown: Vec<&str> = argument.ty.names.iter().map(|n| n.text.as_str()).collect();
                 if self.diags.len() == before {
+                    let shown = format!("{}{}", shown.join("."), dims);
                     self.doc_reference_problem(
                         cx,
                         em::JAVADOC_UNDEFINED_TYPE,
-                        &[&shown.join(".")],
+                        &[&shown],
                         argument.ty.range(),
                     );
                 }
