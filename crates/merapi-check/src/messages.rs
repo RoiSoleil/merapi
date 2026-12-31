@@ -3278,7 +3278,7 @@ pub const TARGET_MODULE_NOT_FOUND: MessageKey = MessageKey {
     merapi: "module `{0}` not found",
     javac: "module not found: {0}",
     ecj: "{0} cannot be resolved to a module",
-    raw: "compiler.err.module.not.found: {0}",
+    raw: "compiler.warn.module.not.found: {0}",
 };
 
 pub const DUPLICATE_REQUIRES: MessageKey = MessageKey {
