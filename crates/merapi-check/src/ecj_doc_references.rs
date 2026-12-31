@@ -328,13 +328,28 @@ impl Attr<'_, '_> {
     }
 
     fn doc_type_params(&mut self, cx: &Context, decl: &SyntaxNode, params: &[Param]) {
-        let declared: Vec<String> = decl
+        let entries: Vec<Option<String>> = decl
             .children()
             .filter(|n| n.kind() == TYPE_PARAMETERS)
             .flat_map(|n| n.children())
-            .filter_map(|n| ast::TypeParameter::cast(n)?.name())
-            .map(|t| t.text().to_string())
+            .filter_map(ast::TypeParameter::cast)
+            .map(|p| p.name().map(|t| t.text().to_string()))
             .collect();
+        let malformed = entries.iter().any(Option::is_none);
+        let method = matches!(
+            decl.kind(),
+            METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+        );
+        let declared: Vec<String> = match malformed {
+            true if method => Vec::new(),
+            true => entries
+                .iter()
+                .take_while(|e| e.is_some())
+                .flatten()
+                .cloned()
+                .collect(),
+            false => entries.into_iter().flatten().collect(),
+        };
         if declared.is_empty() {
             for param in params {
                 self.doc_report(cx, em::JAVADOC_UNEXPECTED_TAG, &[], param.tag);
@@ -352,6 +367,10 @@ impl Attr<'_, '_> {
                     }
                     false => seen.push(name),
                 }
+                continue;
+            }
+            if malformed {
+                self.doc_reference_problem(cx, em::JAVADOC_UNDEFINED_TYPE, &[name], range);
                 continue;
             }
             let written = TypeName {

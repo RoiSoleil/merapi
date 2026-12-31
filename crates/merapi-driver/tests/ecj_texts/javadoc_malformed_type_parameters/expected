@@ -1,0 +1,58 @@
+false
+----------
+1. WARNING in A.java (at line 3)
+	* @param <V> second
+	          ^
+Javadoc: V cannot be resolved to a type
+----------
+2. WARNING in A.java (at line 4)
+	* @param <U> third
+	          ^
+Javadoc: U cannot be resolved to a type
+----------
+3. ERROR in A.java (at line 6)
+	class X<T, , V> {
+	           ^
+Syntax error on token ",", delete this token
+----------
+4. WARNING in A.java (at line 10)
+	* @param <T> first
+	   ^^^^^
+Javadoc: Unexpected tag
+----------
+5. WARNING in A.java (at line 11)
+	* @param <V> second
+	   ^^^^^
+Javadoc: Unexpected tag
+----------
+6. WARNING in A.java (at line 12)
+	* @param <U> third
+	   ^^^^^
+Javadoc: Unexpected tag
+----------
+7. ERROR in A.java (at line 14)
+	<T, , V> void m(int val) {
+	    ^
+Syntax error on token ",", delete this token
+----------
+8. WARNING in A.java (at line 19)
+	* @param <T> first
+	   ^^^^^
+Javadoc: Unexpected tag
+----------
+9. WARNING in A.java (at line 20)
+	* @param <V> second
+	   ^^^^^
+Javadoc: Unexpected tag
+----------
+10. WARNING in A.java (at line 21)
+	* @param <U> third
+	   ^^^^^
+Javadoc: Unexpected tag
+----------
+11. ERROR in A.java (at line 23)
+	<T, , V> Z(int val) {
+	    ^
+Syntax error on token ",", delete this token
+----------
+11 problems (3 errors, 8 warnings)
