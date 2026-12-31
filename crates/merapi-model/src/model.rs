@@ -91,6 +91,10 @@ pub enum SupertypeProblem {
 pub struct ModelOptions {
     pub platform: Option<Platform>,
     pub class_path: Vec<PathBuf>,
+    pub platform_after: usize,
+    pub platform_replaced: bool,
+    pub user_paths_first: bool,
+    pub user_class_entries: Option<usize>,
     pub modules: ModuleOptions,
     pub multi_release: Option<u32>,
     pub target: Option<u32>,
@@ -290,6 +294,8 @@ pub struct Model {
     id: u64,
     platform: Option<Platform>,
     modular: bool,
+    platform_after: usize,
+    platform_replaced: bool,
     class_path: Vec<Entry>,
     unnamed_entries: usize,
     bad_class_path: Vec<(PathBuf, Error)>,
@@ -328,6 +334,8 @@ pub struct Model {
     object: OnceLock<ClassId>,
     source_dirs: Vec<Entry>,
     prefer_source: bool,
+    user_paths_first: bool,
+    user_class_entries: usize,
     explicit_source_path: bool,
     multi_release: Option<u32>,
     known_file_names: FxHashSet<String>,
@@ -557,11 +565,27 @@ impl Model {
                 },
             )
             .collect();
+        let platform_after_paths = options.platform_after;
+        let user_class_entries_paths = options.user_class_entries;
+        let mut platform_after = 0usize;
+        let mut user_class_entries = if user_class_entries_paths.is_some() {
+            0
+        } else {
+            usize::MAX
+        };
         let mut indexes = Vec::with_capacity(opened.len());
-        for ((path, _), opened) in paths.iter().zip(opened) {
+        for (path_index, ((path, _), opened)) in paths.iter().zip(opened).enumerate() {
             indexes.push(match opened {
                 Ok(Some(entry)) => {
                     class_path.push(entry);
+                    if path_index < platform_after_paths {
+                        platform_after += 1;
+                    }
+                    if let Some(bound) = user_class_entries_paths
+                        && path_index < bound
+                    {
+                        user_class_entries += 1;
+                    }
                     Some(class_path.len() as u32 - 1)
                 }
                 Ok(None) => None,
@@ -680,6 +704,8 @@ impl Model {
             id: NEXT_MODEL_ID.fetch_add(1, Ordering::Relaxed),
             platform: options.platform,
             modular,
+            platform_after,
+            platform_replaced: options.platform_replaced,
             class_path,
             unnamed_entries,
             bad_class_path,
@@ -718,6 +744,8 @@ impl Model {
             object: OnceLock::new(),
             source_dirs: Vec::new(),
             prefer_source: false,
+            user_paths_first: options.user_paths_first,
+            user_class_entries,
             explicit_source_path: false,
             multi_release: options.multi_release,
             known_file_names: FxHashSet::default(),
@@ -914,6 +942,9 @@ impl Model {
             return true;
         };
         if self.prefer_source {
+            return true;
+        }
+        if self.user_paths_first && class >= self.user_class_entries {
             return true;
         }
         let entry = &self.class_path[class];
@@ -3579,6 +3610,12 @@ impl Model {
             for &e in &module.patch {
                 out.extend(self.class_path[e as usize].classes(name));
             }
+            if module.kind == ModuleKind::Unnamed && !self.modular {
+                let before = self.platform_after.min(self.unnamed_entries);
+                for cp in &self.class_path[..before] {
+                    out.extend(cp.classes(name));
+                }
+            }
             if let Some(platform) = &self.platform {
                 match module.kind {
                     ModuleKind::Platform => {
@@ -3588,7 +3625,7 @@ impl Model {
                                 .unwrap_or_default(),
                         );
                     }
-                    ModuleKind::Unnamed if !self.modular => {
+                    ModuleKind::Unnamed if !self.modular && !self.platform_replaced => {
                         out.extend(platform.classes(None, name).unwrap_or_default());
                     }
                     _ => {}
@@ -3601,7 +3638,12 @@ impl Model {
                 out.extend(dir.sources(name));
             }
             if module.kind == ModuleKind::Unnamed {
-                for cp in &self.class_path[..self.unnamed_entries] {
+                let start = if !self.modular {
+                    self.platform_after.min(self.unnamed_entries)
+                } else {
+                    0
+                };
+                for cp in &self.class_path[start..self.unnamed_entries] {
                     out.extend(cp.classes(name));
                 }
                 for dir in &self.source_dirs {
@@ -3658,13 +3700,13 @@ impl Model {
 
     pub fn platform_packages(&self) -> &[Symbol] {
         self.platform_packages.get_or_init(|| match &self.platform {
-            Some(platform) => platform
+            Some(platform) if !self.platform_replaced => platform
                 .packages()
                 .unwrap_or_default()
                 .iter()
                 .map(|p| Symbol::intern(p))
                 .collect(),
-            None => Box::new([]),
+            _ => Box::new([]),
         })
     }
 
@@ -4420,7 +4462,10 @@ impl Model {
 
     fn search_entry(&self, entry: &Search, name: &str) -> Option<(ClassSource, Option<PathBuf>)> {
         if entry.platform {
-            let platform = self.platform.as_ref().filter(|_| !self.modular)?;
+            let platform = self
+                .platform
+                .as_ref()
+                .filter(|_| !self.modular && !self.platform_replaced)?;
             let data = platform.find_class(name).ok()??;
             return Some((ClassSource::Bytes(Arc::from(&*data.bytes)), None));
         }
@@ -4539,6 +4584,20 @@ impl Model {
         if module.kind == ModuleKind::Unnamed && !self.search.is_empty() {
             return self.search(name);
         }
+        if module.kind == ModuleKind::Unnamed && !self.modular && self.platform_after > 0 {
+            let before = self.platform_after.min(self.unnamed_entries);
+            let entries = &self.class_path[..before];
+            let found = entries.iter().position(|e| e.contains(name));
+            if (found.is_some() || self.user_paths_first)
+                && let Some(source) = self.find_source(name)
+                && self.source_wins(found, name)
+            {
+                return (ClassSource::Missing, Some(source));
+            }
+            if let Some(i) = found {
+                return (ClassSource::ClassPath(i as u32), None);
+            }
+        }
         if let Some(platform) = &self.platform {
             match module.kind {
                 ModuleKind::Platform => {
@@ -4559,7 +4618,7 @@ impl Model {
                         None,
                     );
                 }
-                ModuleKind::Unnamed if !self.modular => {
+                ModuleKind::Unnamed if !self.modular && !self.platform_replaced => {
                     if let Ok(Some(data)) = platform.find_class(name) {
                         return (ClassSource::Bytes(Arc::from(&*data.bytes)), None);
                     }
@@ -4568,8 +4627,16 @@ impl Model {
             }
         }
         if module.kind == ModuleKind::Unnamed {
-            let entries = &self.class_path[..self.unnamed_entries];
-            let found = entries.iter().position(|e| e.contains(name));
+            let start = if !self.modular {
+                self.platform_after.min(self.unnamed_entries)
+            } else {
+                0
+            };
+            let entries = &self.class_path[start..self.unnamed_entries];
+            let found = entries
+                .iter()
+                .position(|e| e.contains(name))
+                .map(|i| i + start);
             if let Some(source) = self.find_source(name)
                 && self.source_wins(found, name)
             {

@@ -29,6 +29,8 @@ basic/assert-interface
 basic/assertion-flag-field-order
 basic/binding-in-loop-condition
 basic/boolean-condition-target
+basic/bootclasspath-append-classpath
+basic/bootclasspath-prepend
 basic/boxing
 basic/branch-captured-variable
 basic/break-out-of-scope-frame
@@ -256,6 +258,7 @@ basic/logic
 basic/lvti-nested-super-wildcard
 basic/lvti-nested-super-wildcard-object
 basic/m2-regressions
+basic/manifest-class-path
 basic/many-overloads-bridges
 basic/max-locals-parity
 basic/member-type-package-chain
@@ -809,6 +812,9 @@ errors/binary-name-nested-access
 errors/binary-name-protected-access
 errors/binding-scope-dead-break
 errors/body-type-annotation-order
+errors/bootclasspath-empty
+errors/bootclasspath-manifest-not-expanded
+errors/bootclasspath-prepend-missing
 errors/boxed-case-constant
 errors/call-type-arguments
 errors/candidate-lists
@@ -1242,6 +1248,7 @@ errors/private-member-type-qualified-access
 errors/private-member-via-type-variable-javac
 errors/private-not-inherited
 errors/private-site-access
+errors/profile-xbootclasspath
 errors/prologue-implicit-this
 errors/protected-member-type
 errors/protected-member-type-via-type-variable

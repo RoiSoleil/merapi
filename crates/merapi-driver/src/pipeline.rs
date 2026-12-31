@@ -730,6 +730,35 @@ fn jar_class_path(jar: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+fn expand_manifest_class_path(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut seen = FxHashSet::default();
+    for path in paths {
+        add_manifest_path(&path, &mut out, &mut seen);
+    }
+    out
+}
+
+fn add_manifest_path(path: &Path, out: &mut Vec<PathBuf>, seen: &mut FxHashSet<PathBuf>) {
+    let key = canonical(path);
+    if !seen.insert(key) {
+        return;
+    }
+    if !path.exists() {
+        out.push(path.to_path_buf());
+        return;
+    }
+    let entries = if path.is_file() {
+        jar_class_path(path)
+    } else {
+        Vec::new()
+    };
+    out.push(path.to_path_buf());
+    for entry in entries {
+        add_manifest_path(&entry, out, seen);
+    }
+}
+
 fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in path.components() {
@@ -1778,6 +1807,39 @@ fn attempt(
                     .unwrap_or_else(|| PathBuf::from(".")),
             );
         }
+        let user_first = options.flags.iter().any(|f| f == "-XXuserPathsFirst");
+        let mut user_class_entries = None;
+        let mut platform_after = 0;
+        let mut platform_replaced = false;
+        if options.ecj.is_none() {
+            class_path = expand_manifest_class_path(class_path);
+            let prepend = options.boot_prepend.clone();
+            let append = options.boot_append.clone();
+            if let Some(replacement) = &options.boot_class_path {
+                platform_replaced = true;
+                let mut boot = prepend;
+                boot.extend(replacement.iter().cloned());
+                boot.extend(append);
+                if user_first {
+                    user_class_entries = Some(class_path.len());
+                    class_path.extend(boot);
+                } else {
+                    boot.append(&mut class_path);
+                    class_path = boot;
+                }
+            } else if user_first {
+                user_class_entries = Some(class_path.len());
+                class_path.extend(prepend.iter().cloned());
+                platform_after = class_path.len();
+                class_path.extend(append);
+            } else {
+                let mut entries = prepend;
+                platform_after = entries.len();
+                entries.extend(append);
+                entries.extend(class_path);
+                class_path = entries;
+            }
+        }
         let loaded: std::cell::RefCell<Option<LoadedModuleInfo>> = std::cell::RefCell::new(None);
         let parse_module_info = |path: &Path| {
             let key = canonical(path);
@@ -1836,6 +1898,10 @@ fn attempt(
         let mut model = match Model::new(ModelOptions {
             platform,
             class_path,
+            platform_after,
+            platform_replaced,
+            user_paths_first: user_first,
+            user_class_entries,
             modules: module_options,
             multi_release: match &options.ecj {
                 Some(config) if config.release.is_none() => None,
@@ -2046,7 +2112,15 @@ fn attempt(
         } else {
             reporter.emit(&structure);
         }
-        if system_option == Some("none") && source_level >= 9 && model.module("java.base").is_none()
+        let missing_boot_java_lang = options.ecj.is_none()
+            && options.boot_class_path.is_some()
+            && source_level < 9
+            && !model
+                .package_exists(model.lookup_package(merapi_model::ModuleId::UNNAMED, "java/lang"));
+        if missing_boot_java_lang
+            || (system_option == Some("none")
+                && source_level >= 9
+                && model.module("java.base").is_none())
         {
             reporter.emit(&[Diagnostic::error(messages::NO_JAVA_LANG)]);
             reporter.flush();
@@ -4127,6 +4201,23 @@ fn attempt(
                     if let Some(dump) = dumps[i].take() {
                         let _ = write!(reporter.out.stderr, "{dump}");
                     }
+                }
+            }
+        }
+        if options.mode != merapi_diag::Mode::Ecj && options.flags.iter().any(|f| f == "-verbose") {
+            for &file in &files[explicit..] {
+                let _ = writeln!(
+                    reporter.out.stderr,
+                    "[loading {}]",
+                    sources.get(file).path().display()
+                );
+            }
+            for index in 0..model.class_count() {
+                let class = merapi_model::ClassId::from_index(index);
+                if matches!(model.source(class), merapi_model::ClassSource::ClassPath(_))
+                    && let Some(path) = model.class_file_path(class)
+                {
+                    let _ = writeln!(reporter.out.stderr, "[loading {}]", path.display());
                 }
             }
         }

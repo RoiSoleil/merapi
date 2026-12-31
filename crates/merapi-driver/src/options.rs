@@ -120,6 +120,9 @@ pub struct Options {
     pub pkginfo: PkgInfo,
     pub implicit: Option<Implicit>,
     pub modules: ModuleOptions,
+    pub boot_class_path: Option<Vec<PathBuf>>,
+    pub boot_prepend: Vec<PathBuf>,
+    pub boot_append: Vec<PathBuf>,
     pub plugins: Vec<Vec<String>>,
     pub fail_complete: Vec<String>,
     pub string_concat_inline: bool,
@@ -813,6 +816,9 @@ pub(crate) fn parse_command_line(
         pkginfo: PkgInfo::Legacy,
         implicit: None,
         modules: ModuleOptions::default(),
+        boot_class_path: None,
+        boot_prepend: Vec::new(),
+        boot_append: Vec::new(),
         plugins: Vec::new(),
         fail_complete: Vec::new(),
         string_concat_inline: false,
@@ -1005,6 +1011,13 @@ pub(crate) fn parse_command_line(
                 "-m" | "--module" => options.modules.module = Some(value),
                 "-bootclasspath" | "--boot-class-path" => {
                     options.modules.boot_class_path.push("--boot-class-path");
+                    options.boot_class_path = Some(
+                        std::env::split_paths(&value)
+                            .filter(|p| !p.as_os_str().is_empty())
+                            .collect(),
+                    );
+                    options.boot_prepend.clear();
+                    options.boot_append.clear();
                 }
                 "-extdirs" => options.modules.boot_class_path.push("-extdirs"),
                 "-endorseddirs" => options.modules.boot_class_path.push("-endorseddirs"),
@@ -1088,6 +1101,19 @@ pub(crate) fn parse_command_line(
                 } else {
                     "-Xbootclasspath:"
                 };
+                let value = arg.strip_prefix(name).unwrap_or_default();
+                let paths: Vec<PathBuf> = std::env::split_paths(value)
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .collect();
+                if name == "-Xbootclasspath/a:" {
+                    options.boot_append = paths;
+                } else if name == "-Xbootclasspath/p:" {
+                    options.boot_prepend = paths;
+                } else {
+                    options.boot_class_path = Some(paths);
+                    options.boot_prepend.clear();
+                    options.boot_append.clear();
+                }
                 options.modules.boot_class_path.push(name);
             } else if arg.starts_with("-Djava.ext.dirs=") {
                 options.modules.boot_class_path.push("-extdirs");
