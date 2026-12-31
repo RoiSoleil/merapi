@@ -81,6 +81,101 @@ pub fn values_method(cx: &ClassCx<'_>, pos: TextSize) -> MethodUnit {
         array.clone(),
         pos,
     );
+    let object_has_clone = model
+        .methods_named(cx.syms.object, "clone")
+        .is_ok_and(|methods| !methods.is_empty());
+    if !cx.syms.ecj && !object_has_clone {
+        let int = Type::Primitive(PrimitiveType::Int);
+        let result = LocalId(0);
+        let local = Expr::new(ExprKind::Local(result), array.clone(), pos);
+        let values = || {
+            Expr::new(
+                ExprKind::StaticField {
+                    field,
+                    named: false,
+                    simple: false,
+                },
+                array.clone(),
+                pos,
+            )
+        };
+        let length = {
+            let values = values();
+            Expr::new(ExprKind::ArrayLength(Box::new(values)), int.clone(), pos)
+        };
+        let array_value = Expr::new(
+            ExprKind::NewArray { dims: vec![length] },
+            array.clone(),
+            pos,
+        );
+        let assign = Expr::new(
+            ExprKind::Assign {
+                target: Box::new(local.clone()),
+                value: Box::new(array_value),
+            },
+            array.clone(),
+            pos,
+        );
+        let system = model
+            .find("java/lang/System")
+            .unwrap_or_else(|| model.enter_class(ModuleId::UNNAMED, "java/lang/System"));
+        let zero = |pos| Expr::constant(Const::Int(0), int.clone(), pos);
+        let length = {
+            let values = values();
+            Expr::new(ExprKind::ArrayLength(Box::new(values)), int.clone(), pos)
+        };
+        let copy = Expr::new(
+            ExprKind::Invoke {
+                kind: InvokeKind::Static,
+                receiver: None,
+                method: MemberRef {
+                    owner: system,
+                    name: Symbol::intern("arraycopy"),
+                    descriptor: Symbol::intern("(Ljava/lang/Object;ILjava/lang/Object;II)V"),
+                    owner_is_interface: false,
+                },
+                args: vec![values(), zero(pos), local.clone(), zero(pos), length],
+                thrown: Box::new([]),
+                param_types: Box::new([]),
+            },
+            Type::Void,
+            pos,
+        );
+        let locals = vec![LocalVar {
+            name: Symbol::intern("$result"),
+            ty: array.clone(),
+            pos,
+            synthetic: true,
+            is_final: true,
+            constant: false,
+            kind: VarKind::Local,
+            annos: Vec::new(),
+            decl_annos: Vec::new(),
+        }];
+        return method_unit(
+            "values",
+            format!("(){desc}"),
+            Flags::PUBLIC.0 | Flags::STATIC.0,
+            array,
+            Vec::new(),
+            locals,
+            vec![
+                Stmt {
+                    kind: StmtKind::Expr(assign),
+                    pos,
+                },
+                Stmt {
+                    kind: StmtKind::Expr(copy),
+                    pos,
+                },
+                Stmt {
+                    kind: StmtKind::Return(Some(local)),
+                    pos,
+                },
+            ],
+            pos,
+        );
+    }
     let clone = Expr::new(
         ExprKind::Invoke {
             kind: InvokeKind::Virtual,
