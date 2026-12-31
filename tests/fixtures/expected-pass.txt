@@ -7,6 +7,7 @@ basic/accessible-receiver-sites
 basic/annotated-qualified-method-references
 basic/annotated-reference-qualifiers
 basic/annotated-static-member-of-parameterized
+basic/annotation-var-lambda-release19
 basic/annotation-var-lambda-repeatable
 basic/annotations
 basic/anon-chain-args-first

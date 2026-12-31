@@ -276,7 +276,7 @@ fn owned_by_field(node: &SyntaxNode) -> bool {
         .is_some_and(|n| matches!(n.kind(), FIELD_DECL | ENUM_CONSTANT))
 }
 
-fn type_use_applicable(kind: DeclKind, javac: u32) -> bool {
+fn type_use_applicable(kind: DeclKind, javac: u32, source: u32) -> bool {
     match kind {
         DeclKind::Type { .. }
         | DeclKind::Field
@@ -286,7 +286,7 @@ fn type_use_applicable(kind: DeclKind, javac: u32) -> bool {
         | DeclKind::Constructor => true,
         DeclKind::Method { void } => !void,
         DeclKind::Local { var } => !var,
-        DeclKind::VarParameter => javac < 27,
+        DeclKind::VarParameter => javac < 27 || source <= 19,
         DeclKind::Package | DeclKind::Module => false,
     }
 }
@@ -337,6 +337,13 @@ impl Attr<'_, '_> {
         match self.syms().ecj {
             true => u32::MAX,
             false => self.cx.sources.options.javac,
+        }
+    }
+
+    pub(crate) fn source_rules(&self) -> u32 {
+        match self.syms().ecj {
+            true => u32::MAX,
+            false => self.cx.sources.options.source,
         }
     }
 
@@ -2015,8 +2022,8 @@ impl Attr<'_, '_> {
             }
             let mut is_decl = names.any(|t| decl_applicable(t, place))
                 || type_use_on_field(&names, place, self.syms().ecj);
-            let mut is_type =
-                names.any(|t| t == "TYPE_USE") && type_use_applicable(kind, self.var_rules());
+            let mut is_type = names.any(|t| t == "TYPE_USE")
+                && type_use_applicable(kind, self.var_rules(), self.source_rules());
             if !separates(kind) && is_type {
                 is_decl = true;
                 is_type = false;
@@ -2197,7 +2204,7 @@ impl Attr<'_, '_> {
                     || (!separates(kind) && names.any(|t| t == "TYPE_USE"));
                 let c_type = separates(kind)
                     && names.any(|t| t == "TYPE_USE")
-                    && type_use_applicable(kind, self.var_rules());
+                    && type_use_applicable(kind, self.var_rules(), self.source_rules());
                 if first.is_decl && c_decl {
                     out.decl.push(container.clone());
                 }
@@ -2445,7 +2452,7 @@ impl Attr<'_, '_> {
             None => {
                 let applicable = names.any(|t| decl_applicable(t, kind))
                     || (names.any(|t| t == "TYPE_USE")
-                        && type_use_applicable(kind, self.var_rules()));
+                        && type_use_applicable(kind, self.var_rules(), self.source_rules()));
                 if !applicable && kind != DeclKind::RecordComponent {
                     let args = if self.syms().ecj {
                         vec![shown.clone(), container_shown.clone()]
