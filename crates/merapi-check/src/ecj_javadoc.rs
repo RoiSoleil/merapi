@@ -1,5 +1,5 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{ClassId, Flags, Nesting, Type};
+use merapi_model::{ClassId, Flags, MethodId, Nesting, Type};
 use merapi_span::{Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
@@ -466,7 +466,13 @@ impl Analysis<'_> {
             let Some(receiver) = &r.receiver else {
                 return false;
             };
-            let supers = mt.closure(&mt.declared_type(unit.class));
+            let current: Vec<Type> = m
+                .params
+                .iter()
+                .map(|p| self.types.erasure(&m.locals[p.index()].ty))
+                .collect();
+            let site = mt.declared_type(unit.class);
+            let supers = mt.closure(&site);
             let mut supers = supers.iter().filter_map(Type::class_id);
             supers.any(|sup| {
                 let full = model.class_name(sup).as_str().replace(['/', '$'], ".");
@@ -476,12 +482,20 @@ impl Analysis<'_> {
                 sup != unit.class
                     && same
                     && model.complete(sup).is_ok_and(|info| {
-                        info.methods.iter().any(|o| {
+                        info.methods.iter().enumerate().any(|(i, o)| {
+                            let id = MethodId {
+                                class: sup,
+                                index: i as u32,
+                            };
+                            let inherited = mt.method_type(&site, id);
                             o.name.as_str() == name
                                 && o.params.len() == arguments.len()
-                                && m.params.len() == arguments.len()
+                                && current.len() == arguments.len()
+                                && inherited.params.len() == current.len()
                                 && std::iter::zip(&o.params, arguments)
                                     .all(|(p, a)| self.same_written(p, a))
+                                && std::iter::zip(&inherited.params, &current)
+                                    .all(|(p, q)| self.types.erasure(p) == *q)
                         })
                     })
             })
