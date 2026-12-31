@@ -85,6 +85,11 @@ impl PartialEq for Type {
     }
 }
 
+#[inline(never)]
+fn structural_eq<T: Eq>(a: &T, b: &T) -> bool {
+    a == b
+}
+
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct IntersectionType {
     pub components: Box<[Type]>,
@@ -406,16 +411,21 @@ impl Type {
 
     #[inline]
     pub fn exact_eq(&self, other: &Type) -> bool {
+        if std::mem::discriminant(self) != std::mem::discriminant(other) {
+            return false;
+        }
         match (self, other) {
             (Type::Primitive(a), Type::Primitive(b)) => a == b,
-            (Type::Class(a), Type::Class(b)) => Arc::ptr_eq(a, b) || **a == **b,
+            (Type::Class(a), Type::Class(b)) => Arc::ptr_eq(a, b) || structural_eq(&**a, &**b),
             (Type::Array(a), Type::Array(b)) => Arc::ptr_eq(a, b) || **a == **b,
             (Type::TypeVar(a), Type::TypeVar(b)) => a == b,
             (Type::Wildcard(a), Type::Wildcard(b)) => Arc::ptr_eq(a, b) || **a == **b,
             (Type::Null, Type::Null) | (Type::Void, Type::Void) | (Type::Error, Type::Error) => {
                 true
             }
-            (Type::Intersection(a), Type::Intersection(b)) => Arc::ptr_eq(a, b) || **a == **b,
+            (Type::Intersection(a), Type::Intersection(b)) => {
+                Arc::ptr_eq(a, b) || structural_eq(&**a, &**b)
+            }
             (Type::Captured(a), Type::Captured(b)) => Arc::ptr_eq(a, b) || **a == **b,
             (Type::Infer(a), Type::Infer(b)) => a == b,
             _ => false,
