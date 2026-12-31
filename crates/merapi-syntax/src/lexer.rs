@@ -524,12 +524,21 @@ impl<'a> Lexer<'a> {
                     self.pos += 2;
                     self.error(start + 1, start + 2, messages::ILLEGAL_DOT);
                     ERROR_TOKEN
-                } else if self.peek_at(1).is_ascii_digit() {
-                    self.pos += 1;
-                    self.scan_fraction_and_suffix(start)
+                } else if self.ecj {
+                    if self.peek_at(1).is_ascii_digit() {
+                        self.pos += 1;
+                        self.scan_fraction_and_suffix(start)
+                    } else {
+                        self.pos += 1;
+                        DOT
+                    }
                 } else {
                     self.pos += 1;
-                    DOT
+                    if self.digit(10) {
+                        self.scan_fraction_and_suffix(start)
+                    } else {
+                        DOT
+                    }
                 }
             }
             b',' => self.single(COMMA),

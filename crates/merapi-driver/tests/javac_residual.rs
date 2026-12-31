@@ -1186,3 +1186,8 @@ fn parenthesized_qualifier_diagnostics_match_javac() {
 fn character_literal_recovery_matches_javac_across_versions() {
     compare_raw_across_jdks("class T { int x = #'ab'; }\n");
 }
+
+#[test]
+fn non_ascii_digit_after_dot_matches_javac() {
+    compare_raw_across_jdks("class T { double d = .\u{0661}; }\n");
+}

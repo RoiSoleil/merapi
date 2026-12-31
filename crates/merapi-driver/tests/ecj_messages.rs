@@ -28343,3 +28343,20 @@ fn recovery_stops_when_the_parser_accepts_like_ecj() {
         }
     }
 }
+
+#[test]
+fn ecj_dot_non_ascii_digit_keeps_base_diagnostics() {
+    let Some(lines) = ecj_problems(
+        &[("T.java", "class T { double d = .\u{0661}; }\n")],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Syntax error on token \".\", delete this token",
+            "The literal \u{661} of type int is out of range ",
+        ]
+    );
+}
