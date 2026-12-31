@@ -1,0 +1,19 @@
+true
+----------
+1. WARNING in A.java (at line 4)
+	private void priv() {
+	             ^^^^^^
+The method priv() from the type A is never used locally
+----------
+----------
+2. WARNING in C.java (at line 3)
+	* @see B#priv(int)
+	         ^^^^
+Javadoc: The method priv(String) in the type B is not applicable for the arguments (int)
+----------
+3. WARNING in C.java (at line 4)
+	* @see B#priv()
+	         ^^^^
+Javadoc: The method priv(String) in the type B is not applicable for the arguments ()
+----------
+3 problems (3 warnings)

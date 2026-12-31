@@ -52,6 +52,7 @@ enum Found {
     Missing,
 }
 
+#[derive(Clone)]
 struct Method {
     id: MethodId,
     params: Vec<Type>,
@@ -1545,7 +1546,32 @@ impl Attr<'_, '_> {
                 self.doc_reference_problem(cx, em::JAVADOC_UNDEFINED_METHOD, &args, range);
                 return;
             }
-            if let Some(m) = first.iter().find(|m| m.params == erased && !variable) {
+            let candidates: Vec<Method> = first
+                .iter()
+                .filter(|m| !(m.id.class != class && m.flags.contains(Flags::PRIVATE)))
+                .cloned()
+                .collect();
+            if candidates.is_empty() {
+                let mut hidden = first
+                    .iter()
+                    .filter(|m| m.id.class != class && m.flags.contains(Flags::PRIVATE));
+                if let Some(m) = hidden.next()
+                    && hidden.next().is_none()
+                {
+                    if self.docs().hidden {
+                        let params = self.doc_params_shown(&m.declared, m.varargs);
+                        let args = [owner(self, m.id.class), name.text.clone(), params];
+                        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                        self.doc_reference_problem(cx, em::JAVADOC_HIDDEN_METHOD, &args, range);
+                    }
+                    return;
+                }
+                let args = [owner(self, class), name.text.clone(), shown];
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                self.doc_reference_problem(cx, em::JAVADOC_UNDEFINED_METHOD, &args, range);
+                return;
+            }
+            if let Some(m) = candidates.iter().find(|m| m.params == erased && !variable) {
                 if self.docs().hidden {
                     let params = self.doc_params_shown(&m.declared, m.varargs);
                     let args = [owner(self, m.id.class), name.text.clone(), params];
@@ -1554,7 +1580,7 @@ impl Attr<'_, '_> {
                 }
                 return;
             }
-            let m = &first[self.doc_closest(&first, &erased)];
+            let m = &candidates[self.doc_closest(&candidates, &erased)];
             let params = self.doc_params_shown(&self.doc_inferred(m, &erased), m.varargs);
             let args = [owner(self, m.id.class), name.text.clone(), params, shown];
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
