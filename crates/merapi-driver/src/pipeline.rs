@@ -3775,9 +3775,12 @@ fn attempt(
         let debug = debug_info(options);
         let dedupe = options.ecj.is_none() && !debug.lines && !debug.vars;
         let verbose_dedup = hidden_set(options, "debug.dumpLambdaToMethodDeduplication");
+        let verbose_deser =
+            jdk >= 27 && hidden_set(options, "debug.dumpLambdaDeserializationStats");
         let lambda_flags = merapi_check::lambda_to_method::LambdaFlags {
             dedupe,
             verbose_dedup,
+            verbose_deser,
         };
         let lambda_notes: Vec<Diagnostic> = nests
             .par_iter_mut()
@@ -4496,6 +4499,22 @@ fn hidden_set(options: &Options, name: &str) -> bool {
         .any(|flag| flag == &prefix || flag.starts_with(&format!("{prefix}=")))
     {
         return true;
+    }
+    if let Some(group) = name.strip_prefix("debug.") {
+        let mut args = options.flags.iter();
+        while let Some(arg) = args.next() {
+            if arg == "--debug" {
+                let Some(value) = args.next() else {
+                    continue;
+                };
+                for item in value.split(';') {
+                    let key = item.trim().split_once('=').map_or(item.trim(), |(k, _)| k);
+                    if key == group {
+                        return true;
+                    }
+                }
+            }
+        }
     }
     false
 }

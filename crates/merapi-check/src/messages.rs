@@ -4701,3 +4701,11 @@ pub const VERBOSE_L2M_DEDUPLICATE: MessageKey = MessageKey {
     ecj: "deduplicating lambda implementation method {0}",
     raw: "compiler.note.verbose.l2m.deduplicate: {0}",
 };
+
+pub const LAMBDA_DESERIALIZATION_STAT: MessageKey = MessageKey {
+    code: "M4771",
+    merapi: "Generating lambda deserialization\n  functionalInterfaceClass: {0}\n  functionalInterfaceMethodName: {1}\n  functionalInterfaceMethodSignature:{2}\n  implMethodKind: {3}\n  implClass: {4}\n  implMethodName: {5}\n  implMethodSignature: {6}\n  instantiatedMethodType: {7}",
+    javac: "Generating lambda deserialization\n  functionalInterfaceClass: {0}\n  functionalInterfaceMethodName: {1}\n  functionalInterfaceMethodSignature:{2}\n  implMethodKind: {3}\n  implClass: {4}\n  implMethodName: {5}\n  implMethodSignature: {6}\n  instantiatedMethodType: {7}",
+    ecj: "Generating lambda deserialization\n  functionalInterfaceClass: {0}\n  functionalInterfaceMethodName: {1}\n  functionalInterfaceMethodSignature:{2}\n  implMethodKind: {3}\n  implClass: {4}\n  implMethodName: {5}\n  implMethodSignature: {6}\n  instantiatedMethodType: {7}",
+    raw: "compiler.note.lambda.deserialization.stat: {0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}",
+};

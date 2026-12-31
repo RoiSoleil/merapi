@@ -14,6 +14,7 @@ pub type OwnedClass = (merapi_model::ClassId, Symbol, Symbol);
 pub struct LambdaFlags {
     pub dedupe: bool,
     pub verbose_dedup: bool,
+    pub verbose_deser: bool,
 }
 
 #[derive(Clone)]
@@ -45,6 +46,7 @@ struct Lowering<'t, 'a> {
     owned: Option<Vec<OwnedClass>>,
     file: FileId,
     verbose_dedup: bool,
+    verbose_deser: bool,
     notes: Vec<Diagnostic>,
 }
 
@@ -507,7 +509,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
                         Some(method) => (HandleKind::InvokeVirtual, method),
                         None => (m.handle, m.method),
                     };
-                    self.add_deserialization(&m.func, (m.handle, m.method), recorded, &args);
+                    self.add_deserialization(&m.func, (m.handle, m.method), recorded, &args, pos);
                 }
                 *e = Expr::new(
                     ExprKind::Indy(Box::new(Indy {
@@ -902,7 +904,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
         };
         if l.func.serializable {
             let method = (handle, implementation);
-            self.add_deserialization(&l.func, method, method, &args);
+            self.add_deserialization(&l.func, method, method, &args, pos);
         }
         let descriptor = self.indy_descriptor(&args, l.func.iface);
         let iface = l.func.iface;
@@ -941,13 +943,29 @@ impl<'t, 'a> Lowering<'t, 'a> {
         (handle, implementation): (HandleKind, MemberRef),
         (kind, recorded): (HandleKind, MemberRef),
         args: &[Expr],
+        pos: TextSize,
     ) {
         let model = self.model();
         let impl_class = model.class_name(recorded.owner).to_string();
+        let iface_class = model.class_name(func.iface).to_string();
+        if self.verbose_deser {
+            self.notes.push(
+                Diagnostic::new(Severity::Note, crate::messages::LAMBDA_DESERIALIZATION_STAT)
+                    .arg(iface_class.clone())
+                    .arg(func.sam_name.as_str())
+                    .arg(func.sam_desc.as_str())
+                    .arg(kind.code().to_string())
+                    .arg(impl_class.clone())
+                    .arg(recorded.name.as_str())
+                    .arg(recorded.descriptor.as_str())
+                    .arg(func.inst_desc.as_str())
+                    .at(Span::new(self.file, TextRange::empty(pos))),
+            );
+        }
         self.deserialize.push(crate::lambda_serial::Case {
             impl_name: recorded.name,
             kind,
-            iface_class: model.class_name(func.iface).to_string(),
+            iface_class,
             sam_name: func.sam_name,
             sam_desc: func.sam_desc,
             impl_class,
@@ -1145,6 +1163,7 @@ pub fn lambda_to_method(
         owned: None,
         file: unit.file,
         verbose_dedup: flags.verbose_dedup,
+        verbose_deser: flags.verbose_deser,
         notes: Vec::new(),
     };
     let mut owned = Vec::new();

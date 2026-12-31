@@ -108,6 +108,7 @@ basic/deprecation-inherited-member-type
 basic/deprecation-note
 basic/deprecation-signature-order
 basic/deprecation-type-arguments
+basic/deser-stats
 basic/diamond-anonymous
 basic/diamond-anonymous-ctor-signature
 basic/diamond-anonymous-generic-constructor
