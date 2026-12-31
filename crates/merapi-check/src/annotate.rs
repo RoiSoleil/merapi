@@ -4969,18 +4969,45 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
                 }
             }
         }
-        let mut visiting = vec![cx.class];
-        if let Some(cycle) = element_cycle(cx, &ret, &mut visiting)
-            && !cycle
-                .iter()
-                .any(|c| cx.sources.class_index(*c).is_some_and(|i| i < cx.index))
-        {
-            let shown = cx.types.display(&Type::class(cx.class));
-            let at = match md.return_type().filter(|_| cx.sources.options.ecj.active) {
-                Some(rt) => merapi_span::Span::new(file, crate::unused::trimmed_range(rt.syntax())),
-                None => name_at,
-            };
-            attr.error(messages::CYCLIC_ANNOTATION_ELEMENT, at, &[shown]);
+        if cx.sources.options.ecj.active {
+            let mut leaf = &ret;
+            while let Type::Array(e) = leaf {
+                leaf = e;
+            }
+            if let Some(c) = leaf.class_id()
+                && cx
+                    .model
+                    .complete(c)
+                    .is_ok_and(|i| i.flags.contains(Flags::ANNOTATION))
+            {
+                let at = match md.return_type() {
+                    Some(rt) => {
+                        merapi_span::Span::new(file, crate::unused::trimmed_range(rt.syntax()))
+                    }
+                    None => name_at,
+                };
+                let current = ecj_annotation_name(cx, cx.class);
+                if c == cx.class {
+                    attr.error(messages::CYCLIC_ANNOTATION_ELEMENT, at, &[current]);
+                } else if annotation_reaches(cx, c, cx.class, &mut Vec::new()) {
+                    let target = ecj_annotation_name(cx, c);
+                    attr.error(
+                        crate::ecj_messages::ANNOTATION_CIRCULARITY,
+                        at,
+                        &[current, target],
+                    );
+                }
+            }
+        } else {
+            let mut visiting = vec![cx.class];
+            if let Some(cycle) = element_cycle(cx, &ret, &mut visiting)
+                && !cycle
+                    .iter()
+                    .any(|c| cx.sources.class_index(*c).is_some_and(|i| i < cx.index))
+            {
+                let shown = cx.types.display(&Type::class(cx.class));
+                attr.error(messages::CYCLIC_ANNOTATION_ELEMENT, name_at, &[shown]);
+            }
         }
     }
     let meta = &cx.info.annotation_meta;
@@ -5024,6 +5051,49 @@ pub(crate) fn type_tree_pos(node: &SyntaxNode) -> TextSize {
     token
         .map(|t| t.text_range().start())
         .unwrap_or_else(|| start(node))
+}
+
+fn ecj_annotation_name(cx: &ClassCx<'_>, c: ClassId) -> String {
+    cx.sources.class_index(c).map_or_else(
+        || cx.types.display(&Type::class(c)),
+        |i| cx.sources.ecj_short_readable(cx.model, i, true),
+    )
+}
+
+fn annotation_reaches(
+    cx: &ClassCx<'_>,
+    from: ClassId,
+    target: ClassId,
+    seen: &mut Vec<ClassId>,
+) -> bool {
+    if from == target {
+        return true;
+    }
+    if seen.contains(&from) {
+        return false;
+    }
+    let Ok(info) = cx.model.complete(from) else {
+        return false;
+    };
+    if !info.flags.contains(Flags::ANNOTATION) {
+        return false;
+    }
+    seen.push(from);
+    for m in &info.methods {
+        let mut leaf = &m.ret;
+        while let Type::Array(e) = leaf {
+            leaf = e;
+        }
+        let Some(c) = leaf.class_id() else {
+            continue;
+        };
+        if annotation_reaches(cx, c, target, seen) {
+            seen.pop();
+            return true;
+        }
+    }
+    seen.pop();
+    false
 }
 
 fn element_cycle(cx: &ClassCx<'_>, t: &Type, visiting: &mut Vec<ClassId>) -> Option<Vec<ClassId>> {
