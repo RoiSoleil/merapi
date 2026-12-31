@@ -10484,7 +10484,7 @@ pub(crate) fn ecj_javadoc_deprecated(decl: &SyntaxNode) -> bool {
             rowan::NodeOrToken::Token(token) => {
                 let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
                 if kind == DOC_COMMENT {
-                    walk.deprecated = doc_deprecated(token.text());
+                    walk.deprecated = doc_deprecated_ecj(token.text());
                 }
                 kind.is_trivia() || modifiers && walk.annotated
             }
@@ -10518,7 +10518,7 @@ fn green_leading_deprecated(green: &rowan::GreenNodeData) -> Option<bool> {
                     if !kind.is_trivia() {
                         return Some(false);
                     }
-                    if kind == DOC_COMMENT && doc_deprecated(token.text()) {
+                    if kind == DOC_COMMENT && doc_deprecated_javac(token.text()) {
                         return Some(true);
                     }
                 }
@@ -10538,7 +10538,7 @@ pub fn javadoc_deprecated(decl: &SyntaxNode) -> bool {
     green_javadoc_deprecated_node(&green)
 }
 
-fn doc_deprecated(text: &str) -> bool {
+fn doc_deprecated_javac(text: &str) -> bool {
     let Some(body) = text.strip_prefix("/**") else {
         return false;
     };
@@ -10551,6 +10551,35 @@ fn doc_deprecated(text: &str) -> bool {
         line.strip_prefix("@deprecated")
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
     })
+}
+
+fn doc_deprecated_ecj(text: &str) -> bool {
+    let Some(body) = text.strip_prefix("/**") else {
+        return false;
+    };
+    let body = body.strip_suffix("*/").unwrap_or(body);
+    for line in body.split('\n') {
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'*' | b' ' | b'\t' | b'\r' | 0x0c => i += 1,
+                b'@' => {
+                    if let Some(after) = line[i + 1..].strip_prefix("deprecated")
+                        && after
+                            .as_bytes()
+                            .first()
+                            .is_none_or(|c| c.is_ascii_whitespace() || *c == b'*')
+                    {
+                        return true;
+                    }
+                    i += 1;
+                }
+                _ => break,
+            }
+        }
+    }
+    false
 }
 
 pub fn has_annotation(mods: Option<&ast::Modifiers>, simple: &str) -> bool {

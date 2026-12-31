@@ -330,6 +330,23 @@ record Canonical(@D int a) { Canonical(int a) { this.a = a; } }
 }
 
 #[test]
+fn javadoc_decoration_only_deprecates_in_ecj_mode() {
+    let source = "class A {
+    /**
+     * ** ** ** @deprecated */
+    void old() { }
+}
+
+class B {
+    void use() {
+        new A().old();
+    }
+}
+";
+    compare_since(21, source, &["-Xlint:deprecation"]);
+}
+
+#[test]
 fn deprecated_packages_only_report_the_annotations_before() {
     let annotations = [
         "@Deprecated @p.D",

@@ -1,0 +1,8 @@
+true
+----------
+1. WARNING in B.java (at line 3)
+	new A().old();
+	        ^^^
+The method old() from the type A is deprecated
+----------
+1 problem (1 warning)
