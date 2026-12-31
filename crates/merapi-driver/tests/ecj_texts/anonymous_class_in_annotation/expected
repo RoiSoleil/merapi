@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in A.java (at line 4)
+	@Ann(value = new String() {})
+	                 ^^^^^^
+An anonymous class cannot subclass the final class String
+----------
+1 problem (1 error)

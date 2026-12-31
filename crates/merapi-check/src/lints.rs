@@ -952,6 +952,14 @@ impl Attr<'_, '_> {
         {
             return;
         }
+        if self.syms().ecj
+            && info
+                .superclass_id()
+                .and_then(|c| self.model().complete(c).ok())
+                .is_some_and(|i| i.flags.contains(Flags::FINAL))
+        {
+            return;
+        }
         let kind = if info.is_interface() {
             SerialKind::Interface
         } else if info.flags.contains(Flags::ENUM) {

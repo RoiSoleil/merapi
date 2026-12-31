@@ -1714,6 +1714,18 @@ impl<'a> Attr<'a, '_> {
         self.error(messages::CANT_INHERIT_FINAL, at, &[shown, String::new()]);
     }
 
+    fn ecj_anonymous_body_fields(&mut self, body: &ast::ClassBody) {
+        for member in body.members() {
+            if let ast::Member::FieldDecl(f) = member
+                && let Some(ty) = f.ty()
+            {
+                let mut diags = Vec::new();
+                let _ = self.scope.resolve_type(&ty, &mut diags);
+                self.diags.extend(diags);
+            }
+        }
+    }
+
     fn anonymous_new_inner(
         &mut self,
         n: &ast::NewExpr,
@@ -1728,6 +1740,31 @@ impl<'a> Attr<'a, '_> {
             .sources
             .class_at(self.cx.scope.file_index, body.syntax())
         else {
+            if self.syms().ecj
+                && let Some(ct) = n.ty()
+            {
+                let mut diags = Vec::new();
+                let (created, _) = self.scope.resolve_generic_class(&ct, &mut diags);
+                self.diags.extend(diags);
+                if let Some(sup) = created.class_id()
+                    && self
+                        .model()
+                        .complete(sup)
+                        .is_ok_and(|i| !i.is_interface() && i.flags.contains(Flags::FINAL))
+                {
+                    let shown = crate::unused::Short(self.model()).short_type(&created);
+                    let at = crate::sealed::type_ref_span(
+                        self.cx.file,
+                        &ast::Type::ClassType(ct.clone()),
+                    );
+                    self.error(
+                        messages::ANONYMOUS_CLASS_CANNOT_SUBCLASS_FINAL_TYPE,
+                        at,
+                        &[shown],
+                    );
+                }
+                self.ecj_anonymous_body_fields(body);
+            }
             return Expr::error(pos);
         };
         let Some(ct) = n.ty() else {
@@ -2046,6 +2083,7 @@ impl<'a> Attr<'a, '_> {
                     crate::sealed::type_ref_span(self.cx.file, &ast::Type::ClassType(ct.clone())),
                     &[shown],
                 );
+                self.ecj_anonymous_body_fields(body);
                 return Expr::error(pos);
             }
             let site_ty = self.diamond_site(sup, qualifier.as_ref(), &ct);
@@ -2195,6 +2233,7 @@ impl<'a> Attr<'a, '_> {
                     crate::sealed::type_ref_span(self.cx.file, &ast::Type::ClassType(ct.clone())),
                     &[shown],
                 );
+                self.ecj_anonymous_body_fields(body);
                 return Expr::error(pos);
             }
             let ctx = crate::infer::CallContext {
