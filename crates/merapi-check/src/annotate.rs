@@ -332,6 +332,22 @@ thread_local! {
     static LATE: std::cell::RefCell<Vec<Diagnostic>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+fn annotation_has_value(a: &ast::Annotation) -> bool {
+    for child in a.syntax().green().children() {
+        if let Some(node) = child.as_node()
+            && node.kind().0 == ANNOTATION_ARGS as u16
+        {
+            for value in node.children() {
+                if value.as_node().is_some() {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+    false
+}
+
 impl Attr<'_, '_> {
     pub(crate) fn var_rules(&self) -> u32 {
         match self.syms().ecj {
@@ -701,21 +717,44 @@ impl Attr<'_, '_> {
             return None;
         }
         let parent = a.syntax().parent()?;
-        let bound_param = || {
-            a.syntax()
-                .ancestors()
-                .skip(1)
-                .find_map(ast::TypeParameter::cast)
-                .and_then(|tp| tp.syntax().parent()?.parent())
-        };
         let decl = if parent.kind() == MODIFIERS {
             parent.parent()?
-        } else if ast::TypeParameter::cast(parent.clone()).is_some() {
+        } else if parent.kind() == TYPE_PARAMETER {
             parent.parent()?.parent()?
         } else {
-            bound_param().unwrap_or(parent)
+            let mut node = parent;
+            loop {
+                let kind = node.kind();
+                if kind == TYPE_PARAMETER {
+                    break node.parent()?.parent()?;
+                }
+                if matches!(
+                    kind,
+                    CLASS_TYPE
+                        | ARRAY_TYPE
+                        | WILDCARD_TYPE
+                        | INTERSECTION_TYPE
+                        | UNION_TYPE
+                        | PRIMITIVE_TYPE
+                        | VOID_TYPE
+                        | TYPE_ARGUMENTS
+                        | TYPE_BOUND
+                        | DIMS
+                        | ANNOTATION
+                        | ANNOTATION_ARGS
+                        | ANNOTATION_PAIR
+                        | ELEMENT_VALUE_ARRAY
+                ) || ast::Expr::can_cast(kind)
+                {
+                    node = node.parent()?;
+                } else {
+                    return None;
+                }
+            }
         };
-        ast::TypeDecl::cast(decl.clone())?;
+        if !ast::TypeDecl::can_cast(decl.kind()) {
+            return None;
+        }
         let sources = self.cx.sources;
         let index = sources.class_at(self.cx.scope.file_index, &decl)?;
         Some(
@@ -889,8 +928,7 @@ impl Attr<'_, '_> {
             .unwrap_or_default();
         let elided = args.len() == 1 && args[0].kind() != ANNOTATION_PAIR;
         let mut values = Vec::new();
-        let mut assigned: Vec<(Symbol, SyntaxNode, merapi_span::Span)> = Vec::new();
-        let mut assigned_methods: Vec<Symbol> = Vec::new();
+        let mut assigned: Vec<(Symbol, SyntaxNode, merapi_span::Span, Symbol)> = Vec::new();
         let mut ok = true;
         for arg in &args {
             let (name, name_pos, value) = if elided {
@@ -946,11 +984,6 @@ impl Attr<'_, '_> {
                 }
                 continue;
             };
-            if !self.syms().ecj
-                && let Some(descriptor) = descriptor
-            {
-                assigned_methods.push(descriptor);
-            }
             if self.syms().ecj {
                 self.ecj_deprecated_element(ty, name, deprecated, name_pos);
             } else if self.cx.sources.options.javac >= 21
@@ -965,7 +998,7 @@ impl Attr<'_, '_> {
                 );
             }
             if self.syms().ecj {
-                for (_, _, at) in assigned.iter().filter(|(n, _, _)| *n == name) {
+                for (_, _, at, _) in assigned.iter().filter(|(n, _, _, _)| *n == name) {
                     let shown = self.display(&Type::class(ty));
                     self.validation_error(
                         messages::DUPLICATE_ANNOTATION_MEMBER_VALUE,
@@ -979,7 +1012,7 @@ impl Attr<'_, '_> {
                     );
                     ok = false;
                 }
-            } else if assigned.iter().any(|(n, _, _)| *n == name) {
+            } else if assigned.iter().any(|(n, _, _, _)| *n == name) {
                 let shown = self.display(&Type::class(ty));
                 self.validation_error(
                     messages::DUPLICATE_ANNOTATION_MEMBER_VALUE,
@@ -988,7 +1021,7 @@ impl Attr<'_, '_> {
                 );
                 ok = false;
             }
-            assigned.push((name, value.clone(), name_at));
+            assigned.push((name, value.clone(), name_at, descriptor));
             let mark = self.diags.len();
             let found = self.element_value(&element_ty, &value);
             if self.syms().ecj && self.diags.len() > mark {
@@ -1012,9 +1045,9 @@ impl Attr<'_, '_> {
                             && !m.is_static_init()
                             && if self.syms().ecj {
                                 m.params.is_empty()
-                                    && !assigned.iter().any(|(n, _, _)| *n == m.name)
+                                    && !assigned.iter().any(|(n, _, _, _)| *n == m.name)
                             } else {
-                                !assigned_methods.contains(&m.descriptor)
+                                !assigned.iter().any(|(_, _, _, d)| *d == m.descriptor)
                             }
                     })
                     .map(|m| m.name.as_str().to_string())
@@ -1049,7 +1082,7 @@ impl Attr<'_, '_> {
             }
         }
         if self.model().class_name(ty).as_str() == "java/lang/annotation/Target"
-            && let Some((_, value, _)) = assigned.first()
+            && let Some((_, value, _, _)) = assigned.first()
             && value.kind() == ELEMENT_VALUE_ARRAY
         {
             let mut seen: Vec<String> = Vec::new();
@@ -1083,10 +1116,10 @@ impl Attr<'_, '_> {
 
     fn ecj_warning_tokens(
         &mut self,
-        assigned: &[(Symbol, SyntaxNode, merapi_span::Span)],
+        assigned: &[(Symbol, SyntaxNode, merapi_span::Span, Symbol)],
         values: &[(Symbol, AValue)],
     ) {
-        let (Some((_, node, _)), Some((_, value))) = (assigned.first(), values.first()) else {
+        let (Some((_, node, _, _)), Some((_, value))) = (assigned.first(), values.first()) else {
             return;
         };
         let array = node.kind() == ELEMENT_VALUE_ARRAY;
@@ -1130,7 +1163,7 @@ impl Attr<'_, '_> {
         ty: ClassId,
         name: Symbol,
         at: merapi_span::Span,
-    ) -> Option<(Type, Flags, Option<Symbol>)> {
+    ) -> Option<(Type, Flags, Symbol)> {
         let model = self.model();
         if let Ok(info) = model.complete(ty)
             && let Some(m) = info
@@ -1148,7 +1181,7 @@ impl Attr<'_, '_> {
                     })?
                 })
         {
-            return Some((m.ret.clone(), m.flags, Some(m.descriptor)));
+            return Some((m.ret.clone(), m.flags, m.descriptor));
         }
         let inherited = self
             .model()
@@ -1978,7 +2011,10 @@ impl Attr<'_, '_> {
         for a in list {
             let pos = start(a.syntax());
             let saved_no_var_location = self.no_var_location;
-            if !self.syms().ecj && self.header_annotation_outer(&a) == Some(None) {
+            if !self.syms().ecj
+                && annotation_has_value(&a)
+                && self.header_annotation_outer(&a) == Some(None)
+            {
                 self.no_var_location = true;
             }
             let compound = self.compound(&a, None);
@@ -3310,7 +3346,10 @@ impl Attr<'_, '_> {
         let mut occurrences = Vec::new();
         for a in list {
             let saved_no_var_location = self.no_var_location;
-            if !self.syms().ecj && self.header_annotation_outer(&a) == Some(None) {
+            if !self.syms().ecj
+                && annotation_has_value(&a)
+                && self.header_annotation_outer(&a) == Some(None)
+            {
                 self.no_var_location = true;
             }
             let checked = self.type_use_checked(&a, type_param);
