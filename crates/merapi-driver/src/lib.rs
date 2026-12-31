@@ -476,6 +476,7 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
         raw_diagnostics(&options.flags),
     );
     let mut emitter = Emitter::new(mode, format);
+    configure_hidden(&options, &mut emitter);
     if let Some(listener) = COLLECTING.with(|c| c.get()) {
         emitter.collect(listener);
     }
@@ -542,6 +543,60 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
         COLLECTED.with(|c| *c.borrow_mut() = emitter.take_collected());
     }
     (code, mode)
+}
+
+fn configure_hidden(options: &Options, emitter: &mut Emitter) {
+    if options.mode == Mode::Ecj {
+        return;
+    }
+    let mut layout: Option<String> = None;
+    let mut formatter: Option<String> = None;
+    let mut args = options.flags.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--diags" {
+            let Some(value) = args.next() else {
+                continue;
+            };
+            for item in value.split(';') {
+                if let Some((key, value)) = item.trim().split_once('=') {
+                    match key.trim() {
+                        "layout" => layout = Some(value.to_string()),
+                        "formatterOptions" => formatter = Some(value.to_string()),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    if let Some(value) = formatter {
+        for item in value.split(',') {
+            match item {
+                "-simpleNames" => emitter.set_simple_names(false),
+                "simpleNames" => emitter.set_simple_names(true),
+                _ => {}
+            }
+        }
+    }
+    if let Some(value) = layout {
+        let (pos, nopos, class) = if value == "OLD" {
+            ("%f:%l:%_%t%L%m", "%p%L%m", "%f:%_%t%L%m")
+        } else {
+            let parts: Vec<&str> = value.split('|').collect();
+            let default_pos = "%f:%l:%_%p%L%m";
+            let default_nopos = "%p%L%m";
+            let default_class = "%f:%_%p%L%m";
+            (
+                parts.first().copied().unwrap_or(default_pos),
+                parts.get(1).copied().unwrap_or(default_nopos),
+                parts.get(2).copied().unwrap_or(default_class),
+            )
+        };
+        emitter.set_layout(merapi_diag::Layout {
+            pos: pos.to_string(),
+            nopos: nopos.to_string(),
+            class: class.to_string(),
+        });
+    }
 }
 
 fn print_information(action: &Action, mode: Mode, out: &mut dyn Write) {

@@ -107,12 +107,21 @@ fn collected(diagnostic: &Diagnostic, message: &str, sources: &SourceMap) -> Col
     out
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Layout {
+    pub pos: String,
+    pub nopos: String,
+    pub class: String,
+}
+
 #[derive(Clone)]
 pub struct Emitter {
     collected: Option<Vec<Collected>>,
     listener: bool,
     mode: Mode,
     format: Format,
+    layout: Option<Layout>,
+    simple_names: bool,
     errors: usize,
     warnings: usize,
     infos: usize,
@@ -129,6 +138,8 @@ impl Emitter {
             listener: false,
             mode,
             format,
+            layout: None,
+            simple_names: true,
             errors: 0,
             warnings: 0,
             infos: 0,
@@ -195,10 +206,18 @@ impl Emitter {
             Some((message, tail)) => (message.clone(), &tail[..]),
             None => (message, tail),
         };
-        match crate::names::render(&message, &args, tail, Some(names)) {
+        match crate::names::render_with(&message, &args, tail, Some(names), self.simple_names) {
             Some(rendered) => rendered,
             None => message + tail,
         }
+    }
+
+    pub fn set_layout(&mut self, layout: Layout) {
+        self.layout = Some(layout);
+    }
+
+    pub fn set_simple_names(&mut self, simple: bool) {
+        self.simple_names = simple;
     }
 
     pub fn collect(&mut self, listener: bool) {
@@ -296,6 +315,12 @@ impl Emitter {
         let message = self.render_names(message, diagnostic, tail);
         match self.format {
             Format::Human { color } => render::human::render(diagnostic, &message, sources, color),
+            Format::Javac if self.layout.is_some() => render::javac::render_layout(
+                diagnostic,
+                &message,
+                sources,
+                self.layout.as_ref().unwrap(),
+            ),
             Format::Javac | Format::Raw => render::javac::render(diagnostic, &message, sources),
             Format::Ecj => {
                 let unit = diagnostic.primary.as_ref().map(|label| label.span.file);

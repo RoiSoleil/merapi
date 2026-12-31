@@ -902,6 +902,10 @@ errors/deprecation-for-removal
 errors/deref-array
 errors/diagnostic-class-name-clash
 errors/diagnostic-positions
+errors/diags-layout
+errors/diags-layout-end
+errors/diags-layout-old
+errors/diags-layout-utf16
 errors/diamond-anonymous
 errors/diamond-anonymous-inaccessible-argument
 errors/diamond-anonymous-variants

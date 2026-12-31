@@ -1,6 +1,14 @@
 use merapi_diag::{Diagnostic, Emitter, Format, MessageKey, Mode};
 use merapi_span::{SourceMap, Span, TextRange, TextSize};
 
+const SIMPLE: MessageKey = MessageKey {
+    code: "E0001",
+    merapi: "bad",
+    javac: "bad",
+    ecj: "bad",
+    raw: "",
+};
+
 const CANNOT_FIND_METHOD: MessageKey = MessageKey {
     code: "E0100",
     merapi: "cannot find method `{0}` in class `{1}`",
@@ -129,5 +137,45 @@ fn ecj_counts_notes_as_infos() {
     assert_eq!(
         emitter.summary(),
         "2 problems (1 error, 0 warnings, 1 info)\n"
+    );
+}
+
+#[test]
+fn javac_layout_offsets_are_utf16() {
+    let sources = SourceMap::new();
+    let text = "String \u{e9} = 1;\n";
+    let file = sources.add("A.java", text);
+    let start = TextSize::from(text.find('1').unwrap() as u32);
+    let end = start + TextSize::from(1);
+    let diagnostic = Diagnostic::error(SIMPLE).at(Span::new(file, TextRange::new(start, end)));
+    let mut emitter = Emitter::new(Mode::Javac, Format::Javac);
+    emitter.set_layout(merapi_diag::Layout {
+        pos: "%o:%s:%e:%l:%c:%_%p%m".to_string(),
+        nopos: "%p%m".to_string(),
+        class: "%b:%_%p%L%m".to_string(),
+    });
+    assert_eq!(
+        emitter.emit(&diagnostic, &sources),
+        format!(
+            "11:11:12:1:12: error: bad\nString \u{e9} = 1;\n{}^\n",
+            " ".repeat(11)
+        )
+    );
+}
+
+#[test]
+fn javac_layout_uses_class_format_for_class_source() {
+    let sources = SourceMap::new();
+    let file = sources.add("lib/Foo.class", "");
+    let diagnostic = Diagnostic::warning(merapi_diag::messages::NO_SOURCE_FILES).in_file(file);
+    let mut emitter = Emitter::new(Mode::Javac, Format::Javac);
+    emitter.set_layout(merapi_diag::Layout {
+        pos: "%p%m".to_string(),
+        nopos: "%p%m".to_string(),
+        class: "%b:%_%p%L%m".to_string(),
+    });
+    assert_eq!(
+        emitter.emit(&diagnostic, &sources),
+        "Foo.class: warning: no source files\n"
     );
 }

@@ -279,6 +279,7 @@ struct Clauses<'r> {
     usages: Vec<(String, String)>,
     vars: Vec<VarEntry>,
     intersections: Vec<(String, Vec<Vec<Node>>)>,
+    simple: bool,
 }
 
 impl Clauses<'_> {
@@ -368,12 +369,16 @@ impl Clauses<'_> {
                     simple,
                     shown: true,
                 } => {
-                    let k = key(simple);
-                    let clash = self
-                        .usages
-                        .iter()
-                        .any(|(uk, uq)| uk == k && uq != qualified);
-                    out.push_str(if clash { qualified } else { simple });
+                    if !self.simple {
+                        out.push_str(qualified);
+                    } else {
+                        let k = key(simple);
+                        let clash = self
+                            .usages
+                            .iter()
+                            .any(|(uk, uq)| uk == k && uq != qualified);
+                        out.push_str(if clash { qualified } else { simple });
+                    }
                 }
                 Node::Class { .. } | Node::Hidden(_) => {}
                 Node::Seq(nodes) => self.render(nodes, out),
@@ -555,6 +560,16 @@ pub fn render(
     tail: &str,
     resolve: Option<&dyn Resolve>,
 ) -> Option<String> {
+    render_with(message, args, tail, resolve, true)
+}
+
+pub fn render_with(
+    message: &str,
+    args: &[&str],
+    tail: &str,
+    resolve: Option<&dyn Resolve>,
+    simple: bool,
+) -> Option<String> {
     if !message.contains(OPEN) && !tail.contains(OPEN) && !args.iter().any(|a| a.contains(OPEN)) {
         return None;
     }
@@ -565,6 +580,7 @@ pub fn render(
         usages: Vec::new(),
         vars: Vec::new(),
         intersections: Vec::new(),
+        simple,
     };
     for arg in args.iter().filter(|a| a.contains(OPEN)) {
         clauses.discover(&parse(arg, resolve));
