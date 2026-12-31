@@ -242,6 +242,67 @@ fn fmt_err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+fn raw_flags_string(flags: u16) -> String {
+    const NAMES: [&str; 16] = [
+        "public",
+        "private",
+        "protected",
+        "static",
+        "final",
+        "synchronized",
+        "volatile",
+        "transient",
+        "native",
+        "interface",
+        "abstract",
+        "strictfp",
+        "synthetic",
+        "annotation",
+        "enum",
+        "mandated",
+    ];
+    let mut out = String::new();
+    for (bit, name) in NAMES.iter().enumerate() {
+        if flags & (1 << bit) != 0 {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(name);
+        }
+    }
+    out
+}
+
+fn method_symbol_text(
+    name: &str,
+    owner: &str,
+    params: &[Type],
+    varargs: bool,
+    model: &Model,
+) -> String {
+    let mut out = if name == "<init>" {
+        let simple = owner.rsplit('/').next().unwrap_or(owner);
+        simple.rsplit('$').next().unwrap_or(simple).to_string()
+    } else {
+        name.to_string()
+    };
+    out.push('(');
+    for (i, ty) in params.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        match ty {
+            Type::Array(component) if varargs && i + 1 == params.len() => {
+                out.push_str(&component.display(model));
+                out.push_str("...");
+            }
+            _ => out.push_str(&ty.display(model)),
+        }
+    }
+    out.push(')');
+    out
+}
+
 fn descriptor_error(at: usize) -> String {
     fmt_err(merapi_classfile::Error::new(
         merapi_classfile::ErrorKind::BadDescriptor,
@@ -1445,6 +1506,25 @@ fn read_class_inner(
                 constant_value = Some(value);
             }
         }
+        let field_bits = f.access_flags;
+        if !ecj
+            && ((field_bits & 0x0007).count_ones() > 1 || (field_bits & 0x0050).count_ones() > 1)
+        {
+            let flags = raw_flags_string(field_bits);
+            let text = format!(
+                "class file contains illegal flag combination {flags} for field {}",
+                fname.as_str()
+            );
+            *detail = Some(BadClassDetail {
+                text: text.clone(),
+                raw: format!(
+                    "(compiler.misc.illegal.flag.combo: {flags}, field, {})",
+                    fname.as_str()
+                ),
+                where_clause: String::new(),
+            });
+            return Err(text);
+        }
         fields.push(FieldInfo {
             name: fname,
             descriptor: fdesc,
@@ -1715,6 +1795,36 @@ fn read_class_inner(
                 identity_mask |= 1 << k;
                 mflags |= Flags::REQUIRES_IDENTITY;
             }
+        }
+        let method_bits = m.access_flags;
+        if !ecj && (method_bits & 0x0007).count_ones() > 1 {
+            let flags = raw_flags_string(method_bits);
+            let shown = method_symbol_text(
+                mname.as_str(),
+                name.as_str(),
+                &params,
+                mflags.contains(Flags::VARARGS),
+                model,
+            );
+            let text =
+                format!("class file contains illegal flag combination {flags} for method {shown}");
+            *detail = Some(BadClassDetail {
+                text: text.clone(),
+                raw: format!("(compiler.misc.illegal.flag.combo: {flags}, method, {shown})"),
+                where_clause: String::new(),
+            });
+            return Err(text);
+        }
+        if !ecj && mflags.contains(Flags::VARARGS) && !matches!(params.last(), Some(Type::Array(_)))
+        {
+            let shown = method_symbol_text(mname.as_str(), name.as_str(), &params, false, model);
+            let text = format!("class file contains malformed variable arity method: {shown}");
+            *detail = Some(BadClassDetail {
+                text: text.clone(),
+                raw: format!("(compiler.misc.malformed.vararg.method: {shown})"),
+                where_clause: String::new(),
+            });
+            return Err(text);
         }
         if collect_types {
             method_type_annos.push(method_annos.into_boxed_slice());
