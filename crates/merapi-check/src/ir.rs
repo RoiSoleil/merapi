@@ -715,7 +715,7 @@ pub enum StmtKind {
     },
     Assert {
         cond: Expr,
-        detail: Option<Expr>,
+        detail: Option<Box<Expr>>,
         error_ctor: MemberRef,
     },
     LocalClass {

@@ -142,7 +142,7 @@ fn ecj_stmt_null(s: &Stmt) -> bool {
             ecj_expr_null(lock) || body.stmts.iter().any(ecj_stmt_null)
         }
         StmtKind::Assert { cond, detail, .. } => {
-            ecj_expr_null(cond) || detail.as_ref().is_some_and(ecj_expr_null)
+            ecj_expr_null(cond) || detail.as_deref().is_some_and(ecj_expr_null)
         }
         StmtKind::Break(_)
         | StmtKind::Continue(_)

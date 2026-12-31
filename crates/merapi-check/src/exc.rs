@@ -736,7 +736,7 @@ fn stmt_assigns(s: &Stmt, l: LocalId) -> bool {
                     .is_some_and(|f| assigned_in(&f.stmts, l))
         }
         StmtKind::Synchronized { lock, body, .. } => e(lock) || assigned_in(&body.stmts, l),
-        StmtKind::Assert { cond, detail, .. } => e(cond) || detail.as_ref().is_some_and(e),
+        StmtKind::Assert { cond, detail, .. } => e(cond) || detail.as_deref().is_some_and(e),
         StmtKind::Return(v) => v.as_ref().is_some_and(e),
         StmtKind::Break(_)
         | StmtKind::Continue(_)

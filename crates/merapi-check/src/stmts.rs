@@ -755,7 +755,7 @@ impl Attr<'_, '_> {
         };
         StmtKind::Assert {
             cond,
-            detail,
+            detail: detail.map(Box::new),
             error_ctor,
         }
     }

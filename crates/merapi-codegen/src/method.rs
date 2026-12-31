@@ -2229,7 +2229,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 cond,
                 detail,
                 error_ctor,
-            } => self.gen_assert(cond, detail.as_ref(), error_ctor, s.pos),
+            } => self.gen_assert(cond, detail.as_deref(), error_ctor, s.pos),
         }
     }
 
