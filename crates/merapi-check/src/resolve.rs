@@ -1648,6 +1648,11 @@ impl Attr<'_, '_> {
                 .model()
                 .complete(f.class)
                 .is_ok_and(|c| c.flags.contains(Flags::ENUM));
+        let ref_at = if self.cx.sources.options.ecj.active {
+            Span::new(self.cx.file, tok.text_range())
+        } else {
+            at
+        };
         if let Some(var) = self.init_field
             && f.class == self.cx.class
             && is_static == self.is_static
@@ -1655,9 +1660,9 @@ impl Attr<'_, '_> {
             && !assign_lhs(tok)
         {
             if var == Some(f.index) {
-                self.error(messages::ILLEGAL_SELF_REF, at, &[]);
+                self.error(messages::ILLEGAL_SELF_REF, ref_at, &[]);
             } else if self.cx.field_pos(f.index as usize).is_some_and(|p| p > pos) {
-                self.error(messages::ILLEGAL_FORWARD_REF, at, &[]);
+                self.error(messages::ILLEGAL_FORWARD_REF, ref_at, &[]);
             }
         }
         if enum_static
