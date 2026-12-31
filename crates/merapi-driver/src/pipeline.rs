@@ -2369,16 +2369,7 @@ fn attempt(
             let _read = sources_db.local_enter_unit(&model, i);
             let _ = sources_db.supers(&model, i);
         }
-        let attribute_one = |i: usize| {
-            if skipped[i] {
-                return None;
-            }
-            if let Some(only) = &discovery {
-                let file = sources_db.files[sources_db.classes()[i].file].file;
-                if !only.contains(&file) {
-                    return None;
-                }
-            }
+        let attribute_one = |&i: &usize| {
             let read = merapi_model::ReadUnit::enter(
                 &model,
                 sources_db.read_unit(i),
@@ -2388,35 +2379,23 @@ fn attempt(
             drop(read);
             a.map(|a| (i, a))
         };
-        let mut order: Vec<usize> = (0..count).collect();
-        order.sort_by_key(|&i| {
-            let class = &sources_db.classes()[i];
-            std::cmp::Reverse(if class.kind == merapi_check::NestKind::Top {
-                u32::from(class.node.range.len())
-            } else {
-                0
+        let top_levels: Vec<_> = (0..count)
+            .filter(|&i| {
+                let class = &sources_db.classes()[i];
+                !skipped[i]
+                    && class.kind == merapi_check::NestKind::Top
+                    && class.supported
+                    && discovery
+                        .as_ref()
+                        .is_none_or(|only| only.contains(&sources_db.files[class.file].file))
             })
-        });
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let slots: Vec<std::sync::OnceLock<Option<(usize, merapi_check::Attributed)>>> =
-            (0..count).map(|_| std::sync::OnceLock::new()).collect();
-        rayon::scope(|scope| {
-            for _ in 0..rayon::current_num_threads().min(count) {
-                scope.spawn(|_| {
-                    loop {
-                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&i) = order.get(k) else {
-                            break;
-                        };
-                        let _ = slots[i].set(attribute_one(i));
-                    }
-                });
-            }
-        });
-        let attributed: Vec<_> = slots
-            .into_iter()
-            .map(|slot| slot.into_inner().flatten())
             .collect();
+        let attributed = largest_first(
+            &top_levels,
+            |&i| u32::from(sources_db.classes()[i].node.range.len()) as usize,
+            attribute_one,
+        );
+        drop(top_levels);
         reporter.times.mark("attribute");
         ensure_constants!(sources_db);
         if !null_annotations.is_empty() {
@@ -2729,7 +2708,6 @@ fn attempt(
             late_bad_sources.push((name, shown, d));
         }
         let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
-        let mut todo = Vec::new();
         let mut attributed: Vec<_> = attributed.into_iter().flatten().collect();
         if options.ecj.is_some() {
             attributed
@@ -3085,6 +3063,7 @@ fn attempt(
                 env,
             ));
         }
+        drop(null_env);
         if ecj_flow.is_some_and(|o| o.empty_statement) {
             reporter.emit(&merapi_check::ecjflow::compilation_unit_empty_statements(
                 &sources_db,
@@ -3570,8 +3549,14 @@ fn attempt(
                 attributed_files.insert(sources_db.files[sources_db.classes()[i].file].file);
             }
         }
+        drop(results);
+        drop(schedule);
+        drop(lowered);
         generated_units.sort_by_key(|(position, _)| *position);
-        todo.extend(generated_units.into_iter().flat_map(|(_, units)| units));
+        let mut todo = Vec::with_capacity(generated_units.iter().map(|(_, u)| u.len()).sum());
+        for (_, units) in generated_units {
+            todo.extend(units);
+        }
         if let Some((_, tainted)) = use_index.as_ref().filter(|_| deferred_errors) {
             merapi_check::dead_code::remove_dead_code(&mut todo, &|file, pos| {
                 tainted.unreachable(file, pos)
@@ -3610,6 +3595,7 @@ fn attempt(
                 }
             }
         }
+        drop(use_index);
         for (name, shown, d) in late_bad_sources {
             if options.ecj.is_some() {
                 let qualified = name.as_str().replace('/', ".");
@@ -3786,7 +3772,10 @@ fn attempt(
             jdk,
             options.ecj.is_some(),
         );
-        let mut todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
+        let mut todo = Vec::with_capacity(nests.iter().map(Vec::len).sum());
+        for units in nests {
+            todo.extend(units);
+        }
         if options.ecj.is_none() {
             let conflicts = merapi_check::lower::synthetic_conflicts(&types, &todo);
             if !conflicts.is_empty() {
