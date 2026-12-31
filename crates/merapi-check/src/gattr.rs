@@ -22,6 +22,40 @@ impl Attr<'_, '_> {
         self.warn_where(category, key, at, args, "");
     }
 
+    pub(crate) fn feature_check(&mut self, feature: crate::features::Feature, at: Span) -> bool {
+        let options = &self.cx.sources.options;
+        if options.ecj.active {
+            return false;
+        }
+        let lang = crate::features::Lang::new(
+            options.source,
+            options.javac,
+            options.preview,
+            options.force_preview,
+        );
+        if let Some(d) = lang.check(feature, at) {
+            if d.severity == merapi_diag::Severity::Error {
+                self.diags.push(d);
+            } else {
+                self.warn("preview", d.key, at, &d.args);
+                self.cx.uses_preview.set(true);
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn allows_pattern_switch(&self) -> bool {
+        let options = &self.cx.sources.options;
+        crate::features::Lang::new(
+            options.source,
+            options.javac,
+            options.preview,
+            options.force_preview,
+        )
+        .allows_pattern_switch()
+    }
+
     pub(crate) fn warn_unchecked_result(&mut self, node: &SyntaxNode, found: &Type, req: &Type) {
         self.warn_unchecked_assign(self.span_of(node), found, req);
         let parens = node.ancestors().skip(1);

@@ -709,18 +709,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             let feature = crate::features::Feature::PatternSwitch;
             let level = self.cx.sources.options.source;
             let void_selector = self.syms().ecj && matches!(selector.ty, Type::Void);
-            if self.syms().ecj && !feature.allowed_in(level) {
-                if !void_selector {
+            if self.syms().ecj {
+                if !feature.allowed_in(level) && !void_selector {
                     if let Some(at) = sel_node.map(|n| self.span_of(n)) {
                         let shown = self.display(&selector.ty);
                         self.error(messages::SELECTOR_TYPE_NOT_ALLOWED, at, &[shown]);
                     }
                     return SelKind::Error;
                 }
-            } else if !feature.allowed_in(level)
-                && let Some(at) = sel_at
-            {
-                self.diags.push(feature.diagnostic(level, at));
+            } else if let Some(at) = sel_at {
+                self.feature_check(feature, at);
             }
         }
         if has_pattern_labels {
@@ -954,18 +952,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                             if is_null_literal(&e) {
                                 let feature = crate::features::Feature::CaseNull;
                                 let level = self.cx.sources.options.source;
-                                if !feature.allowed_in(level) {
-                                    let at = self.span_of(e.syntax());
-                                    self.diags.push(match self.syms().ecj {
-                                        true => merapi_diag::Diagnostic::error(
-                                            messages::JAVA_FEATURE_NOT_SUPPORTED,
-                                        )
-                                        .arg("Pattern Matching in Switch")
-                                        .arg("21")
-                                        .arg(level.to_string())
-                                        .at(at),
-                                        false => feature.diagnostic(level, at),
-                                    });
+                                let at = self.span_of(e.syntax());
+                                if self.syms().ecj {
+                                    if !feature.allowed_in(level) {
+                                        self.diags.push(
+                                            merapi_diag::Diagnostic::error(
+                                                messages::JAVA_FEATURE_NOT_SUPPORTED,
+                                            )
+                                            .arg("Pattern Matching in Switch")
+                                            .arg("21")
+                                            .arg(level.to_string())
+                                            .at(at),
+                                        );
+                                    }
+                                } else {
+                                    self.feature_check(feature, at);
                                 }
                                 if has_null {
                                     self.error(messages::DUPLICATE_CASE_LABEL, lat, &[]);
@@ -1703,9 +1704,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         seen: &mut Vec<(ClassId, Symbol)>,
         label_at: Span,
     ) -> Option<Symbol> {
-        if !matches!(e, ast::Expr::NameExpr(_))
-            && !crate::features::Feature::PatternSwitch.allowed_in(self.cx.sources.options.source)
-        {
+        if !matches!(e, ast::Expr::NameExpr(_)) && !self.allows_pattern_switch() {
             let at = self.span_of(e.syntax());
             self.error(messages::ENUM_LABEL_MUST_BE_UNQUALIFIED_ENUM, at, &[]);
             return None;
@@ -1734,7 +1733,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             if self.ecj_unknown_enum_label(e, enum_class) {
                 return None;
             }
-            if !crate::features::Feature::PatternSwitch.allowed_in(self.cx.sources.options.source) {
+            if !self.allows_pattern_switch() {
                 let at = self.span_of(e.syntax());
                 self.error(messages::ENUM_LABEL_MUST_BE_UNQUALIFIED_ENUM, at, &[]);
                 return None;

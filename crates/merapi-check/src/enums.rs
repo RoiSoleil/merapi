@@ -701,9 +701,7 @@ impl Attr<'_, '_> {
         case_node: &merapi_syntax::SyntaxNode,
         switch_pos: TextSize,
     ) -> Option<Const> {
-        if !matches!(e, ast::Expr::NameExpr(_))
-            && !crate::features::Feature::PatternSwitch.allowed_in(self.cx.sources.options.source)
-        {
+        if !matches!(e, ast::Expr::NameExpr(_)) && !self.allows_pattern_switch() {
             let at = self.span_of(e.syntax());
             self.error(messages::ENUM_LABEL_MUST_BE_UNQUALIFIED_ENUM, at, &[]);
             return None;
@@ -735,7 +733,7 @@ impl Attr<'_, '_> {
             if self.ecj_unknown_enum_label(e, enum_class) {
                 return None;
             }
-            if !crate::features::Feature::PatternSwitch.allowed_in(self.cx.sources.options.source) {
+            if !self.allows_pattern_switch() {
                 let at = self.span_of(e.syntax());
                 self.error(messages::ENUM_LABEL_MUST_BE_UNQUALIFIED_ENUM, at, &[]);
                 return None;

@@ -11971,6 +11971,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let feature = crate::features::Feature::FlexibleConstructors;
         let level = options.source;
         let flexible = feature.allowed_in(level);
+        let force_preview = options.force_preview;
         let javac = options.javac;
         if options.ecj.active {
             self.check_early_assign_ecj(field, l, flexible);
@@ -11983,6 +11984,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .filter(|r| matches!(r, ast::Expr::ThisExpr(_))),
             _ => None,
         };
+        if force_preview && flexible {
+            let at = match &this_receiver {
+                Some(r) => self.this_at(r.syntax()),
+                None => at,
+            };
+            self.feature_check(feature, at);
+        }
         if !flexible && javac < 22 {
             if in_ctor_call_args(l.syntax()) {
                 match this_receiver {

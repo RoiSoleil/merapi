@@ -5346,14 +5346,22 @@ pub fn attribute_with<'a>(
         init_return: None,
     };
     if sources.options.javac >= 22 {
+        let options = &sources.options;
+        let flexible = (!options.ecj.active).then(|| {
+            crate::features::Lang::new(
+                options.source,
+                options.javac,
+                options.preview,
+                options.force_preview,
+            )
+        });
+        let flexible = flexible
+            .filter(|lang| lang.needs_check(crate::features::Feature::FlexibleConstructors));
         diagnostics.extend(crate::check::super_init_calls(
             cx.file,
             &class_node,
             crate::check::implicit_super_last(sources, info.flags),
-            (!sources.options.ecj.active
-                && !crate::features::Feature::FlexibleConstructors
-                    .allowed_in(sources.options.source))
-            .then_some(sources.options.source),
+            flexible,
         ));
     }
     diagnostics.extend(match sources.options.ecj.active {

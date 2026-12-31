@@ -4378,7 +4378,7 @@ pub fn super_init_calls(
     file: merapi_span::FileId,
     class_node: &SyntaxNode,
     value: bool,
-    flexible_source: Option<u32>,
+    flexible: Option<crate::features::Lang>,
 ) -> Vec<Diagnostic> {
     let body = if matches!(class_node.kind(), CLASS_BODY | ENUM_BODY) {
         Some(class_node.clone())
@@ -4391,7 +4391,7 @@ pub fn super_init_calls(
         file,
         out: Vec::new(),
         value,
-        flexible_source,
+        flexible,
         constructor: false,
         first_statement: false,
         body: None,
@@ -4417,7 +4417,7 @@ struct SuperThisChecker {
     file: merapi_span::FileId,
     out: Vec<Diagnostic>,
     value: bool,
-    flexible_source: Option<u32>,
+    flexible: Option<crate::features::Lang>,
     constructor: bool,
     first_statement: bool,
     body: Option<SyntaxNode>,
@@ -4529,12 +4529,13 @@ impl SuperThisChecker {
                         self.error(messages::REDUNDANT_SUPERCLASS_INIT, pos, &[]);
                     } else {
                         if !self.first_statement
-                            && let Some(level) = self.flexible_source
+                            && let Some(lang) = self.flexible
+                            && let Some(d) = lang.check(
+                                crate::features::Feature::FlexibleConstructors,
+                                Span::new(self.file, TextRange::empty(pos)),
+                            )
                         {
-                            self.out.push(
-                                crate::features::Feature::FlexibleConstructors
-                                    .diagnostic(level, Span::new(self.file, TextRange::empty(pos))),
-                            );
+                            self.out.push(d);
                         }
                         self.init_call = true;
                     }

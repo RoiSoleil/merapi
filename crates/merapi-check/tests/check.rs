@@ -18,6 +18,14 @@ fn model() -> Option<Model> {
 }
 
 fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
+    check_options(source, false, false)
+}
+
+fn check_options(
+    source: &str,
+    preview: bool,
+    force_preview: bool,
+) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
     let model = model()?;
     let sources = SourceMap::new();
     let file = sources.add("A.java", source);
@@ -34,8 +42,8 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
         }],
         CheckOptions {
             major_version: 69,
-            preview: false,
-            force_preview: false,
+            preview,
+            force_preview,
             source: 27,
             compact_diags: true,
             raw_diags: false,
@@ -134,6 +142,39 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
         }
     }
     Some(diagnostics)
+}
+
+#[test]
+fn forced_preview_checks_switch_selector_and_null_case() {
+    let source = "class A {\n\
+        void m(Object o) {\n\
+            switch (o) {\n\
+                case null: break;\n\
+                default: break;\n\
+            }\n\
+        }\n\
+    }\n";
+    let Some((_, forced)) = check_options(source, true, true) else {
+        return;
+    };
+    let preview = |name: &str| {
+        forced
+            .iter()
+            .filter(|d| {
+                (d.key == messages::PREVIEW_FEATURE_USE
+                    || d.key == messages::PREVIEW_FEATURE_USE_PLURAL)
+                    && d.args.first().map(String::as_str) == Some(name)
+            })
+            .count()
+    };
+    assert_eq!(preview("patterns in switch statements"), 1);
+    assert_eq!(preview("null in switch cases"), 1);
+    let Some((_, plain)) = check_options(source, false, false) else {
+        return;
+    };
+    assert!(!plain.iter().any(|d| {
+        d.key == messages::PREVIEW_FEATURE_USE || d.key == messages::PREVIEW_FEATURE_USE_PLURAL
+    }));
 }
 
 #[test]

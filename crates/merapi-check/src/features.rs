@@ -71,6 +71,11 @@ impl Lang {
         self.is_preview_feature(f) || !f.allowed_in(self.source)
     }
 
+    pub fn allows_pattern_switch(self) -> bool {
+        (self.preview || !self.is_preview_feature(Feature::PatternSwitch))
+            && Feature::PatternSwitch.allowed_in(self.source)
+    }
+
     pub fn check(self, f: Feature, at: Span) -> Option<Diagnostic> {
         if self.is_preview_feature(f) {
             let name = f.name_in(self.javac);
@@ -597,7 +602,14 @@ impl Scan {
         }
         if let Some(d) = self.lang.check(f, at) {
             let error = d.severity == merapi_diag::Severity::Error;
+            let duplicate = !error
+                && self.lang.is_preview_feature(f)
+                && parent.kind() == TYPE_PATTERN
+                && grand == Some(INSTANCEOF_EXPR);
             self.out.push(d);
+            if duplicate && let Some(d) = self.lang.check(f, at) {
+                self.out.push(d);
+            }
             if error {
                 if top_binding {
                     self.out
@@ -1211,7 +1223,11 @@ impl Scan {
                     .filter_map(|e| e.into_token())
                     .find(|t| matches!(t.kind(), SEALED_KW | NON_SEALED_KW))
                 {
-                    self.report(Feature::SealedClasses, t.text_range().start());
+                    let pos = t.text_range().start();
+                    self.report(Feature::SealedClasses, pos);
+                    if self.lang.force_preview && t.kind() == SEALED_KW {
+                        self.report(Feature::SealedClasses, pos);
+                    }
                 }
                 if let Some(t) = n
                     .children_with_tokens()
@@ -1255,6 +1271,13 @@ impl Scan {
                         .arg("{")
                         .at(at),
                 );
+            }
+            PERMITS_CLAUSE => {
+                if let Some(t) = child_token(n, PERMITS_KW)
+                    && self.lang.needs_check(Feature::SealedClasses)
+                {
+                    self.report(Feature::SealedClasses, t.text_range().start());
+                }
             }
             CLASS_TYPE if self.lang.ecj => {
                 let pos = match n.parent() {
@@ -1733,4 +1756,63 @@ pub fn source_diagnostics(
         }
     }
     scan.out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use merapi_span::SourceMap;
+
+    #[test]
+    fn forced_preview_treats_features_as_preview() {
+        let source = "record R() {}";
+        let map = SourceMap::new();
+        let file = map.add("A.java", source);
+        let parse = merapi_syntax::parse(source);
+        let (green, _, _) = parse.into_parts();
+        let root = SyntaxNode::new_root(green);
+        let forced = source_diagnostics(file, &root, Lang::new(27, 27, true, true), None);
+        let is_preview = |d: &&Diagnostic| {
+            d.key == messages::PREVIEW_FEATURE_USE || d.key == messages::PREVIEW_FEATURE_USE_PLURAL
+        };
+        let preview: Vec<_> = forced.iter().filter(is_preview).collect();
+        assert_eq!(preview.len(), 2);
+        assert!(preview.iter().all(|d| d.lint == Some("preview")));
+        let plain = source_diagnostics(file, &root, Lang::new(27, 27, true, false), None);
+        assert!(!plain.iter().any(|d| {
+            d.key == messages::PREVIEW_FEATURE_USE || d.key == messages::PREVIEW_FEATURE_USE_PLURAL
+        }));
+    }
+
+    #[test]
+    fn forced_preview_reports_sealed_permits_and_patterns() {
+        let source = "class Outer {\n\
+            sealed interface I permits A {}\n\
+            static final class A implements I {}\n\
+            void m(Object o) {\n\
+                var x = switch (o) { case String s -> 1; default -> 2; };\n\
+            }\n\
+        }\n";
+        let map = SourceMap::new();
+        let file = map.add("A.java", source);
+        let parse = merapi_syntax::parse(source);
+        let (green, _, _) = parse.into_parts();
+        let root = SyntaxNode::new_root(green);
+        let forced = source_diagnostics(file, &root, Lang::new(27, 27, true, true), None);
+        let count = |name: &str| {
+            forced
+                .iter()
+                .filter(|d| {
+                    (d.key == messages::PREVIEW_FEATURE_USE
+                        || d.key == messages::PREVIEW_FEATURE_USE_PLURAL)
+                        && d.args.first().map(String::as_str) == Some(name)
+                })
+                .count()
+        };
+        assert_eq!(count("sealed classes"), 3);
+        assert_eq!(count("switch expressions"), 1);
+        assert_eq!(count("patterns in switch statements"), 1);
+        assert_eq!(count("switch rules"), 2);
+        assert_eq!(count("records"), 0);
+    }
 }
