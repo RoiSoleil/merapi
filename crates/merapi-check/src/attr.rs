@@ -4573,11 +4573,11 @@ pub fn attribute_with<'a>(
     ));
     diagnostics.extend(component_lints.drain());
     let mut member_units = Vec::new();
-    let mut fields = Vec::new();
+    let mut fields = Vec::with_capacity(header.fields.len() + usize::from(is_enum));
     let mut initializers = Vec::new();
     let mut constant_inits = Vec::new();
     let mut init_order = Vec::new();
-    let mut methods = Vec::new();
+    let mut methods = Vec::with_capacity(header.methods.len() + usize::from(is_enum));
     let method_of_member = |member: usize| -> Option<usize> {
         header
             .methods
@@ -5054,6 +5054,7 @@ pub fn attribute_with<'a>(
     let mut annotations = annotations;
     let mut owners: Vec<(ClassId, Option<crate::annotate::ClassAnnotations>)> = Vec::new();
     let bridges = crate::bridges::bridges(model, &cx.types, sources, cx.class, start_pos);
+    methods.reserve_exact(bridges.len() + usize::from(is_enum));
     let inherited: Vec<MemberRef> = bridges
         .iter()
         .map(|(_, target)| *target)
@@ -5187,8 +5188,10 @@ pub fn attribute_with<'a>(
         true => crate::check::ecj_cyclic_constructors(&cx, &unit),
         false => crate::check::cyclic_constructors(&unit, cx.sources.options.javac),
     });
-    let mut units = vec![unit];
-    units.extend(cx.nested.take());
+    let nested = cx.nested.take();
+    let mut units = Vec::with_capacity(1 + nested.len() + member_units.len());
+    units.push(unit);
+    units.extend(nested);
     units.extend(member_units);
     diagnostics.extend(crate::annotate::take_deferred());
     crate::annotate::restore_deferred(outer_deferred);
