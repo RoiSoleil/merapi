@@ -4026,13 +4026,24 @@ fn attempt(
         let clash = reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("output-file-clash"));
+        let dump_flags = debug_dump_modifiers(options);
+        let mut dumps: Option<Vec<Option<String>>> = dump_flags.map(|_| vec![None; todo.len()]);
         let mut written_paths = FxHashSet::default();
         for (i, (name, path, result)) in results.into_iter().enumerate() {
             if let Some(diagnostics) = reported.remove(&i) {
                 reporter.emit(&diagnostics);
             }
             match result {
-                Ok(Ok(_)) => {
+                Ok(Ok(written)) => {
+                    if let (Some(flags), Some(dumps)) = (dump_flags, dumps.as_mut()) {
+                        let dump = match &written {
+                            Some(bytes) => merapi_codegen::dump_modifiers(bytes, flags, jdk),
+                            None => std::fs::read(&path)
+                                .map(|bytes| merapi_codegen::dump_modifiers(&bytes, flags, jdk))
+                                .unwrap_or_default(),
+                        };
+                        dumps[i] = Some(dump);
+                    }
                     let file = todo[i].file;
                     let destination = destinations.get(&file);
                     if options.ecj.is_some() && !destination.map_or(no_output, |d| *d == "none") {
@@ -4081,6 +4092,15 @@ fn attempt(
                     .arg(merapi_diag::display_path(&path))
                     .arg(e.to_string())]),
                 Err(errors) => reporter.emit(&errors),
+            }
+        }
+        if let Some(mut dumps) = dumps {
+            for group in crate::generation::generation_order(&model, &todo) {
+                for i in group {
+                    if let Some(dump) = dumps[i].take() {
+                        let _ = write!(reporter.out.stderr, "{dump}");
+                    }
+                }
             }
         }
         reporter.times.mark("generate");
@@ -4442,6 +4462,35 @@ fn ecj_flow_error(d: &Diagnostic) -> bool {
 
 fn ecj_mandatory(d: &Diagnostic) -> bool {
     crate::ecj::problem_for_template(d.key.ecj).is_none_or(|p| p.option.is_none())
+}
+
+fn debug_dump_modifiers(options: &Options) -> Option<&str> {
+    let mut found = None;
+    let mut args = options.flags.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--debug" {
+            let Some(value) = args.next() else {
+                continue;
+            };
+            for item in value.split(';') {
+                let item = item.trim();
+                if let Some((key, value)) = item.split_once('=') {
+                    if key.trim() == "dumpmodifiers" {
+                        found = Some(value);
+                    }
+                } else if item == "dumpmodifiers" {
+                    found = Some("debug.dumpmodifiers");
+                }
+            }
+        } else if let Some(rest) = arg.strip_prefix("-XDdebug.dumpmodifiers") {
+            if let Some(value) = rest.strip_prefix('=') {
+                found = Some(value);
+            } else if rest.is_empty() {
+                found = Some("debug.dumpmodifiers");
+            }
+        }
+    }
+    found
 }
 
 fn compact_diags(options: &Options) -> bool {

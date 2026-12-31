@@ -98,7 +98,7 @@ pub fn stop_at_errors(
     kept
 }
 
-fn generation_order(model: &Model, units: &[ClassUnit]) -> Vec<Vec<usize>> {
+pub(crate) fn generation_order(model: &Model, units: &[ClassUnit]) -> Vec<Vec<usize>> {
     let mut groups: Vec<(ClassId, Vec<usize>)> = Vec::new();
     let mut known = rustc_hash::FxHashMap::default();
     for (index, unit) in units.iter().enumerate() {

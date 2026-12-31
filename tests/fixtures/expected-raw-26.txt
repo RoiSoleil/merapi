@@ -111,6 +111,9 @@ basic/diamond-anonymous-ctor-signature
 basic/diamond-anonymous-generic-constructor
 basic/diamond-binary-class-throws-var
 basic/diamond-type-parameter-bound-valid
+basic/dumpmodifiers
+basic/dumpmodifiers-bare
+basic/dumpmodifiers-varargs
 basic/eager-capture-lambda-return
 basic/early-construction-classes
 basic/early-construction-nested

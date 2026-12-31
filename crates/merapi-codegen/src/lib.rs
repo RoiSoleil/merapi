@@ -17,6 +17,128 @@ use merapi_span::{SourceFile, Symbol, TextSize};
 
 pub use merapi_classfile::write::{PLAIN_TEXT, WriteError as ClassError};
 
+pub fn dump_modifiers(bytes: &[u8], flags: &str, jdk: u32) -> String {
+    use merapi_classfile::{Attribute, ClassFile};
+    use std::fmt::Write;
+    let Ok(cf) = ClassFile::parse(bytes) else {
+        return String::new();
+    };
+    let show_class = flags.contains('c');
+    let show_field = flags.contains('f');
+    let show_inner = flags.contains('i');
+    let show_method = flags.contains('m');
+    let mut out = String::new();
+    if show_class {
+        let name = cf
+            .name()
+            .ok()
+            .and_then(|n| n.to_str().map(|s| s.replace('$', ".")))
+            .unwrap_or_default();
+        out.push('\n');
+        let _ = writeln!(out, "CLASSFILE  {name}");
+        let _ = writeln!(
+            out,
+            "---{}",
+            flag_names(cf.access_flags, ModifierKind::Class, jdk)
+        );
+    }
+    if show_field {
+        for field in cf.fields.iter() {
+            let name = cf
+                .constant_pool
+                .str(field.name_index)
+                .map(|n| n.into_owned())
+                .unwrap_or_default();
+            let _ = writeln!(out, "FIELD  {name}");
+            let _ = writeln!(
+                out,
+                "---{}",
+                flag_names(field.access_flags, ModifierKind::Field, jdk)
+            );
+        }
+    }
+    if show_method {
+        for method in cf.methods.iter() {
+            let name = cf
+                .constant_pool
+                .str(method.name_index)
+                .map(|n| n.into_owned())
+                .unwrap_or_default();
+            let _ = writeln!(out, "METHOD  {name}");
+            let _ = writeln!(
+                out,
+                "---{}",
+                flag_names(method.access_flags, ModifierKind::Method, jdk)
+            );
+        }
+    }
+    if show_inner
+        && let Some(raw) = cf.attribute("InnerClasses")
+        && let Ok(Attribute::InnerClasses(entries)) = raw.decode(&cf.constant_pool)
+    {
+        for entry in entries.iter() {
+            let name = if entry.inner_name == 0 {
+                String::new()
+            } else {
+                cf.constant_pool
+                    .str(entry.inner_name)
+                    .map(|n| n.into_owned())
+                    .unwrap_or_default()
+            };
+            let _ = writeln!(out, "INNERCLASS  {name}");
+            let _ = writeln!(
+                out,
+                "---{}",
+                flag_names(entry.access_flags, ModifierKind::Inner, jdk)
+            );
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy)]
+enum ModifierKind {
+    Class,
+    Field,
+    Method,
+    Inner,
+}
+
+fn flag_names(flags: u16, kind: ModifierKind, jdk: u32) -> String {
+    const NAMES: [&str; 12] = [
+        "PUBLIC",
+        "PRIVATE",
+        "PROTECTED",
+        "STATIC",
+        "FINAL",
+        "SUPER",
+        "VOLATILE",
+        "TRANSIENT",
+        "NATIVE",
+        "INTERFACE",
+        "ABSTRACT",
+        "STRICTFP",
+    ];
+    let mut bits = flags & 0x0FFF;
+    if jdk >= 28 {
+        bits &= !0x0020;
+    }
+    if matches!(kind, ModifierKind::Method) {
+        bits &= !0x00C0;
+    }
+    let mut out = String::new();
+    let mut i = 0;
+    while bits != 0 {
+        if bits & 1 != 0 {
+            out.push(' ');
+            out.push_str(NAMES[i]);
+        }
+        bits >>= 1;
+        i += 1;
+    }
+    out
+}
+
 use crate::method::{MethodGen, PendingCode, ResolveCache, SynthRefs};
 
 #[derive(Clone, Copy, Debug)]
