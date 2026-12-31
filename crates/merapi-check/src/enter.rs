@@ -7013,7 +7013,22 @@ impl Sources {
                             } else {
                                 0
                             };
-                            if let Some(d) = check_modifiers(
+                            if self.options.ecj.active && class.node.kind == ANNOTATION_TYPE_DECL {
+                                if raw_fflags.0
+                                    & !(Flags::PUBLIC.0 | Flags::STATIC.0 | Flags::FINAL.0)
+                                    != 0
+                                {
+                                    let owner = self.ecj_short_readable(model, index, false);
+                                    diagnostics.push(
+                                        Diagnostic::error(
+                                            crate::ecj_messages::ILLEGAL_MODIFIER_FOR_ANNOTATION_FIELD,
+                                        )
+                                        .arg(owner)
+                                        .arg(name.as_str())
+                                        .at(token_span(file.file, &name_tok)),
+                                    );
+                                }
+                            } else if let Some(d) = check_modifiers(
                                 ModTarget::Field {
                                     iface: class.is_interface,
                                 },
@@ -7093,7 +7108,27 @@ impl Sources {
                             ));
                         }
                         let element = class.node.kind == ANNOTATION_TYPE_DECL;
-                        if !(self.options.ecj.active
+                        if self.options.ecj.active && element {
+                            if raw_mflags.0 & !(Flags::PUBLIC.0 | Flags::ABSTRACT.0) != 0 {
+                                let owner = self.ecj_short_readable(model, index, false);
+                                let selector = ast::token_name(&name_tok).to_string();
+                                let end = m
+                                    .parameters()
+                                    .map(|l| l.syntax().text_range().end())
+                                    .unwrap_or_else(|| name_tok.text_range().end());
+                                diagnostics.push(
+                                    Diagnostic::error(
+                                        crate::ecj_messages::ILLEGAL_MODIFIER_FOR_ANNOTATION_METHOD,
+                                    )
+                                    .arg(owner)
+                                    .arg(selector)
+                                    .at(Span::new(
+                                        file.file,
+                                        TextRange::new(name_tok.text_range().start(), end),
+                                    )),
+                                );
+                            }
+                        } else if !(self.options.ecj.active
                             && ecj_method_replacement(class.is_interface, element, raw_mflags))
                             && let Some(d) = check_modifiers(
                                 if element {

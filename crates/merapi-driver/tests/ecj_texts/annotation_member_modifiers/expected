@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in A.java (at line 2)
+	native int id() default 0;
+	           ^^^^
+Illegal modifier for the annotation attribute A.id; only public & abstract are permitted
+----------
+1 problem (1 error)
