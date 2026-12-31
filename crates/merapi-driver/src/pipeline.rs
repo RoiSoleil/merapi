@@ -3774,21 +3774,29 @@ fn attempt(
         let renumbered = merapi_check::class_order::final_names(&model, &sources_db);
         let debug = debug_info(options);
         let dedupe = options.ecj.is_none() && !debug.lines && !debug.vars;
-        nests
+        let verbose_dedup = hidden_set(options, "debug.dumpLambdaToMethodDeduplication");
+        let lambda_flags = merapi_check::lambda_to_method::LambdaFlags {
+            dedupe,
+            verbose_dedup,
+        };
+        let lambda_notes: Vec<Diagnostic> = nests
             .par_iter_mut()
             .with_max_len(LARGEST_BLOCK)
-            .for_each(|units| {
+            .map(|units| {
                 let mut owned = Vec::new();
+                let mut notes = Vec::new();
                 for unit in units.iter_mut() {
-                    owned.extend(merapi_check::lambda_to_method::lambda_to_method(
+                    let (found, unit_notes) = merapi_check::lambda_to_method::lambda_to_method(
                         &types,
                         unit,
                         major_version,
                         jdk,
                         options.ecj.is_some(),
-                        dedupe,
+                        lambda_flags,
                         renumbered.get(&unit.file),
-                    ));
+                    );
+                    owned.extend(found);
+                    notes.extend(unit_notes);
                 }
                 for (class, name, descriptor) in owned {
                     if let Some((_, method @ None)) = units
@@ -3800,7 +3808,13 @@ fn attempt(
                     }
                 }
                 merapi_check::order_switch_maps(&model, units, jdk);
-            });
+                notes
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flatten()
+            .collect();
+        reporter.emit(&lambda_notes);
         nests
             .par_iter_mut()
             .with_max_len(LARGEST_BLOCK)
@@ -4472,6 +4486,18 @@ fn ecj_flow_error(d: &Diagnostic) -> bool {
 
 fn ecj_mandatory(d: &Diagnostic) -> bool {
     crate::ecj::problem_for_template(d.key.ecj).is_none_or(|p| p.option.is_none())
+}
+
+fn hidden_set(options: &Options, name: &str) -> bool {
+    let prefix = format!("-XD{name}");
+    if options
+        .flags
+        .iter()
+        .any(|flag| flag == &prefix || flag.starts_with(&format!("{prefix}=")))
+    {
+        return true;
+    }
+    false
 }
 
 fn hidden_bool(options: &Options, name: &str) -> Option<bool> {

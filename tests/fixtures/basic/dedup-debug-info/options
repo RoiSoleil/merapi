@@ -1,0 +1,1 @@
+-XDrawDiagnostics -g:none -XDdebug.dumpLambdaToMethodDeduplication

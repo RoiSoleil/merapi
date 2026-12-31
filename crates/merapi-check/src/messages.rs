@@ -4693,3 +4693,11 @@ pub const ECJ_ACCESSOR_THROWS: MessageKey = MessageKey {
     ecj: "Throws clause not allowed for explicitly declared accessor method",
     raw: "compiler.err.invalid.accessor.method.in.record",
 };
+
+pub const VERBOSE_L2M_DEDUPLICATE: MessageKey = MessageKey {
+    code: "M4770",
+    merapi: "deduplicating lambda implementation method {0}",
+    javac: "deduplicating lambda implementation method {0}",
+    ecj: "deduplicating lambda implementation method {0}",
+    raw: "compiler.note.verbose.l2m.deduplicate: {0}",
+};

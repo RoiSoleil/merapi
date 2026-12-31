@@ -1,6 +1,7 @@
 use crate::class_order::{Names, renamed_text};
+use merapi_diag::{Diagnostic, Severity};
 use merapi_model::{Flags, Type};
-use merapi_span::{Symbol, TextSize};
+use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 use rustc_hash::FxHashMap;
 
 use crate::ir::*;
@@ -8,6 +9,12 @@ use crate::types::Types;
 use crate::walk::{Part, PartMut};
 
 pub type OwnedClass = (merapi_model::ClassId, Symbol, Symbol);
+
+#[derive(Clone, Copy)]
+pub struct LambdaFlags {
+    pub dedupe: bool,
+    pub verbose_dedup: bool,
+}
 
 #[derive(Clone)]
 struct OwnerInfo {
@@ -36,6 +43,9 @@ struct Lowering<'t, 'a> {
     prune_dead: bool,
     ecj: bool,
     owned: Option<Vec<OwnedClass>>,
+    file: FileId,
+    verbose_dedup: bool,
+    notes: Vec<Diagnostic>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -823,7 +833,17 @@ impl<'t, 'a> Lowering<'t, 'a> {
             param_annos,
         };
         let name = match self.duplicate_of(&method, l.func.serializable) {
-            Some(existing) => existing,
+            Some(existing) => {
+                if self.verbose_dedup {
+                    let params = descriptor_params(method.descriptor.as_str());
+                    self.notes.push(
+                        Diagnostic::new(Severity::Note, crate::messages::VERBOSE_L2M_DEDUPLICATE)
+                            .arg(format!("{existing}({params})"))
+                            .at(Span::new(self.file, TextRange::empty(pos))),
+                    );
+                }
+                existing
+            }
             None => {
                 for v in method
                     .locals
@@ -1048,18 +1068,57 @@ const LOWERED_LOCALS: [&str; 6] = ["arr$", "len$", "i$", "t$", "x2", "rec$"];
 pub(crate) const RUNTIME_NEST_ACCESS_SINCE: u16 = 59;
 pub const LOWER_BEFORE_LAMBDAS_SINCE: u32 = 24;
 
+fn descriptor_params(desc: &str) -> String {
+    let bytes = desc.as_bytes();
+    let mut i = usize::from(bytes.first() == Some(&b'('));
+    let mut out = Vec::new();
+    while i < bytes.len() && bytes[i] != b')' {
+        let mut dims = 0;
+        while i < bytes.len() && bytes[i] == b'[' {
+            dims += 1;
+            i += 1;
+        }
+        let mut name = if bytes.get(i) == Some(&b'L') {
+            let from = i + 1;
+            let end = desc[from..].find(';').map_or(bytes.len(), |at| from + at);
+            i = (end + 1).min(bytes.len());
+            desc[from..end].replace('/', ".")
+        } else {
+            let name = match bytes.get(i) {
+                Some(b'B') => "byte",
+                Some(b'C') => "char",
+                Some(b'D') => "double",
+                Some(b'F') => "float",
+                Some(b'I') => "int",
+                Some(b'J') => "long",
+                Some(b'S') => "short",
+                Some(b'Z') => "boolean",
+                _ => "",
+            };
+            i += 1;
+            name.to_string()
+        };
+        name = name.replace('$', ".");
+        for _ in 0..dims {
+            name.push_str("[]");
+        }
+        out.push(name);
+    }
+    out.join(", ")
+}
+
 pub fn lambda_to_method(
     types: &Types<'_>,
     unit: &mut ClassUnit,
     major_version: u16,
     javac: u32,
     ecj: bool,
-    dedupe: bool,
+    flags: LambdaFlags,
     class_names: Option<&Names>,
-) -> Vec<OwnedClass> {
+) -> (Vec<OwnedClass>, Vec<Diagnostic>) {
     crate::types::clear_captures();
     if !unit_has_functional(unit) {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     if !ecj && (LOWER_BEFORE_LAMBDAS_SINCE..SYNTHETIC_LAMBDA_LOCALS_SINCE).contains(&javac) {
         crate::lowered_names::name_lowered_locals(unit);
@@ -1076,7 +1135,7 @@ pub fn lambda_to_method(
         deserialize: Vec::new(),
         javac,
         lambda_count: 0,
-        dedupe,
+        dedupe: flags.dedupe,
         shapes: FxHashMap::default(),
         receiver: None,
         constant_receiver: None,
@@ -1084,6 +1143,9 @@ pub fn lambda_to_method(
         prune_dead: !ecj && javac >= LOWER_BEFORE_LAMBDAS_SINCE,
         ecj,
         owned: None,
+        file: unit.file,
+        verbose_dedup: flags.verbose_dedup,
+        notes: Vec::new(),
     };
     let mut owned = Vec::new();
     let class_strict = unit.flags.contains(Flags::STRICT);
@@ -1265,7 +1327,7 @@ pub fn lambda_to_method(
         unit.methods.len()
     };
     unit.methods.splice(at..at, added);
-    owned
+    (owned, std::mem::take(&mut low.notes))
 }
 
 fn unit_has_functional(unit: &ClassUnit) -> bool {
