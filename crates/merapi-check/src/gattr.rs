@@ -69,9 +69,15 @@ impl Attr<'_, '_> {
     ) {
         let mut caps = self.types().take_capture_where();
         caps.insert_str(0, where_);
+        let bit = lint::category_bit(category);
+        let within = self.suppress & lint::WITHIN_DEPRECATED != 0
+            && if self.cx.sources.options.javac < 27 {
+                category == "deprecation"
+            } else {
+                key == messages::HAS_BEEN_DEPRECATED
+            };
         if self.constant_only
-            || (self.suppress & lint::category_bit(category) != 0
-                && !self.cx.sources.options.ecj.active)
+            || ((self.suppress & bit != 0 || within) && !self.cx.sources.options.ecj.active)
         {
             return;
         }

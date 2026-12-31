@@ -10440,7 +10440,7 @@ pub(crate) fn green_variable_suppressions_node(
 
 pub(crate) fn green_suppressions_node(green: &rowan::GreenNodeData) -> crate::lint::LintSet {
     let deprecated = if green_deprecation_flags_node(green) != 0 {
-        crate::lint::DEPRECATION
+        crate::lint::WITHIN_DEPRECATED
     } else {
         0
     };

@@ -475,8 +475,15 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             .suppressed
             .entry(file)
             .or_insert_with(|| lint::suppression_ranges(tree));
+        let deprecation = bit == lint::category_bit("deprecation");
+        let within = if self.preview_version < 27 {
+            deprecation
+        } else {
+            deprecation && d.key == cm::HAS_BEEN_DEPRECATED
+        };
+        let matches = |set: LintSet| set & bit != 0 || within && set & lint::WITHIN_DEPRECATED != 0;
         let covered = ranges.iter().any(|(range, set)| {
-            set & bit != 0
+            matches(*set)
                 && positions
                     .iter()
                     .any(|at| range.start() == *at || range.contains(*at))
@@ -489,7 +496,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         positions.into_iter().filter_map(original).any(|at| {
             ranges
                 .iter()
-                .filter(|(_, set)| set & bit != 0)
+                .filter(|(_, set)| matches(*set))
                 .any(|(range, _)| {
                     let last = range.end() - merapi_span::TextSize::from(1);
                     original(range.start()).is_some_and(|start| {

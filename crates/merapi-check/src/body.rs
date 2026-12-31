@@ -387,7 +387,7 @@ pub fn method_with<'a>(
     };
     attr.suppress |= crate::lint::suppressions(mods.as_ref());
     if minfo.flags.contains(Flags::DEPRECATED) {
-        attr.suppress |= crate::lint::DEPRECATION;
+        attr.suppress |= crate::lint::WITHIN_DEPRECATED;
     }
     attr.in_ctor = is_ctor;
     attr.ecj_canonical = cx.sources.options.ecj.active

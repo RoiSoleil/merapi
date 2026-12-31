@@ -136,6 +136,7 @@ pub const MODULE: LintSet = 1 << 15;
 pub const INCUBATING: LintSet = 1 << 12;
 pub const PREVIEW: LintSet = 1 << 35;
 pub const IDENTITY: LintSet = 1 << 11;
+pub const WITHIN_DEPRECATED: LintSet = 1 << 63;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DiagFlags {
@@ -233,7 +234,7 @@ pub fn decl_suppressions(
 ) -> LintSet {
     let mut out = suppressions(mods);
     if crate::enter::javadoc_deprecated(decl) {
-        out |= DEPRECATION;
+        out |= WITHIN_DEPRECATED;
     }
     out
 }
@@ -339,7 +340,7 @@ pub fn suppression_ranges(green: &rowan::GreenNode) -> Vec<(merapi_span::TextRan
                     | ENUM_CONSTANT
             ) && crate::enter::green_javadoc_deprecated_node(green)
             {
-                out.push((range, DEPRECATION));
+                out.push((range, WITHIN_DEPRECATED));
             }
             let mut child_offset = offset;
             for child in green.children() {

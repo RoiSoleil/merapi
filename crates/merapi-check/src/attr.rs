@@ -5898,7 +5898,7 @@ fn receiver_checks(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
         let mut attr = Attr::new(cx, is_static);
         attr.suppress |= crate::lint::suppressions(modifiers.as_ref());
         if minfo.flags.contains(Flags::DEPRECATED) {
-            attr.suppress |= crate::lint::DEPRECATION;
+            attr.suppress |= crate::lint::WITHIN_DEPRECATED;
         }
         for v in minfo.type_params.iter() {
             if let Some(info) = cx.model.type_var_info(*v) {
