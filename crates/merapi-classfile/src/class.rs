@@ -277,4 +277,8 @@ impl<'a> RawAttribute<'a> {
     pub fn decode(&self, cp: &ConstantPool<'a>) -> Result<Attribute<'a>> {
         Attribute::decode(self, cp)
     }
+
+    pub fn decode_named(&self, cp: &ConstantPool<'a>, name: &[u8]) -> Result<Attribute<'a>> {
+        Attribute::decode_named(self, cp, name)
+    }
 }

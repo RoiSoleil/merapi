@@ -126,6 +126,75 @@ fn binary_sam_missing_parameter_is_rejected() {
 }
 
 #[test]
+fn generic_method_descriptor_enters_missing_binary_name() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    write(
+        root,
+        "old/p/Outer$Inner.java",
+        "package p; public class Outer$Inner {}\n",
+    );
+    write(root, "old/p/Keep.java", "package p; public class Keep {}\n");
+    write(
+        root,
+        "old/a/Api.java",
+        "package a; public class Api { public static <T> Object f(p.Outer$Inner x) { return x; } }\n",
+    );
+    write(
+        root,
+        "src/Use.java",
+        "package probe;\nimport a.Api;\nclass Use { Object f() { return p.Outer.Inner.m(); } }\n",
+    );
+    let compiled = run(
+        javac(&jdk).args([
+            "-d",
+            "lib",
+            "old/p/Outer$Inner.java",
+            "old/p/Keep.java",
+            "old/a/Api.java",
+        ]),
+        root,
+    );
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+    std::fs::remove_file(root.join("lib/p/Outer$Inner.class")).unwrap();
+    let api = root.join("lib/a/Api.class");
+    let mut bytes = std::fs::read(&api).unwrap();
+    let original = b"<T:Ljava/lang/Object;>(Lp/Outer$Inner;)Ljava/lang/Object;";
+    let replacement = b"<T:Ljava/lang/Object;>(Ljava/util/Map;)Ljava/lang/Object;";
+    let start = bytes
+        .windows(original.len())
+        .position(|window| window == original)
+        .unwrap();
+    bytes[start..start + original.len()].copy_from_slice(replacement);
+    std::fs::write(api, bytes).unwrap();
+
+    let args = [
+        "-XDrawDiagnostics",
+        "-XDexpectKeys=compiler.err.cant.access",
+        "-cp",
+        "lib",
+        "-d",
+        "out",
+        "src/Use.java",
+    ];
+    let expected = run(javac(&jdk).args(args), root);
+    assert!(expected.status.success(), "{}", stderr(&expected));
+    for jobs in ["--jobs=1", "--jobs=8"] {
+        let actual = run(merapi(&jdk).arg(jobs).args(args), root);
+        assert!(actual.status.success(), "{jobs}: {}", stderr(&actual));
+        assert!(
+            stderr(&actual).contains("(compiler.misc.class.file.not.found: p.Outer$Inner)"),
+            "{jobs}: {}",
+            stderr(&actual)
+        );
+    }
+}
+
+#[test]
 fn binary_missing_bound_is_rejected() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

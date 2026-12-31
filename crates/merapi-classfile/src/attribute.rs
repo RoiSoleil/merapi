@@ -258,8 +258,16 @@ impl<'a> Attribute<'a> {
         let name = cp
             .utf8(raw.name_index)
             .map_err(|e| Error::new(e.kind, raw.offset))?;
+        Self::decode_named(raw, cp, name.as_bytes())
+    }
+
+    pub fn decode_named(
+        raw: &RawAttribute<'a>,
+        cp: &ConstantPool<'a>,
+        name: &[u8],
+    ) -> Result<Attribute<'a>> {
         let mut c = Cursor::new(raw.data, raw.offset);
-        let attr = match name.as_bytes() {
+        let attr = match name {
             b"ConstantValue" => Attribute::ConstantValue(c.u2()?),
             b"Code" => {
                 let max_stack = c.u2()?;
