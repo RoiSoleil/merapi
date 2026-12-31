@@ -163,6 +163,16 @@ class Main {
 }
 
 #[test]
+fn implicit_close_exceptions_of_resource_variables_match_javac() {
+    let source = "class Main {
+    static class Y implements AutoCloseable { public void close() throws Exception {} }
+    void m() { Y y1 = new Y(); try (y1) {} }
+}
+";
+    compare_since(21, source, &[]);
+}
+
+#[test]
 fn non_autocloseable_resource_types_span_the_declarator_like_javac() {
     let source = "class Main { void m() { try (int i = 0) {} } }
 ";

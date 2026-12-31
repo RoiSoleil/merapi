@@ -17,6 +17,16 @@ enum ResourceBinding {
     Field(MemberRef),
 }
 
+fn resource_expr_name(attr: &Attr<'_, '_>, v: &Expr) -> Symbol {
+    match &v.kind {
+        ExprKind::Local(id) => attr.locals[id.index()].name,
+        ExprKind::Captured { name, .. } => *name,
+        ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => field.name,
+        ExprKind::Seq { then, .. } => resource_expr_name(attr, then),
+        _ => Symbol::intern(""),
+    }
+}
+
 fn resource_binding(e: &ast::Expr, v: &Expr) -> Option<ResourceBinding> {
     let mut root = e.clone();
     while let ast::Expr::FieldAccess(access) = &root {
@@ -320,6 +330,18 @@ impl Attr<'_, '_> {
                         (var, v, false, pos, ty, false)
                     }
                 };
+                let (close_name, close_start, close_end) = if declared {
+                    let name = self.locals[var.index()].name;
+                    let end = pos + TextSize::from(name.as_str().len() as u32);
+                    (name, pos, end)
+                } else {
+                    let name = resource_expr_name(self, &init);
+                    let range = r
+                        .expr()
+                        .map(|e| crate::unused::trimmed_range(e.syntax()))
+                        .unwrap_or_else(|| crate::unused::trimmed_range(&rnode));
+                    (name, range.start(), range.end())
+                };
                 self.find_end(find, &rnode);
                 if declared {
                     let at = node_span(self.cx.file, pos, &rnode);
@@ -364,6 +386,9 @@ impl Attr<'_, '_> {
                     init,
                     declared,
                     pos,
+                    close_name,
+                    close_start,
+                    close_end,
                     close,
                     close_kind,
                     close_thrown,

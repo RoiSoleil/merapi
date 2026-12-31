@@ -12,7 +12,7 @@ use crate::types::Types;
 enum Kind {
     Normal,
     DefaultCtor,
-    ImplicitClose(String),
+    ImplicitClose(String, Option<TextRange>),
 }
 
 enum Exit {
@@ -146,7 +146,11 @@ impl<'u, 't> Exc<'u, 't> {
     }
 
     fn report(&mut self, key: MessageKey, pos: TextSize, args: Vec<String>) {
-        let mut d = Diagnostic::error(key).at(Span::new(self.file, TextRange::empty(pos)));
+        self.report_range(key, TextRange::empty(pos), args);
+    }
+
+    fn report_range(&mut self, key: MessageKey, range: TextRange, args: Vec<String>) {
+        let mut d = Diagnostic::error(key).at(Span::new(self.file, range));
         d.args = args;
         d.where_clause = self.types.take_capture_where();
         self.diagnostics.push(d);
@@ -165,9 +169,9 @@ impl<'u, 't> Exc<'u, 't> {
                         pos,
                         vec![shown],
                     ),
-                    Kind::ImplicitClose(name) => self.report(
+                    Kind::ImplicitClose(name, range) => self.report_range(
                         messages::UNREPORTED_EXCEPTION_IMPLICIT_CLOSE,
-                        pos,
+                        range.unwrap_or_else(|| TextRange::empty(pos)),
                         vec![shown, name],
                     ),
                 }
@@ -301,7 +305,7 @@ impl<'u, 't> Exc<'u, 't> {
                 if let Some(sites) = self.anon_sites.get(class) {
                     for site in sites.iter() {
                         let kind = match site.closed {
-                            Some(name) => Kind::ImplicitClose(name.as_str().to_string()),
+                            Some(name) => Kind::ImplicitClose(name.as_str().to_string(), None),
                             None => Kind::Normal,
                         };
                         self.mark_thrown(site.pos, &site.ty, kind);
@@ -498,13 +502,18 @@ impl<'u, 't> Exc<'u, 't> {
             self.expr(&r.init);
         }
         for r in &t.resources {
-            let kind = if r.declared {
+            let kind = if self.types.syms.ecj {
+                Kind::ImplicitClose(
+                    r.close_name.to_string(),
+                    Some(TextRange::new(r.close_start, r.close_end)),
+                )
+            } else if r.declared {
                 let name = self
                     .tables
                     .last()
                     .map(|vars| vars[r.var.index()].name.to_string())
                     .unwrap_or_default();
-                Kind::ImplicitClose(name)
+                Kind::ImplicitClose(name, None)
             } else {
                 Kind::Normal
             };
@@ -878,7 +887,7 @@ pub(crate) fn anon_init_thrown(
         for e in std::mem::take(&mut x.pending) {
             if let Exit::Thrown { pos, ty, kind } = e {
                 let closed = match kind {
-                    Kind::ImplicitClose(name) => Some(Symbol::intern(&name)),
+                    Kind::ImplicitClose(name, _) => Some(Symbol::intern(&name)),
                     Kind::Normal | Kind::DefaultCtor => None,
                 };
                 sites.push(AnonThrow { pos, ty, closed });

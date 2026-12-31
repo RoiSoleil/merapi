@@ -5,11 +5,14 @@ use rustc_hash::FxHashMap;
 use crate::ir::*;
 use crate::walk::PartMut;
 
-const IGNORED: [&str; 16] = [
+const IGNORED: [&str; 19] = [
     "id",
     "pos",
     "start",
     "end",
+    "close_name",
+    "close_start",
+    "close_end",
     "before",
     "literal",
     "thrown",
