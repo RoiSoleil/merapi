@@ -713,12 +713,7 @@ fn jar_class_path(jar: &Path) -> Vec<PathBuf> {
     let Ok(zip) = merapi_jimage::Zip::open(jar) else {
         return Vec::new();
     };
-    let mut manifest = None;
-    let _ = zip.scan_names(|offset, name| {
-        if name.eq_ignore_ascii_case(b"META-INF/MANIFEST.MF") {
-            manifest = Some(offset);
-        }
-    });
+    let manifest = zip.find_name_ci(b"META-INF/MANIFEST.MF");
     let Some(text) = manifest.and_then(|o| zip.read(o).ok()) else {
         return Vec::new();
     };

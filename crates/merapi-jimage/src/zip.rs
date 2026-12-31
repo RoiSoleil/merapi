@@ -765,6 +765,35 @@ impl Zip {
         Ok(())
     }
 
+    pub fn find_name_ci(&self, wanted: &[u8]) -> Option<u32> {
+        let central = self.central();
+        let mut at = 0;
+        let mut found = None;
+        while at < central.len() {
+            let Some(header) = central.get(at..at + CENTRAL_HEADER_SIZE) else {
+                break;
+            };
+            if header[0] != 0x50 || header[1] != 0x4b || header[2] != 1 || header[3] != 2 {
+                break;
+            }
+            let name_len = usize::from(u16::from_le_bytes([header[28], header[29]]));
+            let extra_len = usize::from(u16::from_le_bytes([header[30], header[31]]));
+            let comment_len = usize::from(u16::from_le_bytes([header[32], header[33]]));
+            let name_start = at + CENTRAL_HEADER_SIZE;
+            let name_end = name_start + name_len;
+            if name_len == wanted.len() {
+                let Some(name) = central.get(name_start..name_end) else {
+                    break;
+                };
+                if name.eq_ignore_ascii_case(wanted) {
+                    found = Some(at as u32);
+                }
+            }
+            at = name_end + extra_len + comment_len;
+        }
+        found
+    }
+
     pub fn read(&self, central_offset: u32) -> Result<Cow<'_, [u8]>> {
         let at = central_offset as usize;
         let entry = self.entry_at(at)?;
