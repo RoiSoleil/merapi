@@ -4820,7 +4820,10 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
     if let Some(ext) = d.extends_clause()
         && let Some(t) = ext.types().next()
     {
-        let at = node_span(file, start(t.syntax()), t.syntax());
+        let at = match (cx.sources.options.ecj.active, d.name()) {
+            (true, Some(name)) => merapi_span::Span::new(file, name.text_range()),
+            _ => node_span(file, start(t.syntax()), t.syntax()),
+        };
         attr.error(messages::CANT_EXTEND_INTF_ANNOTATION, at, &[]);
     }
     if let Some(tps) = d.type_parameters()
@@ -4869,7 +4872,11 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
                     .find(|t| matches!(t.kind(), IDENT | UNDERSCORE | THIS_KW))
                     .map(|t| t.text_range().start())
                     .unwrap_or_else(|| pref(&p));
-                let at = node_span(file, pos, &p);
+                let at = if cx.sources.options.ecj.active {
+                    node_span(file, name_tok.text_range().start(), list.syntax())
+                } else {
+                    node_span(file, pos, &p)
+                };
                 attr.error(messages::INTF_ANNOTATION_MEMBERS_CANT_HAVE_PARAMS, at, &[]);
             }
         }
@@ -4877,7 +4884,10 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
             let at = node_span(file, start(t.syntax()), t.syntax());
             attr.error(messages::THROWS_NOT_ALLOWED_IN_INTF_ANNOTATION, at, &[]);
         }
-        if let Some(p) = md.type_parameters().and_then(|t| t.params().next()) {
+        let type_params = md.type_parameters().and_then(|t| t.params().next());
+        if !cx.sources.options.ecj.active
+            && let Some(p) = type_params.as_ref()
+        {
             let at = node_span(file, start(p.syntax()), p.syntax());
             attr.error(
                 messages::INTF_ANNOTATION_MEMBERS_CANT_HAVE_TYPE_PARAMS,
@@ -4896,7 +4906,11 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
         if let Some(rt) = md.return_type()
             && !valid_element_type(cx, &ret, true)
         {
-            let at = node_span(file, type_tree_pos(rt.syntax()), rt.syntax());
+            let at = if cx.sources.options.ecj.active {
+                node_span(file, start(rt.syntax()), rt.syntax())
+            } else {
+                node_span(file, type_tree_pos(rt.syntax()), rt.syntax())
+            };
             let shown_type = cx.types.display(&ret);
             let mut shown_decl = cx.types.class_symbol(cx.class);
             if !cx.info.type_params.is_empty() {
@@ -4914,6 +4928,21 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
                 messages::INVALID_ANNOTATION_MEMBER_TYPE,
                 at,
                 &[shown_type, name.clone(), shown_decl],
+            );
+        }
+        if cx.sources.options.ecj.active
+            && let Some(p) = type_params.as_ref()
+        {
+            let end = md
+                .parameters()
+                .map(|l| l.syntax().text_range().end())
+                .unwrap_or_else(|| p.syntax().text_range().end());
+            let at =
+                merapi_span::Span::new(file, TextRange::new(name_tok.text_range().start(), end));
+            attr.error(
+                messages::INTF_ANNOTATION_MEMBERS_CANT_HAVE_TYPE_PARAMS,
+                at,
+                &[],
             );
         }
         let has_params = md.parameters().is_some_and(|l| l.params().next().is_some());

@@ -2479,7 +2479,7 @@ pub const CANT_EXTEND_INTF_ANNOTATION: MessageKey = MessageKey {
     code: "M2630",
     merapi: "`extends` not allowed for @interfaces",
     javac: "'extends' not allowed for @interfaces",
-    ecj: "Annotation type declaration cannot have an explicit superinterface",
+    ecj: "Annotation type declaration cannot have an explicit superclass",
     raw: "compiler.err.cant.extend.intf.annotation",
 };
 
