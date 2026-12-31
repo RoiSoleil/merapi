@@ -1286,6 +1286,7 @@ errors/receiver-qualifier-resolution
 errors/record-accessor-override
 errors/record-canonical-constructors
 errors/record-component-names
+errors/record-component-qualified-annotation
 errors/record-ctor-invocation
 errors/record-cyclic-type-var-order
 errors/record-enum-type-bounds

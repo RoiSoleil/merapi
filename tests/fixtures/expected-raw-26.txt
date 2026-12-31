@@ -5,6 +5,7 @@ basic/access-method-boolean-compound-assignment
 basic/access-numbering-release8
 basic/accessible-receiver-sites
 basic/annotated-static-member-of-parameterized
+basic/annotation-var-lambda-release19
 basic/annotation-var-lambda-repeatable
 basic/annotations
 basic/anon-chain-args-first
@@ -547,13 +548,19 @@ errors/annotated-class-literal
 errors/annotated-qualified-method-references
 errors/annotated-twice-method-references
 errors/annotated-type-qualifier
+errors/annotation-bound-scope
 errors/annotation-decl-modifier-position
 errors/annotation-element-modifiers
+errors/annotation-generic-location
 errors/annotation-header-location
 errors/annotation-locals
+errors/annotation-not-annotation-type
 errors/annotation-of-unresolved-import
 errors/annotation-targets
+errors/annotation-value-unresolved
 errors/annotation-values
+errors/annotation-var-self
+errors/annotation-varargs-element
 errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
@@ -1278,6 +1285,7 @@ errors/receiver-qualifier-resolution
 errors/record-accessor-override
 errors/record-canonical-constructors
 errors/record-component-names
+errors/record-component-qualified-annotation
 errors/record-ctor-invocation
 errors/record-cyclic-type-var-order
 errors/record-enum-type-bounds
@@ -1310,6 +1318,10 @@ errors/release-target8-modules
 errors/release10-api
 errors/release8-api
 errors/release8-bootclasspath-append-conflict
+errors/repeatable-invalid-container
+errors/repeatable-missing-container
+errors/repeatable-self-container
+errors/repeatable-value-return
 errors/repeated-interface
 errors/resource-variable-below-9
 errors/restricted-annotated-dims
@@ -1424,6 +1436,9 @@ errors/top-level-enum-record-modifiers
 errors/try-resource-null
 errors/try-resource-parentheses
 errors/twr-effectively-final
+errors/type-annotation-inadmissible-declaration-annotation
+errors/type-annotation-inadmissible-position
+errors/type-annotation-inadmissible-qualifier
 errors/type-annotation-values-hide-locals
 errors/type-annotations-in-expressions
 errors/type-annotations-on-outer-classes
