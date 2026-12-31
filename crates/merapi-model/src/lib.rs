@@ -5,6 +5,7 @@ mod classpath;
 mod error;
 mod flags;
 mod ids;
+pub mod jstring;
 mod members;
 mod model;
 mod modules;

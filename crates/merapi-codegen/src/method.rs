@@ -4634,10 +4634,10 @@ fn merapi_check_string(c: &Const, ty: &Type) -> Vec<u16> {
         (Const::Int(v), Some(PrimitiveType::Char)) => vec![*v as u16],
         (Const::Int(v), _) => v.to_string().encode_utf16().collect(),
         (Const::Long(v), _) => v.to_string().encode_utf16().collect(),
-        (Const::Float(v), _) => merapi_check::jstring::float_to_string(*v)
+        (Const::Float(v), _) => merapi_model::jstring::float_to_string(*v)
             .encode_utf16()
             .collect(),
-        (Const::Double(v), _) => merapi_check::jstring::double_to_string(*v)
+        (Const::Double(v), _) => merapi_model::jstring::double_to_string(*v)
             .encode_utf16()
             .collect(),
     }

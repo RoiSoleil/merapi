@@ -36,7 +36,6 @@ mod infer;
 mod inherited;
 pub mod init_return;
 pub mod ir;
-pub mod jstring;
 mod lambda;
 mod lambda_serial;
 mod lambda_shape;

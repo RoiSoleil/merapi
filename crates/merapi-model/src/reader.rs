@@ -1023,6 +1023,17 @@ fn constant(cp: &ConstantPool<'_>, index: u16) -> std::result::Result<ConstValue
     })
 }
 
+fn const_value_display(value: &ConstValue) -> String {
+    match value {
+        ConstValue::Int(v) => v.to_string(),
+        ConstValue::Long(v) => v.to_string(),
+        ConstValue::Float(v) => crate::jstring::float_to_string(*v),
+        ConstValue::Double(v) => crate::jstring::double_to_string(*v),
+        ConstValue::String(s) => s.to_string(),
+        ConstValue::StringUtf16(s) => String::from_utf16_lossy(s),
+    }
+}
+
 fn constant_fits(ty: &Type, value: &ConstValue) -> bool {
     match (ty, value) {
         (Type::Primitive(p), ConstValue::Int(v)) => match p {
@@ -1487,23 +1498,98 @@ fn read_class_inner(
         };
         let mut constant_value = None;
         if let Some(index) = const_index
-            && fflags.contains(Flags::FINAL)
+            && (!ecj || fflags.contains(Flags::FINAL))
         {
             let value = constant(cp, index)?;
-            let erased = if fsig.is_some() {
-                reader.descriptor_field(fdesc.as_str())?
-            } else {
-                ty.clone()
-            };
-            let string_like = match &erased {
-                Type::Class(c) => model.class_name(c.class).as_str() == "java/lang/String",
-                _ => true,
-            };
-            if string_like {
-                if !constant_fits(&erased, &value) {
-                    return Err(format!("bad constant value for field {fname}"));
+            if ecj {
+                let erased = if fsig.is_some() {
+                    reader.descriptor_field(fdesc.as_str())?
+                } else {
+                    ty.clone()
+                };
+                let string_like = match &erased {
+                    Type::Class(c) => model.class_name(c.class).as_str() == "java/lang/String",
+                    _ => true,
+                };
+                if string_like {
+                    if !constant_fits(&erased, &value) {
+                        return Err(format!("bad constant value for field {fname}"));
+                    }
+                    constant_value = Some(value);
                 }
-                constant_value = Some(value);
+            } else if fflags.contains(Flags::FINAL) {
+                let (expected, display) = match &ty {
+                    Type::Primitive(
+                        PrimitiveType::Boolean
+                        | PrimitiveType::Byte
+                        | PrimitiveType::Char
+                        | PrimitiveType::Short
+                        | PrimitiveType::Int,
+                    ) => ("Integer", None),
+                    Type::Primitive(PrimitiveType::Long) => ("Long", None),
+                    Type::Primitive(PrimitiveType::Float) => ("Float", None),
+                    Type::Primitive(PrimitiveType::Double) => ("Double", None),
+                    Type::Class(c) if model.class_name(c.class).as_str() == "java/lang/String" => {
+                        ("String", None)
+                    }
+                    Type::Class(_) => ("", Some(ty.display(model))),
+                    _ => ("", None),
+                };
+                if let Some(display) = display {
+                    let text = format!(
+                        "variable of type '{display}' cannot have a constant value, but has one specified"
+                    );
+                    *detail = Some(BadClassDetail {
+                        text: text.clone(),
+                        raw: format!("(compiler.misc.bad.constant.value.type: {display})"),
+                        where_clause: String::new(),
+                    });
+                    return Err(text);
+                }
+                if !expected.is_empty() {
+                    let matches = matches!(
+                        (&value, expected),
+                        (ConstValue::Int(_), "Integer")
+                            | (ConstValue::Long(_), "Long")
+                            | (ConstValue::Float(_), "Float")
+                            | (ConstValue::Double(_), "Double")
+                            | (ConstValue::String(_) | ConstValue::StringUtf16(_), "String")
+                    );
+                    if !matches {
+                        let shown = const_value_display(&value);
+                        let text = format!(
+                            "bad constant value '{shown}' for {}, expected {expected}",
+                            fname.as_str()
+                        );
+                        *detail = Some(BadClassDetail {
+                            text: text.clone(),
+                            raw: format!(
+                                "(compiler.misc.bad.constant.value: {shown}, {}, {expected})",
+                                fname.as_str()
+                            ),
+                            where_clause: String::new(),
+                        });
+                        return Err(text);
+                    }
+                    if matches!(&value, ConstValue::Int(_)) && !constant_fits(&ty, &value) {
+                        let shown = const_value_display(&value);
+                        let ty_shown = ty.display(model);
+                        let text = format!(
+                            "constant value '{shown}' for {} is outside the expected range for {ty_shown}",
+                            fname.as_str()
+                        );
+                        *detail = Some(BadClassDetail {
+                            text: text.clone(),
+                            raw: format!(
+                                "(compiler.misc.bad.constant.range: {shown}, {}, {ty_shown})",
+                                fname.as_str()
+                            ),
+                            where_clause: String::new(),
+                        });
+                        return Err(text);
+                    }
+                    constant_value = Some(value);
+                }
             }
         }
         let field_bits = f.access_flags;

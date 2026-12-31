@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use merapi_check::ir::{ClassUnit, Const};
-use merapi_check::jstring::{double_to_string, float_to_string};
+use merapi_model::jstring::{double_to_string, float_to_string};
 use merapi_model::{ClassId, ConstValue, Flags, Model, Nesting};
 
 fn encode_char(unit: u16) -> String {

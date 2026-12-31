@@ -1,7 +1,7 @@
 use merapi_model::PrimitiveType;
 
 use crate::ir::{BinaryOp, Const, UnaryOp};
-use crate::jstring;
+use merapi_model::jstring;
 
 fn int(b: bool) -> Const {
     Const::Int(b as i32)
