@@ -862,7 +862,7 @@ impl Attr<'_, '_> {
             .unwrap_or_default();
         let elided = args.len() == 1 && args[0].kind() != ANNOTATION_PAIR;
         let mut values = Vec::new();
-        let mut assigned: Vec<(Symbol, SyntaxNode)> = Vec::new();
+        let mut assigned: Vec<(Symbol, SyntaxNode, merapi_span::Span)> = Vec::new();
         let mut ok = true;
         for arg in &args {
             let (name, name_pos, value) = if elided {
@@ -888,9 +888,26 @@ impl Attr<'_, '_> {
                 ok = false;
                 continue;
             };
-            let name_at = match elided && !self.syms().ecj {
-                true => self.attribute_span(arg),
-                false => self.span_at(name_pos, arg),
+            let name_at = if self.syms().ecj {
+                if elided {
+                    match ast::Annotation::cast(arg.clone())
+                        .and_then(|inner| inner.name())
+                        .map(|n| n.syntax().clone())
+                    {
+                        Some(n) => self.span_at(start(arg), &n),
+                        None => self.span_at(name_pos, arg),
+                    }
+                } else {
+                    let pair = ast::AnnotationPair::cast(arg.clone());
+                    match pair.and_then(|p| crate::enter::green_name_tok(p.syntax())) {
+                        Some(tok) => merapi_span::Span::new(self.cx.file, tok.range),
+                        None => self.span_at(name_pos, arg),
+                    }
+                }
+            } else if elided {
+                self.attribute_span(arg)
+            } else {
+                self.span_at(name_pos, arg)
             };
             let Some((element_ty, deprecated)) = self.annotation_element(ty, name, name_at) else {
                 ok = false;
@@ -912,20 +929,35 @@ impl Attr<'_, '_> {
                     name_at,
                 );
             }
-            if assigned.iter().any(|(n, _)| *n == name) {
+            if self.syms().ecj {
+                for (_, _, at) in assigned.iter().filter(|(n, _, _)| *n == name) {
+                    let shown = self.display(&Type::class(ty));
+                    self.validation_error(
+                        messages::DUPLICATE_ANNOTATION_MEMBER_VALUE,
+                        *at,
+                        &[name.as_str().to_string(), shown.clone()],
+                    );
+                    self.validation_error(
+                        messages::DUPLICATE_ANNOTATION_MEMBER_VALUE,
+                        name_at,
+                        &[name.as_str().to_string(), shown.clone()],
+                    );
+                    ok = false;
+                }
+            } else if assigned.iter().any(|(n, _, _)| *n == name) {
                 let shown = self.display(&Type::class(ty));
                 self.validation_error(
                     messages::DUPLICATE_ANNOTATION_MEMBER_VALUE,
                     name_at,
-                    &[name.as_str().to_string(), shown],
+                    &[name.as_str().to_string(), shown.clone()],
                 );
                 ok = false;
             }
-            assigned.push((name, value.clone()));
+            assigned.push((name, value.clone(), name_at));
             let mark = self.diags.len();
             let found = self.element_value(&element_ty, &value);
             if self.syms().ecj && self.diags.len() > mark {
-                self.name_attribute(mark, ty, name);
+                self.name_attribute(mark, ty, name, &element_ty);
             }
             match found {
                 Some(v) => values.push((name, v)),
@@ -944,7 +976,7 @@ impl Attr<'_, '_> {
                             && !m.flags.contains(Flags::ANNOTATION_DEFAULT)
                             && !m.is_constructor()
                             && !m.is_static_init()
-                            && !assigned.iter().any(|(n, _)| *n == m.name)
+                            && !assigned.iter().any(|(n, _, _)| *n == m.name)
                     })
                     .map(|m| m.name.as_str().to_string())
                     .collect()
@@ -952,7 +984,14 @@ impl Attr<'_, '_> {
             .unwrap_or_default();
         if !missing.is_empty() {
             let shown = self.display(&Type::class(ty));
-            let at = self.span_at(start(a.syntax()), a.syntax());
+            let at = if self.syms().ecj {
+                match a.name() {
+                    Some(name) => self.span_at(start(a.syntax()), name.syntax()),
+                    None => self.span_at(start(a.syntax()), a.syntax()),
+                }
+            } else {
+                self.span_at(start(a.syntax()), a.syntax())
+            };
             if missing.len() == 1 {
                 self.validation_error(
                     messages::ANNOTATION_MISSING_DEFAULT_VALUE,
@@ -969,7 +1008,7 @@ impl Attr<'_, '_> {
             ok = false;
         }
         if self.model().class_name(ty).as_str() == "java/lang/annotation/Target"
-            && let Some((_, value)) = assigned.first()
+            && let Some((_, value, _)) = assigned.first()
             && value.kind() == ELEMENT_VALUE_ARRAY
         {
             let mut seen: Vec<String> = Vec::new();
@@ -977,7 +1016,15 @@ impl Attr<'_, '_> {
                 let text = ident_segments(&elem).last().cloned().unwrap_or_default();
                 if seen.contains(&text) {
                     let at = self.span_of(&elem);
-                    self.validation_error(messages::REPEATED_ANNOTATION_TARGET, at, &[]);
+                    if self.syms().ecj {
+                        self.validation_error(
+                            messages::REPEATED_ANNOTATION_TARGET,
+                            at,
+                            std::slice::from_ref(&text),
+                        );
+                    } else {
+                        self.validation_error(messages::REPEATED_ANNOTATION_TARGET, at, &[]);
+                    }
                     ok = false;
                 } else {
                     seen.push(text);
@@ -995,10 +1042,10 @@ impl Attr<'_, '_> {
 
     fn ecj_warning_tokens(
         &mut self,
-        assigned: &[(Symbol, SyntaxNode)],
+        assigned: &[(Symbol, SyntaxNode, merapi_span::Span)],
         values: &[(Symbol, AValue)],
     ) {
-        let (Some((_, node)), Some((_, value))) = (assigned.first(), values.first()) else {
+        let (Some((_, node, _)), Some((_, value))) = (assigned.first(), values.first()) else {
             return;
         };
         let array = node.kind() == ELEMENT_VALUE_ARRAY;
@@ -1063,12 +1110,12 @@ impl Attr<'_, '_> {
                     .unwrap_or_default(),
             )
             .any(|m| self.model().method(m).is_some_and(|i| i.params.is_empty()));
-        if inherited {
+        if inherited || self.syms().ecj {
             let shown = self.display(&Type::class(ty));
             self.error(
                 messages::NO_ANNOTATION_MEMBER,
                 at,
-                &[name.as_str().to_string(), shown],
+                &[name.as_str().to_string(), shown.clone()],
             );
         } else {
             let location = self.types().location(ty);
@@ -1138,7 +1185,422 @@ impl Attr<'_, '_> {
         }
     }
 
+    fn ecj_element_value(&mut self, expected: &Type, node: &SyntaxNode) -> Option<AValue> {
+        self.ecj_element_value_inner(expected, node, false)
+    }
+
+    fn ecj_element_value_inner(
+        &mut self,
+        expected: &Type,
+        node: &SyntaxNode,
+        array_scalar: bool,
+    ) -> Option<AValue> {
+        let leaf_expected = match expected {
+            Type::Array(element) => element.as_ref(),
+            other => other,
+        };
+        if matches!(expected, Type::Array(_)) {
+            if node.kind() == ELEMENT_VALUE_ARRAY {
+                let mut out = Vec::new();
+                let mut ok = true;
+                let children: Vec<SyntaxNode> = node.children().collect();
+                let mut member_leaf = leaf_expected;
+                while let Type::Array(inner) = member_leaf {
+                    member_leaf = inner;
+                }
+                let scalar = member_leaf.class_id() == Some(self.syms().string)
+                    || matches!(member_leaf, Type::Primitive(_));
+                for e in &children {
+                    match self.ecj_element_value_inner(leaf_expected, e, scalar) {
+                        Some(v) => out.push(v),
+                        None => ok = false,
+                    }
+                }
+                if scalar {
+                    for child in &children {
+                        if child.kind() == ELEMENT_VALUE_ARRAY {
+                            let at = self.attribute_span(child);
+                            self.error(messages::ATTRIBUTE_VALUE_MUST_BE_CONSTANT, at, &[]);
+                            ok = false;
+                        }
+                    }
+                }
+                return ok.then_some(AValue::Array(out));
+            }
+            if let Some(expr) = ast::Expr::cast(node.clone())
+                && matches!(expr, ast::Expr::ArrayCreationExpr(_))
+            {
+                let at = self.attribute_span(node);
+                self.error(
+                    messages::ANNOTATION_VALUE_MUST_BE_ARRAY_INITIALIZER,
+                    at,
+                    &[],
+                );
+                let _ = self.expr(&expr);
+                return None;
+            }
+        }
+        if let Some(annotation) = ast::Annotation::cast(node.clone()) {
+            if let Some(c) = expected.class_id().filter(|&c| self.is_annotation_type(c)) {
+                return self.compound(&annotation, Some(c)).map(AValue::Annotation);
+            }
+            if let Type::Array(leaf) = expected
+                && let Some(c) = leaf.class_id().filter(|&c| self.is_annotation_type(c))
+            {
+                return self
+                    .compound(&annotation, Some(c))
+                    .map(|a| AValue::Array(vec![AValue::Annotation(a)]));
+            }
+            let at = self.attribute_span(node);
+            let shown = self.display(expected);
+            self.error(messages::ANNOTATION_NOT_VALID_FOR_TYPE, at, &[shown]);
+            self.annotation_of_missing_type(&annotation);
+            return None;
+        }
+        if node.kind() == ELEMENT_VALUE_ARRAY {
+            let inferred = self.ecj_initializer_type(node);
+            if let Some(ty) = inferred {
+                let args = [self.display(&ty), self.display(expected)];
+                let at = self.attribute_span(node);
+                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+            }
+            return None;
+        }
+        let expr = ast::Expr::cast(node.clone())?;
+        let mark = self.diags.len();
+        let v = match self.ecj_declared_local_value(&expr, node) {
+            Some(v) => v,
+            None => self.expr(&expr),
+        };
+        let errored = v.is_error() || matches!(v.ty, Type::Error);
+        if matches!(expected, Type::Array(_)) {
+            if errored {
+                if leaf_expected.class_id() == Some(self.syms().class)
+                    && !matches!(
+                        crate::lambda::strip_parens(&expr),
+                        ast::Expr::ClassLiteral(_)
+                    )
+                {
+                    let at = self.attribute_span(node);
+                    self.error(messages::ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL, at, &[]);
+                }
+                return None;
+            }
+            let array_value = matches!(v.ty, Type::Array(_));
+            let scalar_ok = !array_value
+                && (matches!(v.ty, Type::Null)
+                    || self.conversion_error(&v, leaf_expected).is_none());
+            if scalar_ok {
+                let scalar = self.ecj_leaf_value(leaf_expected, node, Some(&expr), &v)?;
+                return Some(AValue::Array(vec![scalar]));
+            }
+            if array_value && self.conversion_error(&v, expected).is_none() {
+                self.ecj_array_leaf_error(leaf_expected, node, &expr, &v);
+                return None;
+            }
+            self.ecj_value_mismatch(leaf_expected, expected, node, &v);
+            return None;
+        }
+        if errored {
+            if leaf_expected.class_id() == Some(self.syms().class) {
+                let inner = crate::lambda::strip_parens(&expr);
+                if !matches!(inner, ast::Expr::ClassLiteral(_)) {
+                    let at = self.attribute_span(node);
+                    self.error(messages::ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL, at, &[]);
+                } else if matches!(leaf_expected, Type::Class(c) if !c.args.is_empty())
+                    && self.diags[mark..].iter().any(|d| {
+                        d.key == messages::CANT_RESOLVE_TYPE
+                            || d.key == messages::CANT_RESOLVE_TYPE_NO_LOCATION
+                    })
+                    && let ast::Expr::ClassLiteral(cl) = &inner
+                {
+                    let type_text = cl
+                        .class_type()
+                        .map(|t| t.syntax().text().to_string())
+                        .unwrap_or_default();
+                    let shown = format!("Class<{type_text}>");
+                    let at = self.attribute_span(node);
+                    self.error(messages::CANT_RESOLVE_TYPE, at, &[shown, self.location()]);
+                }
+            }
+            return None;
+        }
+        if leaf_expected.class_id() == Some(self.syms().string)
+            && !matches!(v.ty, Type::Null)
+            && v.ty.class_id() != Some(self.syms().string)
+        {
+            self.ecj_value_mismatch(leaf_expected, expected, node, &v);
+            return None;
+        }
+        if self.conversion_error(&v, expected).is_some() {
+            self.ecj_value_mismatch(leaf_expected, expected, node, &v);
+            if array_scalar
+                && (matches!(leaf_expected, Type::Primitive(_))
+                    || leaf_expected.class_id() == Some(self.syms().string))
+                && v.constant.is_none()
+            {
+                let at = self.attribute_span(node);
+                self.error(messages::ATTRIBUTE_VALUE_MUST_BE_CONSTANT, at, &[]);
+            }
+            return None;
+        }
+        self.ecj_leaf_value(leaf_expected, node, Some(&expr), &v)
+    }
+
+    fn ecj_declared_local_value(
+        &mut self,
+        expr: &ast::Expr,
+        node: &SyntaxNode,
+    ) -> Option<crate::ir::Expr> {
+        let ast::Expr::NameExpr(n) = crate::lambda::strip_parens(expr) else {
+            return None;
+        };
+        let name_tok = n.name()?;
+        let name = ast::token_name(&name_tok).to_string();
+        let decl_node = node.ancestors().find(|n| n.kind() == LOCAL_VAR_DECL)?;
+        if !decl_node
+            .children()
+            .any(|c| c.kind() == MODIFIERS && c.text_range().contains_range(node.text_range()))
+        {
+            return None;
+        }
+        let decl = ast::LocalVarDecl::cast(decl_node)?;
+        let declarator = decl.declarators().find(|d| {
+            crate::enter::green_name_tok(d.syntax()).is_some_and(|t| t.as_str() == name)
+        })?;
+        let ty_node = decl.ty()?;
+        let resolved = self.scope.resolve_type(&ty_node, &mut Vec::new());
+        let mut ty = resolved;
+        for _ in 0..declarator.dims() {
+            ty = Type::array(ty);
+        }
+        let is_final = decl.modifiers().is_some_and(|m| m.has(FINAL_KW));
+        let constant = if is_final {
+            declarator
+                .initializer()
+                .and_then(|e| self.expr(&e).constant)
+        } else {
+            None
+        };
+        let pos = start(node);
+        Some(match constant {
+            Some(c) => crate::ir::Expr::constant(c, ty, pos),
+            None => crate::ir::Expr::new(crate::ir::ExprKind::Const, ty, pos),
+        })
+    }
+
+    fn ecj_initializer_type(&mut self, node: &SyntaxNode) -> Option<Type> {
+        let children: Vec<SyntaxNode> = node.children().collect();
+        if children.is_empty() {
+            let object = Type::class(self.syms().object);
+            return Some(Type::array(object));
+        }
+        let mut dims = 1usize;
+        let mut current = children[0].clone();
+        let mut leaf = None;
+        loop {
+            if current.kind() == ELEMENT_VALUE_ARRAY {
+                dims += 1;
+                let Some(next) = current.children().next() else {
+                    break;
+                };
+                current = next;
+                continue;
+            }
+            if let Some(expr) = ast::Expr::cast(current.clone()) {
+                let v = self.expr(&expr);
+                if !v.is_error() && !matches!(v.ty, Type::Error) {
+                    leaf = Some(v.ty);
+                }
+            }
+            break;
+        }
+        for child in children.iter().skip(1) {
+            if child.kind() == ELEMENT_VALUE_ARRAY {
+                self.ecj_initializer_type(child);
+            } else if let Some(expr) = ast::Expr::cast(child.clone()) {
+                let _ = self.expr(&expr);
+            }
+        }
+        let mut ty = leaf.unwrap_or_else(|| Type::class(self.syms().object));
+        for _ in 0..dims {
+            ty = Type::array(ty);
+        }
+        Some(ty)
+    }
+
+    fn ecj_value_mismatch(
+        &mut self,
+        leaf: &Type,
+        expected: &Type,
+        node: &SyntaxNode,
+        v: &crate::ir::Expr,
+    ) {
+        if self.is_annotation_leaf(leaf) && !self.is_annotation_leaf(&v.ty) {
+            let at = self.attribute_span(node);
+            self.error(messages::ANNOTATION_VALUE_MUST_BE_ANNOTATION, at, &[]);
+            return;
+        }
+        let at = self.attribute_span(node);
+        let found = self.ecj_found_display(&self.shown_type(v), node);
+        let found = crate::ecj_spans::capture_marks(&found);
+        let required = crate::ecj_spans::capture_marks(&self.display(expected));
+        self.error(messages::INCOMPATIBLE_TYPES, at, &[found, required]);
+    }
+
+    fn ecj_array_leaf_error(
+        &mut self,
+        leaf: &Type,
+        node: &SyntaxNode,
+        expr: &ast::Expr,
+        _v: &crate::ir::Expr,
+    ) {
+        let at = self.attribute_span(node);
+        if leaf.class_id() == Some(self.syms().string) || matches!(leaf, Type::Primitive(_)) {
+            self.error(
+                messages::ANNOTATION_VALUE_MUST_BE_ARRAY_INITIALIZER,
+                at,
+                &[],
+            );
+            return;
+        }
+        if leaf.class_id() == Some(self.syms().class) {
+            self.error(messages::ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL, at, &[]);
+            return;
+        }
+        if leaf.class_id().is_some_and(|c| self.is_annotation_type(c)) {
+            self.error(messages::ANNOTATION_VALUE_MUST_BE_ANNOTATION, at, &[]);
+            return;
+        }
+        if let Some(c) = leaf.class_id()
+            && self.is_enum_class(c)
+        {
+            let named = matches!(
+                crate::lambda::strip_parens(expr),
+                ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_)
+            );
+            if named {
+                self.error(
+                    messages::ANNOTATION_VALUE_MUST_BE_ARRAY_INITIALIZER,
+                    at,
+                    &[],
+                );
+            } else {
+                self.error(messages::ENUM_ANNOTATION_MUST_BE_ENUM_CONSTANT, at, &[]);
+            }
+        }
+    }
+
+    fn is_annotation_leaf(&self, ty: &Type) -> bool {
+        let mut ty = ty;
+        while let Type::Array(e) = ty {
+            ty = e;
+        }
+        ty.class_id().is_some_and(|c| self.is_annotation_type(c))
+    }
+
+    fn ecj_leaf_value(
+        &mut self,
+        leaf: &Type,
+        node: &SyntaxNode,
+        expr: Option<&ast::Expr>,
+        v: &crate::ir::Expr,
+    ) -> Option<AValue> {
+        let at = self.attribute_span(node);
+        if matches!(leaf, Type::Primitive(_)) || leaf.class_id() == Some(self.syms().string) {
+            let Some(c) = v.constant.clone() else {
+                self.error(messages::ATTRIBUTE_VALUE_MUST_BE_CONSTANT, at, &[]);
+                return None;
+            };
+            return match leaf {
+                Type::Primitive(p) => {
+                    let value = convert_const(c, *p)?;
+                    let tag = match p {
+                        PrimitiveType::Byte => b'B',
+                        PrimitiveType::Char => b'C',
+                        PrimitiveType::Double => b'D',
+                        PrimitiveType::Float => b'F',
+                        PrimitiveType::Int => b'I',
+                        PrimitiveType::Long => b'J',
+                        PrimitiveType::Short => b'S',
+                        PrimitiveType::Boolean => b'Z',
+                    };
+                    Some(AValue::Const { tag, value })
+                }
+                _ => Some(AValue::Const {
+                    tag: b's',
+                    value: c,
+                }),
+            };
+        }
+        if leaf.class_id() == Some(self.syms().class) {
+            let class_literal = expr.is_some_and(|e| {
+                matches!(crate::lambda::strip_parens(e), ast::Expr::ClassLiteral(_))
+            });
+            if !class_literal {
+                self.error(messages::ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL, at, &[]);
+                return None;
+            }
+            if let crate::ir::ExprKind::ClassLit(t) = &v.kind {
+                return Some(AValue::Class(self.types().erasure(t)));
+            }
+            return None;
+        }
+        if let Some(c) = leaf.class_id()
+            && self.is_annotation_type(c)
+        {
+            self.error(messages::ANNOTATION_VALUE_MUST_BE_ANNOTATION, at, &[]);
+            return None;
+        }
+        if let Some(c) = leaf.class_id()
+            && self.is_enum_class(c)
+        {
+            if matches!(v.ty, Type::Null) {
+                self.error(messages::ENUM_ANNOTATION_MUST_BE_ENUM_CONSTANT, at, &[]);
+                return None;
+            }
+            let named = expr.is_some_and(|e| {
+                matches!(
+                    crate::lambda::strip_parens(e),
+                    ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_)
+                )
+            });
+            if let crate::ir::ExprKind::StaticField { field, .. } = &v.kind
+                && named
+                && self.is_enum_class(field.owner)
+            {
+                return Some(AValue::Enum {
+                    ty: field.owner,
+                    name: field.name,
+                });
+            }
+            if named
+                && let crate::ir::ExprKind::StaticField { field, .. } = &v.kind
+                && let Ok(Some(f)) = self
+                    .model()
+                    .declared_field(field.owner, field.name.as_str())
+                && self
+                    .model()
+                    .field(f)
+                    .is_some_and(|f| matches!(f.ty, Type::Array(_)))
+            {
+                self.error(
+                    messages::ANNOTATION_VALUE_MUST_BE_ARRAY_INITIALIZER,
+                    at,
+                    &[],
+                );
+                return None;
+            }
+            self.error(messages::ENUM_ANNOTATION_MUST_BE_ENUM_CONSTANT, at, &[]);
+            return None;
+        }
+        None
+    }
+
     pub(crate) fn element_value(&mut self, expected: &Type, node: &SyntaxNode) -> Option<AValue> {
+        if self.syms().ecj {
+            return self.ecj_element_value(expected, node);
+        }
         if let Type::Array(elem) = expected {
             let elems: Vec<SyntaxNode> = match node.kind() {
                 ELEMENT_VALUE_ARRAY => node.children().collect(),
@@ -1146,7 +1608,7 @@ impl Attr<'_, '_> {
                     if let Some(ast::Expr::ArrayCreationExpr(n)) = ast::Expr::cast(node.clone()) {
                         let at = match n.element_type() {
                             Some(t) => self.span_at(start(t.syntax()), t.syntax()),
-                            None => self.span_of(node),
+                            None => self.attribute_span(node),
                         };
                         self.error(messages::NEW_NOT_ALLOWED_IN_ANNOTATION, at, &[]);
                         if !self.syms().ecj {
@@ -1174,7 +1636,7 @@ impl Attr<'_, '_> {
                     .is_some_and(|c| crate::enter::is_unresolved_class(self.model(), c));
         if node.kind() == ELEMENT_VALUE_ARRAY {
             if !error_ty {
-                let at = self.span_of(node);
+                let at = self.attribute_span(node);
                 self.error(messages::ANNOTATION_VALUE_NOT_ALLOWABLE_TYPE, at, &[]);
             }
             for e in node.children() {
@@ -1187,7 +1649,7 @@ impl Attr<'_, '_> {
             if let Some(a) = ast::Annotation::cast(node.clone()) {
                 return self.compound(&a, Some(c)).map(AValue::Annotation);
             }
-            let at = self.span_of(node);
+            let at = self.attribute_span(node);
             self.error(messages::ANNOTATION_VALUE_MUST_BE_ANNOTATION, at, &[]);
             if !self.syms().ecj {
                 let _ = self.element_value(&Type::Error, node);
@@ -1196,7 +1658,7 @@ impl Attr<'_, '_> {
         }
         if let Some(a) = ast::Annotation::cast(node.clone()) {
             if !error_ty {
-                let at = self.span_of(node);
+                let at = self.attribute_span(node);
                 let shown = self.display(expected);
                 self.error(messages::ANNOTATION_NOT_VALID_FOR_TYPE, at, &[shown]);
             }
@@ -1208,12 +1670,12 @@ impl Attr<'_, '_> {
             && let ast::Expr::ArrayCreationExpr(n) = &expr
         {
             if !error_ty {
-                let at = self.span_of(node);
+                let at = self.attribute_span(node);
                 self.error(messages::ANNOTATION_VALUE_NOT_ALLOWABLE_TYPE, at, &[]);
             }
             let at = match n.element_type() {
                 Some(t) => self.span_at(start(t.syntax()), t.syntax()),
-                None => self.span_of(node),
+                None => self.attribute_span(node),
             };
             self.error(messages::NEW_NOT_ALLOWED_IN_ANNOTATION, at, &[]);
             self.created_elements(n, &Type::Error);
@@ -1255,7 +1717,7 @@ impl Attr<'_, '_> {
                     Some(AValue::Class(self.types().erasure(t)))
                 }
                 _ => {
-                    let at = self.span_of(node);
+                    let at = self.attribute_span(node);
                     self.error(messages::ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL, at, &[]);
                     None
                 }
@@ -1300,11 +1762,11 @@ impl Attr<'_, '_> {
                     name: field.name,
                 });
             }
-            let at = self.span_of(node);
+            let at = self.attribute_span(node);
             self.error(messages::ENUM_ANNOTATION_MUST_BE_ENUM_CONSTANT, at, &[]);
             return None;
         }
-        let at = self.span_of(node);
+        let at = self.attribute_span(node);
         self.error(messages::ANNOTATION_VALUE_NOT_ALLOWABLE_TYPE, at, &[]);
         let _ = self.value(&expr);
         None
@@ -1325,7 +1787,7 @@ impl Attr<'_, '_> {
         self.span_at(pos, node)
     }
 
-    fn name_attribute(&mut self, mark: usize, annotation: ClassId, name: Symbol) {
+    fn name_attribute(&mut self, mark: usize, annotation: ClassId, name: Symbol, expected: &Type) {
         let keys = [
             messages::ANNOTATION_VALUE_NOT_ALLOWABLE_TYPE,
             messages::NEW_NOT_ALLOWED_IN_ANNOTATION,
@@ -1334,11 +1796,28 @@ impl Attr<'_, '_> {
             messages::ATTRIBUTE_VALUE_MUST_BE_CONSTANT,
             messages::ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL,
             messages::ENUM_ANNOTATION_MUST_BE_ENUM_CONSTANT,
+            messages::ANNOTATION_VALUE_MUST_BE_ARRAY_INITIALIZER,
         ];
         let owner = self.ecj_short_type(&Type::class(annotation));
+        let mut leaf = expected;
+        while let Type::Array(e) = leaf {
+            leaf = e;
+        }
+        let expected_short = leaf
+            .class_id()
+            .map(|c| self.ecj_short_type(&Type::class(c)));
         for d in self.diags.iter_mut().skip(mark) {
-            if keys.contains(&d.key) && d.args.is_empty() {
-                d.args = vec![format!("{owner}.{name}")];
+            if !keys.contains(&d.key) {
+                continue;
+            }
+            if d.key == messages::ANNOTATION_VALUE_MUST_BE_ANNOTATION {
+                if d.args.is_empty()
+                    && let Some(leaf) = &expected_short
+                {
+                    d.args = vec![owner.clone(), name.as_str().to_string(), leaf.clone()];
+                }
+            } else if d.args.is_empty() {
+                d.args = vec![owner.clone(), name.as_str().to_string()];
             }
         }
     }
@@ -3973,7 +4452,7 @@ fn collect_annotations(
                 let mark = attr.diags.len();
                 let found = attr.element_value(&minfo.ret, &value);
                 if attr.syms().ecj && attr.diags.len() > mark {
-                    attr.name_attribute(mark, cx.class, minfo.name);
+                    attr.name_attribute(mark, cx.class, minfo.name, &minfo.ret);
                 }
                 found
             }),

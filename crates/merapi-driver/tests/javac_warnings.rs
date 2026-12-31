@@ -513,3 +513,21 @@ class Main {
         );
     }
 }
+
+#[test]
+fn nested_annotation_values_match_javac() {
+    compare_since(
+        21,
+        r#"import java.lang.annotation.*;
+class Main {
+    @Out(inner = @In(i2 = 1)) int x;
+    @IA({null}) int y;
+    @interface In { In2 i2(); }
+    @interface In2 { int x() default 1; }
+    @interface Out { In inner(); }
+    @interface IA { In2[] value(); }
+}
+"#,
+        &["-proc:none"],
+    );
+}

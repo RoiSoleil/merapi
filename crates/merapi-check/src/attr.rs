@@ -3568,7 +3568,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         let inner = self.unparenthesized(node);
         let node = inner.as_ref().unwrap_or(node);
         if let Some(key) = self.conversion_error(&e, target) {
-            let at = self.span_of(node);
+            let at = if self.cx.sources.options.ecj.active && node.kind() == CLASS_LITERAL {
+                Span::new(self.cx.file, crate::unused::trimmed_range(node))
+            } else {
+                self.span_of(node)
+            };
             let required = if self.cx.sources.options.ecj.active && mentions_captured(target) {
                 let anchor = node
                     .parent()

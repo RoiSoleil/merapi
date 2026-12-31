@@ -749,6 +749,10 @@ pub(crate) fn anchor_captures(text: &str, anchor: TextSize) -> String {
     out
 }
 
+pub(crate) fn capture_marks(arg: &str) -> String {
+    capture_ordinals(arg, 1, |_| 1)
+}
+
 fn capture_ordinals(arg: &str, base: u32, base_at: impl Fn(u32) -> u32) -> String {
     let mark = crate::expr::CAPTURE_ORD;
     let mut out = String::with_capacity(arg.len());

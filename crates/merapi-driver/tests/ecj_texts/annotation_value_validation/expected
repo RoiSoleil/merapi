@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in A.java (at line 4)
+	@Ann(value = new int[] { 1, 2 })
+	             ^^^^^^^^^^^^^^^^^^
+The value for annotation attribute Ann.value must be an array initializer
+----------
+1 problem (1 error)

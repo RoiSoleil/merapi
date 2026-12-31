@@ -9621,7 +9621,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             let mut v = self.expr(&inner);
             self.expected = None;
             if v.is_error() {
-                return self.failed_assignment(target, pos);
+                return match self.syms().ecj {
+                    true => Expr::new(ExprKind::Error, target, pos),
+                    false => self.failed_assignment(target, pos),
+                };
             }
             if self.syms().ecj && components.len() > 1 && self.ecj_unsafe_functional_cast(&target) {
                 let at = self.span_of(inner.syntax());
@@ -9665,6 +9668,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(ExprKind::Error, target, pos);
         }
         if v.is_error() || matches!(target, Type::Error) {
+            if self.syms().ecj && v.is_error() && !matches!(target, Type::Error) {
+                return Expr::new(ExprKind::Error, target, pos);
+            }
             return Expr::error(pos);
         }
         let inner_ok = ecj_mark.is_some_and(|n| {
