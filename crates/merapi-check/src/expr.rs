@@ -2763,7 +2763,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             l.parameters().iter().any(|p| p.ty().is_none() && named(p))
         })?;
         let list = lambda.syntax().ancestors().find(|a| a.kind() == ARG_LIST)?;
-        list.parent().filter(|p| p.kind() == METHOD_CALL)
+        list.parent().filter(|p| p.kind() == METHOD_CALL)?;
+        Some(lambda.syntax().clone())
     }
 
     #[cold]
@@ -2799,8 +2800,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             && let Some(site) = self.types().erasure(&ty).class_id()
         {
             let (cands, _) = self.method_candidates_shared(&ty, site, name.text(), None);
-            let mut params = cands.iter().flat_map(|c| c.params.iter());
-            found = params.find_map(|p| crate::enter::missing_class(model, p));
+            let args: Vec<ast::Expr> = mc.args().map(|a| a.args().collect()).unwrap_or_default();
+            for cand in &cands {
+                for (i, p) in cand.params.iter().enumerate() {
+                    if let Some(class) = crate::enter::missing_class(model, p) {
+                        found = Some(class);
+                        if let Some(arg) = args.get(i) {
+                            at = self.span_at(start(arg.syntax()), arg.syntax());
+                        }
+                        break;
+                    }
+                }
+                if found.is_some() {
+                    break;
+                }
+            }
         }
         if let Some(class) = found.filter(|&c| !self.cx.sources.is_unresolved_name(c)) {
             let d = crate::enter::missing_class_file(model, class, at);
