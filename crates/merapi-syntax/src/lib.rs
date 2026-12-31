@@ -142,6 +142,7 @@ pub struct ParseOptions {
     pub restricted_array_bracket: bool,
     pub javac: u32,
     pub modified_locals: bool,
+    pub no_line_doc_comments: bool,
 }
 
 impl ParseOptions {
@@ -160,6 +161,7 @@ impl ParseOptions {
             restricted_array_bracket: false,
             javac: 0,
             modified_locals: false,
+            no_line_doc_comments: false,
         }
     }
 }
@@ -194,6 +196,9 @@ pub fn parse_repaired(text: &str, mut options: ParseOptions, repairs: &[Repair])
 fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
     if !options.ecj {
         lexed.expose_unclosed_comment();
+    }
+    if options.no_line_doc_comments {
+        lexed.disable_line_doc_comments();
     }
     if matches!(options.javac, 1..26) && !options.ecj && lexed.has_errors() {
         lexed.end_at_eoi();

@@ -152,6 +152,17 @@ impl<'a> Lexed<'a> {
         }
     }
 
+    pub(crate) fn disable_line_doc_comments(&mut self) {
+        for token in &mut self.tokens {
+            if token.1 == DOC_LINE_COMMENT {
+                token.1 = LINE_COMMENT;
+            }
+            if token.2 == DOC_LINE_COMMENT {
+                token.2 = LINE_COMMENT;
+            }
+        }
+    }
+
     #[cold]
     pub(crate) fn end_at_eoi(&mut self) {
         let end = |c: char| c.is_whitespace() || c == EOI as char;

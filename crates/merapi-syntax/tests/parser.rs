@@ -823,6 +823,7 @@ fn syntax_errors_mirror_javac() {
             restricted_array_bracket: false,
             javac: 0,
             modified_locals: false,
+            no_line_doc_comments: false,
         },
     );
     assert!(!parse.has_errors());
@@ -842,6 +843,7 @@ fn syntax_errors_mirror_javac() {
             restricted_array_bracket: false,
             javac: 0,
             modified_locals: false,
+            no_line_doc_comments: false,
         },
     );
     assert_eq!(parse.errors()[0].key, messages::EXPECTED_MODULE_OR_OPEN);
@@ -1418,4 +1420,23 @@ fn only_the_depth_of_the_tree_limits_the_parser() {
         assert!(deepest.errors().is_empty(), "{open}");
         assert!(nested(MAX_DEPTH).is_too_deep(), "{open}");
     }
+}
+
+#[test]
+fn disable_line_doc_comments_demotes_them() {
+    let kinds = |options: ParseOptions| -> Vec<SyntaxKind> {
+        parse_with("/// doc\nclass A {}", options)
+            .syntax_node()
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .map(|token| token.kind())
+            .collect()
+    };
+    assert!(kinds(ParseOptions::default()).contains(&DOC_LINE_COMMENT));
+    let disabled = kinds(ParseOptions {
+        no_line_doc_comments: true,
+        ..ParseOptions::default()
+    });
+    assert!(!disabled.contains(&DOC_LINE_COMMENT));
+    assert!(disabled.contains(&LINE_COMMENT));
 }

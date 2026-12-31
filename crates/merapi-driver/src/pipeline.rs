@@ -398,6 +398,7 @@ fn parse_file(
     file: FileId,
     lang: merapi_check::features::Lang,
     deepest: &Deepest,
+    no_line_doc_comments: bool,
 ) -> (FileId, ParsedFile, Vec<Diagnostic>) {
     let source = sources.get(file);
     let source_level = lang.source;
@@ -413,6 +414,7 @@ fn parse_file(
         ecj: lang.ecj,
         restricted_array_bracket: lang.javac <= 27 && !lang.ecj,
         javac: if lang.ecj { 0 } else { lang.javac },
+        no_line_doc_comments,
         ..ParseOptions::for_path(source.path())
     };
     let parse = merapi_syntax::parse_with(source.text(), options);
@@ -1257,6 +1259,11 @@ fn attempt(
         force_preview,
     );
     lang.ecj = options.ecj.is_some();
+    let no_line_doc_comments = !lang.ecj
+        && options
+            .flags
+            .iter()
+            .any(|f| f == "--disable-line-doc-comments");
     if let Some(d) = options
         .ecj
         .as_ref()
@@ -1422,7 +1429,7 @@ fn attempt(
             let parsed = largest_first(
                 &unparsed,
                 |file| sources.get(*file).text().len(),
-                |&file| parse_file(sources, file, lang, &deepest),
+                |&file| parse_file(sources, file, lang, &deepest, no_line_doc_comments),
             );
             for (file, unit, diagnostics) in parsed {
                 parsed_cache.insert(file, (unit, diagnostics));
@@ -1478,7 +1485,8 @@ fn attempt(
                         if let Some(&times) = entered_times.get(&original) {
                             entered_times.insert(id, times);
                         }
-                        let (_, unit, diagnostics) = parse_file(sources, id, lang, &deepest);
+                        let (_, unit, diagnostics) =
+                            parse_file(sources, id, lang, &deepest, no_line_doc_comments);
                         if diagnostics
                             .iter()
                             .any(|d| d.severity == merapi_diag::Severity::Error)
@@ -1544,7 +1552,7 @@ fn attempt(
             .collect();
         let size = |file: &FileId| sources.get(*file).text().len();
         let fresh = largest_first(&missing, size, |&file| {
-            parse_file(sources, file, lang, &deepest)
+            parse_file(sources, file, lang, &deepest, no_line_doc_comments)
         });
         for (file, unit, mut diagnostics) in fresh {
             if let Some(config) = &options.ecj {
@@ -1853,7 +1861,8 @@ fn attempt(
                 Some((id, (unit, diagnostics))) => (id, unit.clone(), diagnostics.clone()),
                 None => {
                     let (id, _) = load_source(sources, charset, encoding_name, lang.ecj, path)?;
-                    let (_, unit, diagnostics) = parse_file(sources, id, lang, &deepest);
+                    let (_, unit, diagnostics) =
+                        parse_file(sources, id, lang, &deepest, no_line_doc_comments);
                     (id, unit, diagnostics)
                 }
             };
