@@ -1755,6 +1755,7 @@ modules/too-many-modules
 modules/type-clashes-required-package
 modules/unnamed-not-visible
 modules/unresolved-module-lints
+modules/uses-unexported-package-position
 modules/warn-bad-name-each-component
 modules/warn-bad-name-for-option
 plugins/attr-error

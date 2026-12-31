@@ -452,6 +452,13 @@ fn resolve_name(
     }
     let model = cx.model;
     let at = name_span(cx.file, name);
+    let full_at = Span::new(
+        cx.file,
+        TextRange::new(
+            name.syntax().text_range().start(),
+            name.syntax().text_range().end(),
+        ),
+    );
     let last = segments.last().cloned().unwrap_or_default();
     if segments.len() == 1 {
         let d = match cx.sources.options.ecj.active {
@@ -483,7 +490,7 @@ fn resolve_name(
             east: None,
         }
     });
-    if let Some(d) = invisible_package(model, module, &prefix, at, true, ecj_site) {
+    if let Some(d) = invisible_package(model, module, &prefix, full_at, true, ecj_site) {
         diagnostics.push(d);
     } else if cx.sources.options.ecj.active {
         let known = |package: &str| {
