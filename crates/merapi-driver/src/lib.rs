@@ -403,6 +403,7 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
     let mut options = match options::parse_command_line(mode, all_args, refuse_launcher_args) {
         Ok(options) => options,
         Err(diagnostic) => {
+            early.raw = false;
             return early.fail(
                 mode,
                 requested_format,
