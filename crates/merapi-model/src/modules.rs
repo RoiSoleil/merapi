@@ -50,23 +50,67 @@ pub const ALL_MODULE_PATH: &str = "ALL-MODULE-PATH";
 pub const ALL_DEFAULT: &str = "ALL-DEFAULT";
 
 pub(crate) enum Found {
-    Explicit { info: ModuleInfo, entry: Entry },
-    Automatic { name: String, entry: Entry },
+    Explicit {
+        info: ModuleInfo,
+        entry: Entry,
+    },
+    Automatic {
+        name: String,
+        entry: Entry,
+    },
+    Invalid {
+        name: String,
+        error: ModulePathError,
+        entry: Entry,
+    },
 }
 
 impl Found {
     pub(crate) fn name(&self) -> &str {
         match self {
             Found::Explicit { info, .. } => info.name.as_str(),
-            Found::Automatic { name, .. } => name,
+            Found::Automatic { name, .. } | Found::Invalid { name, .. } => name,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BadModuleInfoReason {
+    IllegalStart,
+    NameMismatch { actual: String, expected: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeferredModuleError {
+    pub module: String,
+    pub error: ModulePathError,
+    pub system: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModulePathError {
     Unnamed(PathBuf),
     Unreadable(PathBuf),
+    BadModuleInfo(PathBuf),
+    AnachronisticModuleInfo {
+        module: String,
+        path: PathBuf,
+        major: u16,
+        minor: u16,
+    },
+    BadOpenModule {
+        module: String,
+        path: PathBuf,
+    },
+    InvalidModuleInfo {
+        module: String,
+        path: PathBuf,
+        reason: BadModuleInfoReason,
+    },
+    Duplicate {
+        name: String,
+        system: bool,
+    },
 }
 
 pub(crate) fn is_jmod(path: &Path, ecj: bool) -> bool {
@@ -169,7 +213,7 @@ fn open_jmod(path: &Path, ecj: bool, errors: &mut Vec<ModulePathError>) -> Optio
     found
 }
 
-fn open_module(
+fn open_module_ecj(
     path: &Path,
     release: Option<u32>,
     ecj: bool,
@@ -199,44 +243,256 @@ fn open_module(
     }
 }
 
+fn open_javac_module(
+    path: &Path,
+    release: Option<u32>,
+    lazy: bool,
+    errors: &mut Vec<ModulePathError>,
+) -> Option<Found> {
+    if is_jmod(path, false) && !path.is_dir() {
+        return open_jmod(path, false, errors);
+    }
+    let entry = match Entry::open(path, release) {
+        Ok(Some(entry)) => entry,
+        _ => {
+            if path.exists() && path.is_file() {
+                errors.push(ModulePathError::Unreadable(path.to_path_buf()));
+            }
+            return None;
+        }
+    };
+    let module_info_path = if path.is_dir() {
+        path.join("module-info.class")
+    } else {
+        PathBuf::from(format!("{}(/module-info.class)", path.display()))
+    };
+    let bytes = entry.read("module-info").ok().flatten();
+    if lazy {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let Some(bytes) = bytes else {
+            return Some(Found::Invalid {
+                name: name.clone(),
+                error: ModulePathError::InvalidModuleInfo {
+                    module: name,
+                    path: module_info_path,
+                    reason: BadModuleInfoReason::IllegalStart,
+                },
+                entry,
+            });
+        };
+        return Some(match merapi_classfile::ClassFile::parse(&bytes) {
+            Err(_) => Found::Invalid {
+                name: name.clone(),
+                error: ModulePathError::InvalidModuleInfo {
+                    module: name,
+                    path: module_info_path,
+                    reason: BadModuleInfoReason::IllegalStart,
+                },
+                entry,
+            },
+            Ok(cf) if cf.major_version < 53 => Found::Invalid {
+                name: name.clone(),
+                error: ModulePathError::AnachronisticModuleInfo {
+                    module: name,
+                    path: module_info_path,
+                    major: cf.major_version,
+                    minor: cf.minor_version,
+                },
+                entry,
+            },
+            Ok(_) => match crate::reader::read_module_info(&bytes) {
+                Err(_) => Found::Invalid {
+                    name: name.clone(),
+                    error: ModulePathError::InvalidModuleInfo {
+                        module: name,
+                        path: module_info_path,
+                        reason: BadModuleInfoReason::IllegalStart,
+                    },
+                    entry,
+                },
+                Ok(info) => {
+                    if info.name.as_str() != name {
+                        let actual = info.name.as_str().to_string();
+                        Found::Invalid {
+                            name: name.clone(),
+                            error: ModulePathError::InvalidModuleInfo {
+                                module: name.clone(),
+                                path: module_info_path,
+                                reason: BadModuleInfoReason::NameMismatch {
+                                    actual,
+                                    expected: name,
+                                },
+                            },
+                            entry,
+                        }
+                    } else if info.is_open() && !info.opens.is_empty() {
+                        Found::Invalid {
+                            name: name.clone(),
+                            error: ModulePathError::BadOpenModule {
+                                module: name,
+                                path: module_info_path,
+                            },
+                            entry,
+                        }
+                    } else {
+                        Found::Explicit { info, entry }
+                    }
+                }
+            },
+        });
+    }
+    let Some(bytes) = bytes else {
+        return match &entry {
+            Entry::Jar(jar) => {
+                let name = match jar.automatic_module_name() {
+                    Some(name) if is_module_name(&name) => Some(name),
+                    Some(_) => None,
+                    None => automatic_name(path),
+                };
+                let Some(name) = name else {
+                    errors.push(ModulePathError::Unnamed(path.to_path_buf()));
+                    return None;
+                };
+                Some(Found::Automatic { name, entry })
+            }
+            Entry::Directory(_) => None,
+        };
+    };
+    let cf = match merapi_classfile::ClassFile::parse(&bytes) {
+        Ok(cf) => cf,
+        Err(_) => {
+            errors.push(ModulePathError::BadModuleInfo(path.to_path_buf()));
+            return None;
+        }
+    };
+    if cf.major_version < 53 {
+        errors.push(ModulePathError::BadModuleInfo(path.to_path_buf()));
+        return None;
+    }
+    let info = match crate::reader::read_module_info(&bytes) {
+        Ok(info) => info,
+        Err(_) => {
+            errors.push(ModulePathError::BadModuleInfo(path.to_path_buf()));
+            return None;
+        }
+    };
+    let name = info.name.as_str().to_string();
+    if info.is_open() && !info.opens.is_empty() {
+        return Some(Found::Invalid {
+            name: name.clone(),
+            error: ModulePathError::BadOpenModule {
+                module: name,
+                path: module_info_path,
+            },
+            entry,
+        });
+    }
+    Some(Found::Explicit { info, entry })
+}
+
 pub(crate) fn scan_module_path(
     paths: &[PathBuf],
     release: Option<u32>,
     ecj: bool,
+    system: bool,
     errors: &mut Vec<ModulePathError>,
 ) -> Vec<Found> {
     use rayon::prelude::*;
     let mut candidates: Vec<PathBuf> = Vec::new();
-    for path in paths {
+    if ecj {
+        for path in paths {
+            if path.is_dir() && crate::classpath::exact_file(path, "module-info.class").is_none() {
+                let Ok(children) = std::fs::read_dir(path) else {
+                    continue;
+                };
+                let mut children: Vec<PathBuf> = children.flatten().map(|e| e.path()).collect();
+                children.sort();
+                candidates.extend(children.into_iter().filter(|child| {
+                    let is_jar = child.extension().is_some_and(|e| e == "jar");
+                    ((is_jar || is_jmod(child, ecj)) && child.is_file())
+                        || crate::classpath::exact_file(child, "module-info.class").is_some()
+                }));
+                continue;
+            }
+            candidates.push(path.clone());
+        }
+        let opened: Vec<(Option<Found>, Vec<ModulePathError>)> = candidates
+            .par_iter()
+            .map(|path| {
+                let mut failed = Vec::new();
+                (open_module_ecj(path, release, ecj, &mut failed), failed)
+            })
+            .collect();
+        let mut out: Vec<Found> = Vec::new();
+        for (found, failed) in opened {
+            errors.extend(failed);
+            if let Some(found) = found
+                && !out.iter().any(|f| f.name() == found.name())
+            {
+                out.push(found);
+            }
+        }
+        return out;
+    }
+    let mut groups: Vec<(usize, PathBuf, bool)> = Vec::new();
+    for (group, path) in paths.iter().enumerate() {
         if path.is_dir() && crate::classpath::exact_file(path, "module-info.class").is_none() {
             let Ok(children) = std::fs::read_dir(path) else {
                 continue;
             };
             let mut children: Vec<PathBuf> = children.flatten().map(|e| e.path()).collect();
             children.sort();
-            candidates.extend(children.into_iter().filter(|child| {
-                let is_jar = child.extension().is_some_and(|e| e == "jar");
-                ((is_jar || is_jmod(child, ecj)) && child.is_file())
-                    || crate::classpath::exact_file(child, "module-info.class").is_some()
-            }));
+            for child in children {
+                if child.is_file()
+                    && (child.extension().is_some_and(|e| e == "jar") || is_jmod(&child, false))
+                {
+                    groups.push((group, child, false));
+                } else if child.is_dir()
+                    && crate::classpath::exact_file(&child, "module-info.class").is_some()
+                {
+                    let Some(name) = child.file_name().and_then(|n| n.to_str()) else {
+                        continue;
+                    };
+                    if is_module_name(name) {
+                        groups.push((group, child, true));
+                    }
+                }
+            }
             continue;
         }
-        candidates.push(path.clone());
+        groups.push((group, path.clone(), false));
     }
-    let opened: Vec<(Option<Found>, Vec<ModulePathError>)> = candidates
+    let opened: Vec<(usize, Option<Found>, Vec<ModulePathError>)> = groups
         .par_iter()
-        .map(|path| {
+        .map(|&(group, ref path, lazy)| {
             let mut failed = Vec::new();
-            (open_module(path, release, ecj, &mut failed), failed)
+            (
+                group,
+                open_javac_module(path, release, lazy, &mut failed),
+                failed,
+            )
         })
         .collect();
     let mut out: Vec<Found> = Vec::new();
-    for (found, failed) in opened {
+    let mut out_groups: Vec<usize> = Vec::new();
+    for (group, found, failed) in opened {
         errors.extend(failed);
-        if let Some(found) = found
-            && !out.iter().any(|f| f.name() == found.name())
-        {
-            out.push(found);
+        if let Some(found) = found {
+            if let Some(index) = out.iter().position(|f| f.name() == found.name()) {
+                if out_groups[index] == group {
+                    errors.push(ModulePathError::Duplicate {
+                        name: found.name().to_string(),
+                        system,
+                    });
+                }
+            } else {
+                out.push(found);
+                out_groups.push(group);
+            }
         }
     }
     out

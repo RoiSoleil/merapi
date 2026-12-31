@@ -512,6 +512,30 @@ pub const CANT_READ_MODULE_FILE: MessageKey = MessageKey {
     raw: "compiler.err.locn.cant.read.file: {0}",
 };
 
+pub const BAD_MODULE_INFO: MessageKey = MessageKey {
+    code: "M0138",
+    merapi: "bad module-info in {0}",
+    javac: "problem reading module-info.class in {0}",
+    ecj: "bad module-info in {0}",
+    raw: "compiler.err.locn.bad.module-info: {0}",
+};
+
+pub const DUPLICATE_MODULE_ON_PATH: MessageKey = MessageKey {
+    code: "M0139",
+    merapi: "duplicate module on module path: {0}",
+    javac: "duplicate module on application module path\n  module in {0}",
+    ecj: "duplicate module on module path: {0}",
+    raw: "compiler.err.duplicate.module.on.path: (compiler.misc.locn.module_path), {0}",
+};
+
+pub const DUPLICATE_MODULE_ON_UPGRADE_PATH: MessageKey = MessageKey {
+    code: "M4764",
+    merapi: "duplicate module on upgrade module path: {0}",
+    javac: "duplicate module on upgrade module path\n  module in {0}",
+    ecj: "duplicate module on upgrade module path: {0}",
+    raw: "compiler.err.duplicate.module.on.path: (compiler.misc.locn.upgrade_module_path), {0}",
+};
+
 pub const HOST_MESSAGE: MessageKey = MessageKey {
     code: "M0133",
     merapi: "{0}",

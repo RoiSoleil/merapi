@@ -983,21 +983,114 @@ pub fn graph_diagnostics(
             );
         }
     }
-    for error in model.module_path_errors() {
-        let (key, path) = match error {
+    let ecj = options.mode == merapi_diag::Mode::Ecj;
+    let deferred: Vec<&merapi_model::ModulePathError> = if ecj {
+        Vec::new()
+    } else {
+        model
+            .deferred_module_errors()
+            .iter()
+            .filter(|error| {
+                error.system
+                    || model
+                        .module(&error.module)
+                        .is_some_and(|module| model.in_graph(module))
+            })
+            .map(|error| &error.error)
+            .collect()
+    };
+    let errors = model.module_path_errors().iter().chain(deferred);
+    for error in errors {
+        match error {
             merapi_model::ModulePathError::Unnamed(jar) => {
-                (messages::CANT_GET_MODULE_NAME_FOR_JAR, jar)
+                out.push(
+                    Diagnostic::error(messages::CANT_GET_MODULE_NAME_FOR_JAR)
+                        .arg(merapi_diag::display_path(jar)),
+                );
             }
-            merapi_model::ModulePathError::Unreadable(_)
-                if options.mode == merapi_diag::Mode::Ecj =>
-            {
-                continue;
-            }
+            merapi_model::ModulePathError::Unreadable(_) if ecj => {}
             merapi_model::ModulePathError::Unreadable(path) => {
-                (messages::CANT_READ_MODULE_FILE, path)
+                out.push(
+                    Diagnostic::error(messages::CANT_READ_MODULE_FILE)
+                        .arg(merapi_diag::display_path(path)),
+                );
             }
-        };
-        out.push(Diagnostic::error(key).arg(merapi_diag::display_path(path)));
+            merapi_model::ModulePathError::BadModuleInfo(_) if ecj => {}
+            merapi_model::ModulePathError::BadModuleInfo(path) => {
+                out.push(
+                    Diagnostic::error(messages::BAD_MODULE_INFO)
+                        .arg(merapi_diag::display_path(path)),
+                );
+            }
+            merapi_model::ModulePathError::AnachronisticModuleInfo { .. } if ecj => {}
+            merapi_model::ModulePathError::AnachronisticModuleInfo {
+                module,
+                path,
+                major,
+                minor,
+            } => {
+                let qualified = format!("{module}.module-info");
+                out.push(
+                    Diagnostic::error(merapi_check::messages::CANT_ACCESS_BAD_CLASS_FILE)
+                        .arg("module-info")
+                        .arg(merapi_diag::display_path(path))
+                        .arg(format!(
+                            "module declaration found in version {major}.{minor} classfile"
+                        ))
+                        .arg(qualified)
+                        .arg(format!(
+                            "(compiler.misc.anachronistic.module.info: {major}, {minor})"
+                        )),
+                );
+            }
+            merapi_model::ModulePathError::BadOpenModule { .. } if ecj => {}
+            merapi_model::ModulePathError::BadOpenModule { module, path } => {
+                let qualified = format!("{module}.module-info");
+                out.push(
+                    Diagnostic::error(merapi_check::messages::CANT_ACCESS_BAD_CLASS_FILE)
+                        .arg("module-info")
+                        .arg(merapi_diag::display_path(path))
+                        .arg(format!("open module {module} has non-zero opens_count"))
+                        .arg(qualified)
+                        .arg(format!("(compiler.misc.module.non.zero.opens: {module})")),
+                );
+            }
+            merapi_model::ModulePathError::InvalidModuleInfo { .. } if ecj => {}
+            merapi_model::ModulePathError::InvalidModuleInfo {
+                module,
+                path,
+                reason,
+            } => {
+                let qualified = format!("{module}.module-info");
+                let (text, nested) = match reason {
+                    merapi_model::BadModuleInfoReason::IllegalStart => (
+                        "illegal start of class file".to_string(),
+                        "(compiler.misc.illegal.start.of.class.file)".to_string(),
+                    ),
+                    merapi_model::BadModuleInfoReason::NameMismatch { actual, expected } => (
+                        format!("module name {actual} does not match expected name {expected}"),
+                        format!("(compiler.misc.module.name.mismatch: {actual}, {expected})"),
+                    ),
+                };
+                out.push(
+                    Diagnostic::error(merapi_check::messages::CANT_ACCESS_BAD_CLASS_FILE)
+                        .arg("module-info")
+                        .arg(merapi_diag::display_path(path))
+                        .arg(text)
+                        .arg(qualified)
+                        .arg(nested),
+                );
+            }
+            merapi_model::ModulePathError::Duplicate { .. } if ecj => {}
+            merapi_model::ModulePathError::Duplicate { name, system } => {
+                let key = if *system {
+                    messages::DUPLICATE_MODULE_ON_UPGRADE_PATH
+                } else {
+                    messages::DUPLICATE_MODULE_ON_PATH
+                };
+                out.push(Diagnostic::error(key).arg(name));
+            }
+        }
     }
     let untagged = javac < 25 && options.mode != merapi_diag::Mode::Ecj;
     let options_disabled = options
@@ -1030,8 +1123,38 @@ pub fn graph_diagnostics(
         .filter_map(|u| merapi_check::modules::module_info_from_syntax(&root(u)))
         .flat_map(|info| info.requires.iter().map(|r| r.module).collect::<Vec<_>>())
         .collect();
+    let failed_names: rustc_hash::FxHashSet<&str> = model
+        .module_path_errors()
+        .iter()
+        .chain(
+            model
+                .deferred_module_errors()
+                .iter()
+                .map(|error| &error.error),
+        )
+        .filter_map(|error| match error {
+            merapi_model::ModulePathError::BadOpenModule { module, .. }
+            | merapi_model::ModulePathError::Duplicate { name: module, .. } => {
+                Some(module.as_str())
+            }
+            merapi_model::ModulePathError::AnachronisticModuleInfo { module, .. }
+            | merapi_model::ModulePathError::InvalidModuleInfo { module, .. } => {
+                Some(module.as_str())
+            }
+            _ => None,
+        })
+        .collect();
     for missing in &graph.missing {
         if !required.contains(missing) {
+            let added = options
+                .modules
+                .add_modules
+                .iter()
+                .flat_map(|value| value.split(','))
+                .any(|name| name == missing.as_str());
+            if added && failed_names.contains(missing.as_str()) {
+                continue;
+            }
             out.push(Diagnostic::error(messages::MODULE_OPTION_NOT_FOUND).arg(missing.as_str()));
         }
     }

@@ -159,6 +159,7 @@ struct BinaryModule {
     info: Option<ModuleInfo>,
     entry: u32,
     system: bool,
+    explicit: bool,
 }
 
 struct Patch {
@@ -293,6 +294,7 @@ pub struct Model {
     module_options: ModuleOptions,
     target: Option<u32>,
     module_path_errors: Vec<modules::ModulePathError>,
+    deferred_module_errors: Vec<modules::DeferredModuleError>,
     binary_modules: Vec<BinaryModule>,
     source_outputs: Vec<(Symbol, u32)>,
     patches: Vec<Patch>,
@@ -595,6 +597,7 @@ impl Model {
         let mut binary_modules = Vec::new();
         let mut patches = Vec::new();
         let mut module_path_errors = Vec::new();
+        let mut deferred_module_errors = Vec::new();
         let mut source_outputs = Vec::new();
         if modular {
             let paths = [
@@ -606,17 +609,29 @@ impl Model {
                     path,
                     options.multi_release,
                     options.ecj_class_reader,
+                    system,
                     &mut module_path_errors,
                 ) {
-                    let (name, info, entry) = match found {
-                        Found::Explicit { info, entry } => (info.name, Some(info), entry),
-                        Found::Automatic { name, entry } => (Symbol::intern(&name), None, entry),
+                    let (name, info, entry, explicit) = match found {
+                        Found::Explicit { info, entry } => (info.name, Some(info), entry, true),
+                        Found::Automatic { name, entry } => {
+                            (Symbol::intern(&name), None, entry, false)
+                        }
+                        Found::Invalid { name, error, entry } => {
+                            deferred_module_errors.push(modules::DeferredModuleError {
+                                module: name.clone(),
+                                error,
+                                system,
+                            });
+                            (Symbol::intern(&name), None, entry, true)
+                        }
                     };
                     binary_modules.push(BinaryModule {
                         name,
                         info,
                         entry: class_path.len() as u32,
                         system,
+                        explicit,
                     });
                     class_path.push(entry);
                 }
@@ -666,6 +681,7 @@ impl Model {
             module_options: options.modules,
             target: options.target,
             module_path_errors,
+            deferred_module_errors,
             binary_modules,
             source_outputs,
             patches,
@@ -985,6 +1001,10 @@ impl Model {
 
     pub fn module_path_errors(&self) -> &[modules::ModulePathError] {
         &self.module_path_errors
+    }
+
+    pub fn deferred_module_errors(&self) -> &[modules::DeferredModuleError] {
+        &self.deferred_module_errors
     }
 
     pub fn take_preview_classfiles(&self) -> Vec<(PathBuf, u16)> {
@@ -1774,7 +1794,7 @@ impl Model {
                 }
                 let id = ModuleId(entries.len() as u32);
                 by_name.insert(binary.name, id);
-                let kind = if binary.info.is_some() {
+                let kind = if binary.explicit || binary.info.is_some() {
                     ModuleKind::Binary
                 } else {
                     ModuleKind::Automatic

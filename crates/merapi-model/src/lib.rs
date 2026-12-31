@@ -26,9 +26,9 @@ pub use model::{
     transient_failures,
 };
 pub use modules::{
-    ALL_DEFAULT, ALL_MODULE_PATH, ALL_SYSTEM, ALL_UNNAMED, AddExports, AddReads, ModuleOptions,
-    ModulePathError, SourceModule, automatic_name, parse_add_exports, parse_add_reads,
-    read_module_info,
+    ALL_DEFAULT, ALL_MODULE_PATH, ALL_SYSTEM, ALL_UNNAMED, AddExports, AddReads,
+    BadModuleInfoReason, DeferredModuleError, ModuleOptions, ModulePathError, SourceModule,
+    automatic_name, parse_add_exports, parse_add_reads, read_module_info,
 };
 pub use reads::{OwnReads, ReadCache, Reads};
 pub use symbols::{
