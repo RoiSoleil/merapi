@@ -1433,6 +1433,7 @@ errors/throws-not-throwable
 errors/top-level-enum-record-modifiers
 errors/try-resource-null
 errors/try-resource-parentheses
+errors/try-resources-expression
 errors/twr-effectively-final
 errors/type-annotation-values-hide-locals
 errors/type-annotations-in-expressions

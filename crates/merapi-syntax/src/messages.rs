@@ -944,6 +944,14 @@ pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
     raw: "compiler.err.record.patterns.annotations.not.allowed",
 };
 
+pub const TRY_WITH_RESOURCES_EXPR_NEEDS_VAR: MessageKey = MessageKey {
+    code: "M4767",
+    merapi: "a try-with-resources resource must be a declaration or a variable",
+    javac: "the try-with-resources resource must either be a variable declaration or an expression denoting\na reference to a final or effectively final variable",
+    ecj: "The resource of a try-with-resources must be a variable declaration or a final or effectively final variable",
+    raw: "compiler.err.try.with.resources.expr.needs.var",
+};
+
 pub const ALL: &[MessageKey] = &[
     ILLEGAL_CHAR,
     UNCLOSED_STR_LIT,
@@ -1063,4 +1071,5 @@ pub const ALL: &[MessageKey] = &[
     ILLEGAL_MODIFIERS_FOR_ELIDED_TYPE,
     TYPE_ANNOTATIONS_ILLEGAL_HERE,
     ECJ_GRAMMAR_CHECK,
+    TRY_WITH_RESOURCES_EXPR_NEEDS_VAR,
 ];

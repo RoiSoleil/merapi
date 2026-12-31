@@ -1559,6 +1559,7 @@ errors/top-level-enum-record-modifiers
 errors/try-attr
 errors/try-resource-null
 errors/try-resource-parentheses
+errors/try-resources-expression
 errors/twr-effectively-final
 errors/type-annotation-inadmissible-declaration-annotation
 errors/type-annotation-inadmissible-position

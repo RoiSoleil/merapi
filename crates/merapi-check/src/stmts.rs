@@ -250,11 +250,11 @@ impl Attr<'_, '_> {
                             } else {
                                 at
                             };
-                            self.error(
-                                messages::TRY_NOT_APPLICABLE,
-                                at,
-                                &[shown, "AutoCloseable".to_string()],
-                            );
+                            let closeable = match self.syms().ecj {
+                                true => "AutoCloseable".to_string(),
+                                false => self.display(&auto_closeable),
+                            };
+                            self.error(messages::TRY_NOT_APPLICABLE, at, &[shown, closeable]);
                         }
                         let var = self.declare_local(
                             name,
@@ -311,16 +311,25 @@ impl Attr<'_, '_> {
                                 | ExprKind::Error
                         ) || matches!(&v.kind, ExprKind::Seq { then, .. }
                             if matches!(then.kind, ExprKind::StaticField { .. }));
-                        if !is_var_ref || matches!(e, ast::Expr::ParenExpr(_)) {
-                            self.error(messages::TRY_WITH_RESOURCES_EXPR_NEEDS_VAR, at, &[]);
+                        let invalid_expr = !is_var_ref || matches!(e, ast::Expr::ParenExpr(_));
+                        if self.syms().ecj {
+                            if invalid_expr {
+                                self.error(messages::TRY_WITH_RESOURCES_EXPR_NEEDS_VAR, at, &[]);
+                            } else if !v.is_error()
+                                && !self.types().is_subtype(&v.ty, &auto_closeable)
+                            {
+                                let shown = self.display(&v.ty);
+                                let closeable = match self.syms().ecj {
+                                    true => "AutoCloseable".to_string(),
+                                    false => self.display(&auto_closeable),
+                                };
+                                self.error(messages::TRY_NOT_APPLICABLE, at, &[shown, closeable]);
+                            }
                         } else if !v.is_error() && !self.types().is_subtype(&v.ty, &auto_closeable)
                         {
                             let shown = self.display(&v.ty);
-                            self.error(
-                                messages::TRY_NOT_APPLICABLE,
-                                at,
-                                &[shown, "AutoCloseable".to_string()],
-                            );
+                            let closeable = self.display(&auto_closeable);
+                            self.error(messages::TRY_NOT_APPLICABLE, at, &[shown, closeable]);
                         }
                         if self.syms().ecj && !self.speculative && is_var_ref {
                             self.ecj_duplicate_resource(&mut known, &e, &v);

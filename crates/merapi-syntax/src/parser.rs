@@ -680,6 +680,28 @@ impl<'t> Parser<'t> {
         self.token_range(cm.op.unwrap_or(cm.start) as usize).start()
     }
 
+    pub(crate) fn method_call_pos(&self, cm: &CompletedMarker) -> Option<TextSize> {
+        if cm.kind != METHOD_CALL {
+            return None;
+        }
+        let mut depth = 0i32;
+        let mut i = self.pos;
+        while i > 0 {
+            i -= 1;
+            match self.input.kind(i) {
+                R_PAREN => depth += 1,
+                L_PAREN => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(self.token_range(i).start());
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
     pub(crate) fn annotated_before(&self, cm: &CompletedMarker, end: usize) -> bool {
         (cm.start as usize..end).any(|i| self.input.kind(i) == AT)
     }

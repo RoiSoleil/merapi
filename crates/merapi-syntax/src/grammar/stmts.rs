@@ -1092,7 +1092,21 @@ fn resource(p: &mut Parser<'_>) {
         let simple_assign = simple && p.nth_at(1, EQ) && !matches!(p.nth(2), EOF | SEMICOLON);
         let simple_var =
             simple && (p.nth(1) == EOF || (p.nth_at(1, SEMICOLON) && p.nth_at(2, EOF)));
-        exprs::expr(p, Ctx::default());
+        let expr = exprs::expr(p, Ctx::default());
+        if !p.ecj
+            && let Some(cm) = expr
+            && !matches!(
+                cm.kind(),
+                NAME_EXPR | FIELD_ACCESS | THIS_EXPR | CLASS_LITERAL
+            )
+        {
+            let pos = p.method_call_pos(&cm).unwrap_or_else(|| p.node_pos(&cm));
+            p.push_error(
+                merapi_span::TextRange::empty(pos),
+                messages::TRY_WITH_RESOURCES_EXPR_NEEDS_VAR,
+                Vec::new(),
+            );
+        }
         if p.ecj && p.prev_kind() == THIS_KW && p.position() > start_pos + 1 {
             let range = p.prev_range();
             super::decls::push_expected_on(p, range, "this", "Identifier");
