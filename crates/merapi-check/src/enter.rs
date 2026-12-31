@@ -13767,12 +13767,53 @@ impl TypeScope<'_> {
                 Some((name, _, _)) => format!("type parameter {name}"),
                 None => format!("type parameter {}", types.display(found)),
             },
-            other => types.display(other),
+            other if self.sources.options.ecj.active => types.display(other),
+            other => self.display_in_scope(&types, other),
         };
         Diagnostic::error(messages::TYPE_FOUND_REQ)
             .arg(shown)
             .arg(required)
             .at(node_span(self.file_id(), crate::attr::start(node), node))
+    }
+
+    fn display_in_scope(&self, types: &Types<'_>, ty: &Type) -> String {
+        match ty {
+            Type::TypeVar(v) => self.type_var_name(*v).unwrap_or_else(|| types.display(ty)),
+            Type::Array(e) => format!("{}[]", self.display_in_scope(types, e)),
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => "?".to_string(),
+                Wildcard::Extends(b) => format!("? extends {}", self.display_in_scope(types, b)),
+                Wildcard::Super(b) => format!("? super {}", self.display_in_scope(types, b)),
+            },
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .map(|c| self.display_in_scope(types, c))
+                .collect::<Vec<_>>()
+                .join("&"),
+            Type::Class(c) if !c.args.is_empty() || c.outer.is_some() => {
+                let mut out = match &c.outer {
+                    Some(o) => format!(
+                        "{}.{}",
+                        self.display_in_scope(types, o),
+                        types.simple_name(c.class)
+                    ),
+                    None => types.display(&Type::class(c.class)),
+                };
+                if !c.args.is_empty() {
+                    out.push('<');
+                    for (i, a) in c.args.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        out.push_str(&self.display_in_scope(types, a));
+                    }
+                    out.push('>');
+                }
+                out
+            }
+            other => types.display(other),
+        }
     }
 
     fn preserve_active(&self) -> bool {
