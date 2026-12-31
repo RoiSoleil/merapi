@@ -3638,6 +3638,14 @@ pub const MODULE_NOT_FOUND_ON_MODULE_SOURCE_PATH: MessageKey = MessageKey {
     raw: "compiler.err.module.not.found.on.module.source.path",
 };
 
+pub const DUPLICATE_MODULE: MessageKey = MessageKey {
+    code: "M3052",
+    merapi: "duplicate module `{0}`",
+    javac: "duplicate module: {0}",
+    ecj: "duplicate module: {0}",
+    raw: "compiler.err.duplicate.module: {0}",
+};
+
 pub const MODULE_NAME_MISMATCH: MessageKey = MessageKey {
     code: "M3030",
     merapi: "module name `{0}` does not match the expected name `{1}`",

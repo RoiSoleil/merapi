@@ -342,7 +342,19 @@ pub fn setup(
         };
         let absolute_dirs: Vec<(String, PathBuf)> =
             dirs.iter().map(|(n, d)| (n.clone(), absolute(d))).collect();
+        let declared_names: Vec<Option<Symbol>> = units
+            .iter()
+            .map(|unit| {
+                if ecj || !is_module_info(unit) {
+                    None
+                } else {
+                    merapi_check::modules::module_info_from_syntax(&root(unit))
+                        .map(|info| info.name)
+                }
+            })
+            .collect();
         let mut roots: Vec<String> = Vec::new();
+        let mut pending_mismatches: Vec<Diagnostic> = Vec::new();
         for (i, unit) in units.iter().enumerate() {
             let path = absolute(&unit.path);
             if let Some((name, _)) = patch_dirs.iter().find(|(_, d)| path.starts_with(d)) {
@@ -375,18 +387,83 @@ pub fn setup(
                 .filter(|(_, d)| path.starts_with(d))
                 .max_by_key(|(_, d)| d.components().count());
             match found {
-                Some((name, _)) => {
+                Some((name, dir)) => {
                     file_modules[i] = Some(name.clone());
                     if i < explicit && !roots.contains(name) {
                         roots.push(name.clone());
                     }
+                    if !ecj
+                        && is_module_info(unit)
+                        && let Some(md) = root(unit).module()
+                    {
+                        if path.parent() != Some(absolute(dir).as_path()) {
+                            diagnostics.push(
+                                Diagnostic::error(
+                                    merapi_check::messages::MODULE_NOT_FOUND_ON_MODULE_SOURCE_PATH,
+                                )
+                                .at(first_token_span(unit)),
+                            );
+                            continue;
+                        }
+                        if let Some(info) =
+                            merapi_check::modules::module_info_from_syntax(&root(unit))
+                        {
+                            let duplicate = declared_names[..i].contains(&Some(info.name));
+                            if duplicate {
+                                diagnostics.push(
+                                    Diagnostic::error(merapi_check::messages::DUPLICATE_MODULE)
+                                        .arg(info.name.as_str())
+                                        .at(first_token_span(unit)),
+                                );
+                            } else if info.name.as_str() != name {
+                                let at = md
+                                    .name()
+                                    .map(|n| {
+                                        Span::new(
+                                            unit.file,
+                                            TextRange::new(
+                                                n.syntax().text_range().start(),
+                                                n.syntax().text_range().end(),
+                                            ),
+                                        )
+                                    })
+                                    .unwrap_or_else(|| first_token_span(unit));
+                                pending_mismatches.push(
+                                    Diagnostic::error(merapi_check::messages::MODULE_NAME_MISMATCH)
+                                        .arg(info.name.as_str())
+                                        .arg(name.clone())
+                                        .at(at),
+                                );
+                            }
+                        }
+                    }
                 }
-                None => diagnostics.push(
-                    Diagnostic::error(merapi_check::messages::NOT_IN_MODULE_ON_MODULE_SOURCE_PATH)
-                        .at(first_token_span(unit)),
-                ),
+                None => {
+                    if !ecj {
+                        let root = root(unit);
+                        let empty = root.package().is_none()
+                            && root.module().is_none()
+                            && root.type_decls().next().is_none();
+                        if !empty {
+                            let key = if root.module().is_some() {
+                                merapi_check::messages::MODULE_NOT_FOUND_ON_MODULE_SOURCE_PATH
+                            } else {
+                                merapi_check::messages::NOT_IN_MODULE_ON_MODULE_SOURCE_PATH
+                            };
+                            diagnostics.push(Diagnostic::error(key).at(first_token_span(unit)));
+                        }
+                    } else {
+                        diagnostics.push(
+                            Diagnostic::error(
+                                merapi_check::messages::NOT_IN_MODULE_ON_MODULE_SOURCE_PATH,
+                            )
+                            .at(first_token_span(unit)),
+                        );
+                    }
+                }
             }
         }
+        diagnostics.extend(pending_mismatches);
         let mut seen: Vec<String> = Vec::new();
         for (name, _) in &dirs {
             if seen.contains(name) {
@@ -431,6 +508,10 @@ pub fn setup(
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| file_modules[*i].as_deref() == Some(name))
+                .filter(|(_, u)| {
+                    ecj || root(u).type_decls().next().is_some()
+                        || u.path.file_name().is_some_and(|n| n == "package-info.java")
+                })
                 .filter_map(|(_, u)| package_of(u))
                 .collect();
             let output_name = if ecj && info_from_class {
@@ -658,7 +739,15 @@ fn single_module(
         name: name.clone(),
         info,
         source_dirs: options.source_path.clone().unwrap_or_default(),
-        packages: units.iter().filter_map(package_of).collect(),
+        packages: units
+            .iter()
+            .filter(|u| {
+                options.mode == merapi_diag::Mode::Ecj
+                    || root(u).type_decls().next().is_some()
+                    || u.path.file_name().is_some_and(|n| n == "package-info.java")
+            })
+            .filter_map(package_of)
+            .collect(),
         root: true,
         output: options.output_dir.clone(),
         info_from_class,
