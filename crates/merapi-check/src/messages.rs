@@ -1211,6 +1211,14 @@ pub const STATIC_METHODS_CANNOT_BE_ANNOTATED_WITH_OVERRIDE_LEGACY: MessageKey = 
     raw: "compiler.err.static.methods.cannot.be.annotated.with.override",
 };
 
+pub const ILLEGAL_PARENTHESIZED_EXPRESSION: MessageKey = MessageKey {
+    code: "M4763",
+    merapi: "illegal parenthesized expression",
+    javac: "illegal parenthesized expression",
+    ecj: "Illegal parenthesized expression",
+    raw: "compiler.err.illegal.parenthesized.expression",
+};
+
 pub const RECURSIVE_CTOR_INVOCATION: MessageKey = MessageKey {
     code: "M2137",
     merapi: "recursive constructor invocation",

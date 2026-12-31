@@ -1731,6 +1731,27 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return resolved;
             }
         }
+        if !self.cx.sources.options.ecj.active
+            && let ast::Expr::ParenExpr(p) = e
+        {
+            let Some(inner) = p.expr() else {
+                return Resolved::Error;
+            };
+            let resolved = match &inner {
+                ast::Expr::ParenExpr(_) | ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
+                    self.qualifier_inner(&inner, allow_type, allow_pkg)
+                }
+                _ => Resolved::Value(self.value(&inner)),
+            };
+            if matches!(
+                resolved,
+                Resolved::Type(_) | Resolved::TypeVar(_) | Resolved::Package(_)
+            ) {
+                let at = self.span_at(start(e.syntax()), e.syntax());
+                self.error(messages::ILLEGAL_PARENTHESIZED_EXPRESSION, at, &[]);
+            }
+            return resolved;
+        }
         let node = e.syntax();
         match e {
             ast::Expr::NameExpr(n) => match n.name() {
@@ -1748,6 +1769,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     ast::Expr::ParenExpr(_)
                         if self.cx.sources.options.ecj.active
+                            && matches!(
+                                crate::lambda::strip_parens(&recv),
+                                ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_)
+                            ) =>
+                    {
+                        self.qualifier(&recv, true, allow_type)
+                    }
+                    ast::Expr::ParenExpr(_)
+                        if !self.cx.sources.options.ecj.active
                             && matches!(
                                 crate::lambda::strip_parens(&recv),
                                 ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_)
