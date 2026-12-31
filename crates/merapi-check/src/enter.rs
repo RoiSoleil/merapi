@@ -8407,7 +8407,7 @@ impl Sources {
                                     Diagnostic::error(messages::TYPE_VAR_FOLLOWED_BY_BOUNDS).at(
                                         node_span(
                                             file,
-                                            crate::attr::start(second.syntax()),
+                                            javac_type_pos(second.syntax()),
                                             second.syntax(),
                                         ),
                                     ),
