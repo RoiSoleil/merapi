@@ -1483,7 +1483,14 @@ impl Attr<'_, '_> {
             }
         } else {
             if explicit_type && !missing_type_problem {
-                self.error(self.non_static_field(field.class), at, &[name.to_string()]);
+                if self.syms().ecj {
+                    let owner = self.types().display(&Type::class(field.class));
+                    let shown = format!("{owner}.{}", name);
+                    let error_at = Span::new(at.file, whole_at.range);
+                    self.error(self.non_static_field(field.class), error_at, &[shown]);
+                } else {
+                    self.error(self.non_static_field(field.class), at, &[name.to_string()]);
+                }
                 if !self.syms().ecj {
                     return Expr::new(ExprKind::Error, ty, pos);
                 }
@@ -1727,8 +1734,17 @@ impl Attr<'_, '_> {
                 .is_some_and(|i| self.accessible(f.class, i.flags, self.cx.class));
             if !inherited_private && visible {
                 let problem = model.field(f).is_some_and(|i| i.missing_type_problem);
+                let ecj_early = self.cx.sources.options.ecj.active
+                    && model.field(f).is_some_and(|i| {
+                        i.missing_type_problem
+                            || !i.missing_type_names.is_empty()
+                            || crate::enter::missing_class(model, &i.ty).is_some()
+                    });
+                if ecj_early {
+                    self.check_field_init(f, false, true, tok, pos, at);
+                }
                 let e = self.field_expr(self.cx.class, f, None, pos, at, at, kind, at, false, None);
-                if !problem {
+                if !problem && !ecj_early {
                     self.check_field_init(f, e.constant.is_some(), true, tok, pos, at);
                 }
                 return Resolved::Value(e);

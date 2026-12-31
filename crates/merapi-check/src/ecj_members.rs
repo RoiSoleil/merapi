@@ -1,5 +1,5 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{ClassId, Flags, Model, Nesting, Type};
+use merapi_model::{ClassId, Flags, MethodId, Model, Nesting, Type};
 use merapi_span::{TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
@@ -16,6 +16,52 @@ fn undocumented(node: &SyntaxNode) -> bool {
     let mods = node.children().find_map(ast::Modifiers::cast);
     crate::enter::deprecation_flags(mods.as_ref()) == 0
         && crate::enter::ecj_javadoc_deprecated(node)
+}
+
+fn has_error_type(t: &Type) -> bool {
+    match t {
+        Type::Error => true,
+        Type::Array(e) => has_error_type(e),
+        _ => false,
+    }
+}
+
+fn params_display(short: &Short<'_>, model: &Model, id: MethodId, decl: &SyntaxNode) -> String {
+    let Some(info) = model.method(id) else {
+        return String::new();
+    };
+    if !info.params.iter().any(has_error_type) {
+        return short.params(id);
+    }
+    let ast_params: Vec<ast::Parameter> = ast::MethodDecl::cast(decl.clone())
+        .and_then(|m| m.parameters())
+        .map(|l| l.params().collect())
+        .unwrap_or_default();
+    let varargs = info.flags.contains(Flags::VARARGS);
+    let n = info.params.len();
+    info.params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if has_error_type(p) {
+                let pnode = ast_params.get(i);
+                if let Some(text) = pnode
+                    .and_then(|p| p.ty())
+                    .map(|t| t.syntax().text().to_string().trim().to_string())
+                {
+                    if varargs && i + 1 == n {
+                        return format!("{}...", text.trim_end_matches("[]"));
+                    }
+                    return text;
+                }
+            }
+            match p {
+                Type::Array(e) if varargs && i + 1 == n => format!("{}...", short.short_type(e)),
+                _ => short.short_type(p),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn outermost(model: &Model, mut class: ClassId) -> ClassId {
@@ -148,7 +194,7 @@ impl Analysis<'_> {
             };
             let d = Diagnostic::warning(em::METHOD_MISSING_DEPRECATED)
                 .arg(m.name.as_str())
-                .arg(short.params(id))
+                .arg(params_display(&short, model, id, &decl))
                 .arg(&owner);
             let name = self.root.token_at_offset(m.pos).right_biased();
             let named = name.map_or(m.pos, |t| t.text_range().end());

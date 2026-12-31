@@ -4167,7 +4167,11 @@ fn collect_annotations(
             )
         };
         attr.is_static = finfo.flags.contains(Flags::STATIC);
+        if attr.cx.sources.options.ecj.active && kind == DeclKind::Field {
+            attr.init_field = Some(Some(fi as u32));
+        }
         let a = attr.annotate(mods.as_ref(), kind, finfo.name.as_str());
+        attr.init_field = None;
         let type_at = syntax.as_ref().map(|t| start(t.syntax())).unwrap_or(pos);
         let element_types = cx.type_compounds(
             attr,
@@ -4226,6 +4230,14 @@ fn collect_annotations(
         let Some(m) = members.get(member) else {
             continue;
         };
+        let vars_mark = attr.scope.vars.len();
+        if attr.syms().ecj {
+            for v in minfo.type_params.iter() {
+                if let Some(var) = cx.model.type_var_info(*v) {
+                    attr.scope.vars.push((var.name, *v, false));
+                }
+            }
+        }
         let (mods, params_list, node) = match m {
             ast::Member::MethodDecl(d) => (d.modifiers(), d.parameters(), d.syntax().clone()),
             ast::Member::ConstructorDecl(d) => (d.modifiers(), d.parameters(), d.syntax().clone()),
@@ -4313,6 +4325,11 @@ fn collect_annotations(
         if let Some((t, dims)) = &raw_ret {
             inner_ret.extend(cx.inner(attr, Some(t), &ret_ty, *dims, TypeTarget::Return));
         }
+        let saved_method_vars = if attr.syms().ecj {
+            attr.scope.vars.split_off(vars_mark)
+        } else {
+            Vec::new()
+        };
         let tp_types = cx.type_parameters(attr, tparams, &minfo.type_params, false, || {
             format!(
                 "{}{}",
@@ -4320,6 +4337,7 @@ fn collect_annotations(
                 member_display(cx, minfo.name, &minfo.params)
             )
         });
+        attr.scope.vars.extend(saved_method_vars);
         let mut receiver_types = Vec::new();
         let mut receiver_inner = Vec::new();
         let mut param_elements: Vec<TypeCompound> = Vec::new();
@@ -4471,6 +4489,7 @@ fn collect_annotations(
                 default,
             });
         }
+        attr.scope.vars.truncate(vars_mark);
     }
     attr.is_static = false;
     record_annotations(cx, attr, &mut out);

@@ -3610,6 +3610,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             _ => self.method_candidates_shared(&site_ty, site_class, &name, targs.as_deref()),
         };
+        if self.syms().ecj
+            && self.class_header
+            && matches!(site, Site::Implicit)
+            && site_class == self.cx.class
+        {
+            cands.clear();
+            hidden = None;
+        }
         if !(self.syms().ecj || self.speculative || self.constant_only)
             && self.missing_lookup.is_none()
             && cargs
@@ -4056,7 +4064,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                             true => messages::CANT_RESOLVE_GENERIC_METHOD,
                             false => messages::CANT_RESOLVE_METHOD,
                         },
-                        at,
+                        if self.cx.sources.options.ecj.active {
+                            Span::new(self.cx.file, name_tok.text_range())
+                        } else {
+                            at
+                        },
                         &[
                             name.to_string(),
                             args_text,
@@ -4499,7 +4511,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let simple = self.ecj_site_name(&site_ty, site_class);
                 self.error(
                     messages::CANT_RESOLVE_METHOD,
-                    at,
+                    if self.cx.sources.options.ecj.active {
+                        Span::new(self.cx.file, name_tok.text_range())
+                    } else {
+                        at
+                    },
                     &[name.to_string(), args_text, location, simple],
                 );
             }
@@ -5225,6 +5241,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ => self.span_at(start(node), node),
         };
         let prologue = std::mem::replace(&mut self.in_prologue, true);
+        if self.syms().ecj
+            && is_this
+            && let Some(r) = mc.receiver()
+        {
+            let at = Span::new(self.cx.file, crate::unused::trimmed_range(r.syntax()));
+            let shown = crate::unused::Short(self.model()).raw_short(self.cx.class);
+            self.error(messages::ILLEGAL_QUALIFIER_NOT_INNER, at, &[shown]);
+            let _ = self.value(&r);
+        }
         let cargs = self.call_args(mc.args());
         let site = if is_this {
             Some((self.cx.class, self.cx.this_type.clone()))
@@ -5359,7 +5384,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.add_ctor_outer(&mut call, site, qualifier, qualifier_at, at, pos);
         }
         self.in_prologue = prologue;
-        (call, is_this)
+        let calls_this = if self.syms().ecj && mc.receiver().is_some() {
+            false
+        } else {
+            is_this
+        };
+        (call, calls_this)
     }
 
     fn ecj_decl_ast_names(

@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in A.java (at line 4)
+	@Ann(value = baz())
+	             ^^^
+The method baz() is undefined for the type A
+----------
+1 problem (1 error)

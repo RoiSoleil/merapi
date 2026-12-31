@@ -774,9 +774,19 @@ impl Attr<'_, '_> {
         while let Type::Array(e) = element {
             element = e;
         }
-        if matches!(element, Type::TypeVar(_)) {
-            let at = self.span_at(pos, node);
-            self.error(messages::CANT_DEREF_TYPE_VAR, at, &[]);
+        if let Type::TypeVar(v) = element {
+            if self.syms().ecj {
+                let at = merapi_span::Span::new(self.cx.file, crate::unused::trimmed_range(node));
+                let shown = self.display(&Type::TypeVar(*v));
+                self.error(
+                    crate::ecj_messages::ILLEGAL_CLASS_LITERAL_TYPE_VAR,
+                    at,
+                    &[shown],
+                );
+            } else {
+                let at = self.span_at(pos, node);
+                self.error(messages::CANT_DEREF_TYPE_VAR, at, &[]);
+            }
             return Expr::error(pos);
         }
         if let Some(t) = c.class_type() {

@@ -1,0 +1,23 @@
+false
+----------
+1. ERROR in A.java (at line 2)
+	@Ann(m=foo)
+	       ^^^
+Cannot reference a field before it is defined
+----------
+2. ERROR in A.java (at line 2)
+	@Ann(m=foo)
+	       ^^^
+NonExisting cannot be resolved to a type
+----------
+3. ERROR in A.java (at line 3)
+	private NonExisting foo;
+	        ^^^^^^^^^^^
+NonExisting cannot be resolved to a type
+----------
+4. ERROR in A.java (at line 4)
+	private NonExisting bar;
+	        ^^^^^^^^^^^
+NonExisting cannot be resolved to a type
+----------
+4 problems (4 errors)
