@@ -2525,12 +2525,16 @@ fn qualified_type_position(ty: &ast::Type) -> Option<TextSize> {
         Some(ast::Type::ClassType(ct)) if ct.type_arguments().is_some() => {
             ct.type_arguments().map(|a| a.syntax().text_range().start())
         }
-        Some(ast::Type::ClassType(ct)) => ct
-            .syntax()
-            .children_with_tokens()
-            .filter_map(|t| t.into_token())
-            .find(|t| t.kind() == DOT)
-            .map(|t| t.text_range().start()),
+        Some(ast::Type::ClassType(ct)) => {
+            if let Some(a) = green_annotation_nodes(ct.syntax()).into_iter().next() {
+                return Some(a.text_range().start());
+            }
+            ct.syntax()
+                .children_with_tokens()
+                .filter_map(|t| t.into_token())
+                .find(|t| t.kind() == DOT)
+                .map(|t| t.text_range().start())
+        }
         _ => None,
     }
 }
