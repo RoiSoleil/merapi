@@ -63,6 +63,9 @@ public final class Host {
         AnnotatedRoots roots;
         boolean discovered;
         int units;
+        StringWriter out;
+        boolean synthesizeGenerate;
+        final List<TaskEvent> analyzed = new ArrayList<>();
         final java.util.Map<String, Integer> enters = new java.util.LinkedHashMap<>();
 
         String[] enters() {
@@ -80,6 +83,22 @@ public final class Host {
 
         @Override
         public void finished(TaskEvent e) {
+            if (e.getKind() == TaskEvent.Kind.ANALYZE && e.getTypeElement() != null
+                    && e.getCompilationUnit() != null) {
+                analyzed.add(e);
+            }
+            if (e.getKind() == TaskEvent.Kind.COMPILATION && synthesizeGenerate
+                    && context != null && !analyzed.isEmpty() && !errors(this) && !werror) {
+                com.sun.tools.javac.api.MultiTaskListener listeners =
+                        com.sun.tools.javac.api.MultiTaskListener.instance(context);
+                for (TaskEvent a : analyzed) {
+                    TaskEvent ge = new TaskEvent(TaskEvent.Kind.GENERATE,
+                            a.getCompilationUnit(), a.getTypeElement());
+                    listeners.started(ge);
+                    listeners.finished(ge);
+                }
+                analyzed.clear();
+            }
             if (e.getKind() == TaskEvent.Kind.ANNOTATION_PROCESSING) {
                 processing = false;
             }
@@ -200,6 +219,7 @@ public final class Host {
             fields.add(analysis ? "analysis" : begun ? "front" : "options");
             String code = d.getCode();
             fields.add(code != null && javacKeys.contains(code) ? "javac" : "other");
+            fields.add(out == null ? "0" : Long.toString(out.getBuffer().length()));
             if (!analysis && d.getKind() == Diagnostic.Kind.ERROR) {
                 frontErrors++;
             }
@@ -392,7 +412,7 @@ public final class Host {
     }
 
     private static boolean errors(Collector collector) {
-        for (int i = 0; i < collector.fields.size(); i += 9) {
+        for (int i = 0; i < collector.fields.size(); i += 10) {
             if (collector.fields.get(i).equals(Diagnostic.Kind.ERROR.name())) {
                 return true;
             }
@@ -1554,7 +1574,7 @@ public final class Host {
 
     private static boolean werror(String[] options, Collector collector) {
         boolean werror = Arrays.stream(options).anyMatch(o -> o.equals("-Werror") || o.startsWith("-Werror:"));
-        for (int i = 0; werror && i < collector.fields.size(); i += 9) {
+        for (int i = 0; werror && i < collector.fields.size(); i += 10) {
             String kind = collector.fields.get(i);
             if (kind.equals(Diagnostic.Kind.WARNING.name()) || kind.equals(Diagnostic.Kind.MANDATORY_WARNING.name())) {
                 return true;
@@ -1577,6 +1597,7 @@ public final class Host {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         Collector collector = new Collector();
         StringWriter out = new StringWriter();
+        collector.out = out;
         if (compiler == null) {
             return new Object[] {"unavailable", new String[0], new String[0], new String[0], new String[0], "", "",
                 new String[0], new String[0], new String[0], new String[0], new int[0][], null};
@@ -1692,6 +1713,7 @@ public final class Host {
                         return replaced != null && replaced[1].equals("");
                     };
                 }
+                collector.synthesizeGenerate = Arrays.asList(options).contains("-XDmerapi.synthesizeGenerate=true");
                 if (probe) {
                     verdict(true);
                 }

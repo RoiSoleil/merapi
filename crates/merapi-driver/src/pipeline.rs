@@ -1514,11 +1514,11 @@ fn attempt(
                             let chosen = annotated.roots.iter().map(|&index| files[index]);
                             entered = Some(chosen.chain(files[roots..].iter().copied()).collect());
                             trial.hold(crate::processing::Held {
-                                report,
+                                report: *report,
                                 round: *annotated,
                             });
                         }
-                        _ => crate::processing::emit_report(report, &mut reporter),
+                        _ => crate::processing::emit_report(*report, &mut reporter),
                     }
                     reporter.times.mark("processing");
                     if let Some(pending) = late {

@@ -68,7 +68,7 @@ final class OptionalLombok implements Processor {
             failed = true;
             java.security.CodeSource source = processor.getClass().getProtectionDomain().getCodeSource();
             String origin = source == null ? "" : source.getLocation().getPath();
-            messages.addAll(List.of("WARNING", SKIPPED, origin, "-1", "-1", "-1", e.toString(), "front", "other"));
+            messages.addAll(List.of("WARNING", SKIPPED, origin, "-1", "-1", "-1", e.toString(), "front", "other", "0"));
         }
     }
 

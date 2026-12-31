@@ -112,6 +112,7 @@ pub struct HostDiagnostic {
     pub analysis: bool,
     pub options_phase: bool,
     pub javac_key: bool,
+    pub output_mark: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -600,7 +601,7 @@ fn number(text: &str) -> Option<u64> {
 
 fn diagnostics(fields: Vec<String>) -> Vec<HostDiagnostic> {
     fields
-        .as_chunks::<9>()
+        .as_chunks::<10>()
         .0
         .iter()
         .map(|c| HostDiagnostic {
@@ -614,6 +615,7 @@ fn diagnostics(fields: Vec<String>) -> Vec<HostDiagnostic> {
             analysis: c[7] == "analysis",
             options_phase: c[7] == "options",
             javac_key: c[8] == "javac",
+            output_mark: c[9].parse().unwrap_or(0),
         })
         .collect()
 }
@@ -1445,6 +1447,7 @@ mod tests {
             "boom",
             "analysis",
             "other",
+            "0",
             "NOTE",
             "compiler.note.proc.messager",
             "",
@@ -1454,6 +1457,7 @@ mod tests {
             "hello",
             "front",
             "javac",
+            "17",
         ]
         .iter()
         .map(|s| s.to_string())

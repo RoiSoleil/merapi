@@ -14,6 +14,7 @@ pub(crate) struct Report {
     stdout: String,
     output: String,
     diagnostics: Vec<Diagnostic>,
+    marks: Vec<Option<u64>>,
     phases: Vec<(String, u64)>,
     counts: Vec<(String, u64)>,
 }
@@ -24,7 +25,7 @@ pub(crate) enum Outcome {
         classes: bool,
         rewritten: Box<[merapi_jvm::Rewritten]>,
         outputs: Option<Box<merapi_jvm::Outputs>>,
-        report: Report,
+        report: Box<Report>,
         late: Option<merapi_jvm::Pending>,
         annotated: Option<Box<merapi_jvm::AnnotatedRound>>,
         warnings: Vec<(String, String)>,
@@ -43,12 +44,29 @@ pub(crate) fn emit_report(report: Report, reporter: &mut Reporter<'_, '_, '_>) {
             merapi_diag::without_line_separator(&report.stdout, merapi_diag::LINE_SEPARATOR);
         let _ = write!(reporter.out.stdout, "{stdout}");
     }
-    if !report.output.is_empty() {
-        let output =
-            merapi_diag::without_line_separator(&report.output, merapi_diag::LINE_SEPARATOR);
-        let _ = write!(reporter.out.stderr, "{output}");
+    let output = report.output.as_str();
+    let mut cursor = 0usize;
+    for (index, diagnostic) in report.diagnostics.iter().enumerate() {
+        if let Some(mark) = report.marks.get(index).copied().flatten() {
+            let target = (u32::from(utf16_to_byte(output, mark)) as usize)
+                .min(output.len())
+                .max(cursor);
+            if target > cursor && output.is_char_boundary(target) {
+                let chunk = merapi_diag::without_line_separator(
+                    &output[cursor..target],
+                    merapi_diag::LINE_SEPARATOR,
+                );
+                let _ = write!(reporter.out.stderr, "{chunk}");
+                cursor = target;
+            }
+        }
+        reporter.emit(std::slice::from_ref(diagnostic));
     }
-    reporter.emit(&report.diagnostics);
+    if cursor < output.len() {
+        let chunk =
+            merapi_diag::without_line_separator(&output[cursor..], merapi_diag::LINE_SEPARATOR);
+        let _ = write!(reporter.out.stderr, "{chunk}");
+    }
 }
 
 const MESSAGER: &str = ".proc.messager";
@@ -191,11 +209,17 @@ pub(crate) fn javac_compile(
         .iter()
         .map(|d| convert(d, files))
         .collect();
+    let marks = result
+        .diagnostics
+        .iter()
+        .map(|d| Some(d.output_mark))
+        .collect();
     emit_report(
         Report {
             stdout: result.stdout,
             output: result.output,
             diagnostics,
+            marks,
             phases: result.phases,
             counts: result.counts,
         },
@@ -1087,7 +1111,9 @@ pub(crate) fn probe_decide(
         merapi_jvm::ProbeOutcome::Host(pending) => Decision::Host(pending),
         merapi_jvm::ProbeOutcome::Skip(result) => {
             let mut own: Vec<&Diagnostic> = emitted.iter().collect();
-            let diagnostics = result
+            let mut diagnostics = Vec::new();
+            let mut marks = Vec::new();
+            for d in result
                 .diagnostics
                 .iter()
                 .filter(|d| kept(d, false, true))
@@ -1103,12 +1129,15 @@ pub(crate) fn probe_decide(
                     }
                     found.is_none()
                 })
-                .map(|d| convert(d, files))
-                .collect();
+            {
+                diagnostics.push(convert(d, files));
+                marks.push(Some(d.output_mark));
+            }
             Decision::Skip(Report {
                 stdout: result.stdout,
                 output: String::new(),
                 diagnostics,
+                marks,
                 phases: result.phases,
                 counts: result.counts,
             })
@@ -1137,6 +1166,12 @@ fn request(options: &Options, paths: &[PathBuf]) -> HostRequest {
             host_options.push("-proc:none".into());
         }
         host_options.push("-XDshould-stop.ifNoError=FLOW".into());
+        if !options
+            .should_stop
+            .should_stop(CompileState::Generate, false)
+        {
+            host_options.push("-XDmerapi.synthesizeGenerate=true".into());
+        }
     }
     host_options.push("-implicit:none".into());
     if options.mode == merapi_diag::Mode::Ecj {
@@ -1229,7 +1264,9 @@ pub(crate) fn finish(
         .filter(|d| d.javac_key && d.kind == DiagnosticKind::Warning && kept(d, proc_only, native))
         .map(|d| (d.code.clone(), d.message.clone()))
         .collect();
-    let diagnostics: Vec<Diagnostic> = result
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    let mut marks: Vec<Option<u64>> = Vec::new();
+    for d in result
         .diagnostics
         .iter()
         .filter(|d| kept(d, proc_only, native))
@@ -1240,16 +1277,19 @@ pub(crate) fn finish(
                     && !from_processor(d)
                     && (!native || proc_only || !from_front(d))
         })
-        .map(|d| convert(d, files))
-        .chain(
-            (options.class_names_refused()
-                && result
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.code == "compiler.err.plugin.not.found"))
-            .then(|| class_names_refused(options)),
-        )
-        .collect();
+    {
+        diagnostics.push(convert(d, files));
+        marks.push(Some(d.output_mark));
+    }
+    if options.class_names_refused()
+        && result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "compiler.err.plugin.not.found")
+    {
+        diagnostics.push(class_names_refused(options));
+        marks.push(Some(result.output.encode_utf16().count() as u64));
+    }
     for skipped in result
         .diagnostics
         .iter()
@@ -1283,6 +1323,7 @@ pub(crate) fn finish(
         stdout: result.stdout,
         output: result.output,
         diagnostics,
+        marks,
         phases: result.phases,
         counts: result.counts,
     };
@@ -1301,7 +1342,7 @@ pub(crate) fn finish(
         classes: !result.classes.is_empty(),
         rewritten: result.rewritten.into(),
         outputs: result.outputs.map(Box::new),
-        report,
+        report: Box::new(report),
         late: pending.has_rest().then_some(pending),
         warnings,
         enters: result.enters.into(),
@@ -1524,6 +1565,7 @@ mod tests {
             analysis: false,
             options_phase: false,
             javac_key: true,
+            output_mark: 0,
         };
         assert!(kept(
             &d(DiagnosticKind::Note, "compiler.note.proc.messager"),
