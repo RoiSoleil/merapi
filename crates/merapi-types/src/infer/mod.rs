@@ -249,7 +249,7 @@ pub(crate) struct VarData {
     stage: u32,
     uppers_checked: bool,
     actions: VecDeque<Action>,
-    declared: Rc<[Type]>,
+    declared: Option<Rc<[Type]>>,
 }
 
 impl VarData {
@@ -258,13 +258,6 @@ impl VarData {
             self.uppers_checked = false;
         }
         self.bounds[kind.idx()].edit()
-    }
-
-    fn set_bounds(&mut self, kind: BoundKind, bounds: Vec<Type>) {
-        if kind == BoundKind::Upper {
-            self.uppers_checked = false;
-        }
-        self.bounds[kind.idx()] = Bounds(Some(Rc::new(bounds)));
     }
 
     pub(crate) fn bounds(&self, kind: BoundKind) -> &[Type] {
@@ -516,9 +509,11 @@ impl InferenceContext {
         kind: VarKind,
         front: bool,
     ) {
-        types
-            .ivars
-            .declare(var, origin.clone(), types.bounds_to_upper(declared.clone()));
+        let upper = match declared.as_slice() {
+            [bound] => bound.clone(),
+            _ => types.bounds_to_upper(declared.clone()),
+        };
+        types.ivars.declare(var, origin.clone(), upper);
         let token = self.created.borrow().iter().find(|t| t.var == var).cloned();
         let data = VarData {
             var,
@@ -530,10 +525,7 @@ impl InferenceContext {
             stage: 0,
             uppers_checked: false,
             actions: VecDeque::new(),
-            declared: match types.ecj {
-                true => declared.as_slice().into(),
-                false => Rc::default(),
-            },
+            declared: types.ecj.then(|| declared.as_slice().into()),
         };
         {
             let mut vars = self.vars.borrow_mut();
@@ -580,27 +572,26 @@ impl InferenceContext {
             }
             return false;
         }
-        if bound == Type::Infer(v) {
+        if matches!(bound, Type::Infer(w) if w == v) {
             return false;
         }
-        let bound2 = if map_insts {
-            self.as_inst_type(types, &bound)
-        } else {
-            bound
-        };
-        if bound2 == Type::Infer(v) {
-            return false;
+        let mut bound = bound;
+        if map_insts && let Some(inst) = self.as_inst_type_opt(types, &bound) {
+            if matches!(inst, Type::Infer(w) if w == v) {
+                return false;
+            }
+            bound = inst;
         }
         if self.vars.borrow()[idx].bounds[kind.idx()]
             .iter()
-            .any(|b| types.is_same_type(b, &bound2))
+            .any(|b| types.is_same_type(b, &bound))
         {
             return false;
         }
         self.vars.borrow_mut()[idx]
             .edit_bounds(kind)
-            .insert(0, bound2.clone());
-        self.notify_bound_change(idx, kind, bound2, false);
+            .insert(0, bound.clone());
+        self.notify_bound_change(idx, kind, bound, false);
         true
     }
 
@@ -692,8 +683,12 @@ impl InferenceContext {
     }
 
     pub fn as_inst_type(&self, types: &Types, t: &Type) -> Type {
+        self.as_inst_type_opt(types, t).unwrap_or_else(|| t.clone())
+    }
+
+    fn as_inst_type_opt(&self, types: &Types, t: &Type) -> Option<Type> {
         if let Type::Infer(v) = t {
-            return self.instantiation(*v).unwrap_or_else(|| t.clone());
+            return self.instantiation(*v);
         }
         let vars = self.vars.borrow();
         let instantiated = mentions(
@@ -701,13 +696,13 @@ impl InferenceContext {
             &mut |x| matches!(x, Type::Infer(v) if vars.iter().any(|d| d.var == *v && d.inst.is_some())),
         );
         if !instantiated {
-            return t.clone();
+            return None;
         }
         let (from, to): (Vec<Type>, Vec<Type>) = vars
             .iter()
             .filter_map(|d| d.inst.as_ref().map(|i| (Type::Infer(d.var), i.clone())))
             .unzip();
-        types.subst(t, &from, &to)
+        types.subst_opt(t, &from, &to)
     }
 
     fn infer_origins_only(&self, types: &Types, t: &Type) -> Type {
@@ -1217,7 +1212,7 @@ impl InferenceContext {
     fn declares(&self, types: &Types, bound: &Type) -> bool {
         let (from, to) = self.instantiations();
         let vars = self.vars.borrow();
-        let mut declared = vars.iter().flat_map(|v| v.declared.iter());
+        let mut declared = vars.iter().filter_map(|v| v.declared.as_deref()).flatten();
         declared.any(|d| d == bound || types.subst(d, &from, &to) == *bound)
     }
 
@@ -1346,37 +1341,36 @@ impl InferenceContext {
 
     fn subst_bounds(&self, types: &Types, idx: usize, from_var: InferVar, to: &Type) {
         let from = [Type::Infer(from_var)];
-        let to = [to.clone()];
-        let mut changed: Vec<(BoundKind, Type)> = Vec::new();
+        let to = std::slice::from_ref(to);
+        let depends =
+            |t: &Type| mentions(t, &mut |x| matches!(x, Type::Infer(w) if *w == from_var));
+        let mut changed = Vec::new();
         for kind in ALL_BOUNDS {
-            let (v, prev) = {
-                let data = &self.vars.borrow()[idx];
-                if !data
-                    .bounds(kind)
-                    .iter()
-                    .any(|t| mentions(t, &mut |x| x == &from[0]))
-                {
-                    continue;
-                }
-                (data.var, data.bounds[kind.idx()].clone())
+            let mut vars = self.vars.borrow_mut();
+            let data = &mut vars[idx];
+            let Some(first) = data.bounds(kind).iter().position(depends) else {
+                continue;
             };
-            let (deps, mut bounds): (Vec<Type>, Vec<Type>) = prev
-                .iter()
-                .cloned()
-                .partition(|t| mentions(t, &mut |x| x == &from[0]));
-            drop(prev);
-            for dep in deps {
-                let nb = types.subst(&dep, &from, &to);
-                if nb == Type::Infer(v) || bounds.iter().any(|b| types.is_same_type(b, &nb)) {
-                    continue;
+            let v = data.var;
+            let bounds = data.edit_bounds(kind);
+            changed.extend(
+                bounds
+                    .extract_if(first.., |t| depends(t))
+                    .map(|dep| types.subst(&dep, &from, to)),
+            );
+            changed.retain(|nb| {
+                if matches!(nb, Type::Infer(w) if *w == v)
+                    || bounds.iter().any(|b| types.is_same_type(b, nb))
+                {
+                    return false;
                 }
                 bounds.insert(0, nb.clone());
-                changed.push((kind, nb));
+                true
+            });
+            drop(vars);
+            for t in changed.drain(..) {
+                self.notify_bound_change(idx, kind, t, true);
             }
-            self.vars.borrow_mut()[idx].set_bounds(kind, bounds);
-        }
-        for (kind, t) in changed {
-            self.notify_bound_change(idx, kind, t, true);
         }
     }
 
@@ -1876,6 +1870,42 @@ mod tests {
             assert_eq!(ic.bounds_of(a, BoundKind::Upper).len(), 2);
             ic.rollback(saved);
             assert_eq!(ic.bounds_of(a, BoundKind::Upper), before);
+        });
+    }
+
+    #[test]
+    fn bound_substitution_preserves_order_and_saved_bounds() {
+        with_types(|types| {
+            let ic = InferenceContext::new(types);
+            let a = add_var(&ic, types, vec![types.object_type()]);
+            let b = add_var(&ic, types, vec![types.object_type()]);
+            let string = Type::class(types.syms.string);
+            let array = Type::array(Type::Infer(b));
+            let nested = Type::array(array.clone());
+            for bound in [
+                string.clone(),
+                nested,
+                Type::Infer(b),
+                array,
+                types.object_type(),
+            ] {
+                ic.add_bound(types, a, BoundKind::Lower, bound);
+            }
+            let before = ic.bounds_of(a, BoundKind::Lower);
+            let saved = ic.save();
+            ic.subst_bounds(types, 0, b, &string);
+            let array = Type::array(string.clone());
+            assert_eq!(
+                ic.bounds_of(a, BoundKind::Lower),
+                vec![
+                    Type::array(array.clone()),
+                    array,
+                    types.object_type(),
+                    string
+                ]
+            );
+            ic.rollback(saved);
+            assert_eq!(ic.bounds_of(a, BoundKind::Lower), before);
         });
     }
 
