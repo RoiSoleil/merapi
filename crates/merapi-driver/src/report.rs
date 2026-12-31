@@ -885,6 +885,17 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
     }
 
     fn error(&mut self, d: &Diagnostic) {
+        if d.key == messages::HOST_MESSAGE {
+            if d.compressed || d.key.code == cm::COMPRESSED_PROB.code {
+                self.compressed = true;
+            }
+            if self.emitter.error_count() < self.limits.max_errors {
+                self.write(d);
+            } else {
+                self.suppressed_errors += 1;
+            }
+            return;
+        }
         if let Some(label) = &d.primary {
             let position = self.original_position(label.span);
             if !self.reported.insert(position) {
