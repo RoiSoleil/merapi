@@ -1272,9 +1272,11 @@ impl<'a> Attr<'a, '_> {
         if local {
             return self.exact_this(o, Some(at), pos).is_none();
         }
+        let sup_subtype = self.types().is_subclass(sup, o);
         if self.syms().ecj
             && self.in_prologue
             && !self.is_static
+            && !sup_subtype
             && self.implicit_this_from(o, true, None, pos).is_some()
         {
             return false;
@@ -1308,7 +1310,16 @@ impl<'a> Attr<'a, '_> {
             }
             if self.in_prologue {
                 if let Some(at) = at {
-                    self.this_unavailable(true, at);
+                    if self.syms().ecj {
+                        let shown = self.types().class_display(target);
+                        self.error(
+                            crate::ecj_messages::ENCLOSING_INSTANCE_IN_CTOR_CALL,
+                            at,
+                            &[shown],
+                        );
+                    } else {
+                        self.this_unavailable(true, at);
+                    }
                 }
                 return None;
             }
@@ -2204,10 +2215,11 @@ impl<'a> Attr<'a, '_> {
                 }
                 info.super_ctor = Some(method);
                 info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
+                let missing_span = if self.syms().ecj { anon_at } else { at };
                 if info.super_has_outer
                     && qualifier.is_none()
                     && !inaccessible
-                    && self.anon_super_outer_missing(n, sup, at, pos)
+                    && self.anon_super_outer_missing(n, sup, missing_span, pos)
                 {
                     return Expr::error(pos);
                 }
@@ -2286,10 +2298,11 @@ impl<'a> Attr<'a, '_> {
             }
             info.super_ctor = Some(method);
             info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
+            let missing_span = if self.syms().ecj { anon_at } else { at };
             if info.super_has_outer
                 && qualifier.is_none()
                 && !inaccessible
-                && self.anon_super_outer_missing(n, sup, at, pos)
+                && self.anon_super_outer_missing(n, sup, missing_span, pos)
             {
                 return Expr::error(pos);
             }
