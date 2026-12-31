@@ -163,6 +163,13 @@ class Main {
 }
 
 #[test]
+fn non_autocloseable_resource_types_span_the_declarator_like_javac() {
+    let source = "class Main { void m() { try (int i = 0) {} } }
+";
+    compare_since(21, source, &[]);
+}
+
+#[test]
 fn member_types_in_class_headers_belong_to_the_enclosing_class() {
     let source = "class Main<T> {
     class Inner { }

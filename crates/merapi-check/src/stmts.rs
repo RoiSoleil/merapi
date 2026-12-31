@@ -235,6 +235,11 @@ impl Attr<'_, '_> {
                             && !self.types().is_subtype(&ty, &auto_closeable)
                         {
                             let shown = self.display(&ty);
+                            let at = if self.cx.sources.options.ecj.active {
+                                r.ty().map(|t| self.span_of(t.syntax())).unwrap_or(at)
+                            } else {
+                                at
+                            };
                             self.error(
                                 messages::TRY_NOT_APPLICABLE,
                                 at,
