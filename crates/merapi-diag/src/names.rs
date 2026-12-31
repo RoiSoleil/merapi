@@ -4,6 +4,21 @@ const OPEN: char = '\u{2}';
 const CLOSE: char = '\u{3}';
 const PART: char = '\u{1e}';
 
+#[derive(Clone, Copy, Debug)]
+pub struct Features {
+    pub simple: bool,
+    pub where_clauses: bool,
+    pub unique_tvars: bool,
+}
+
+impl Features {
+    pub const ALL: Features = Features {
+        simple: true,
+        where_clauses: true,
+        unique_tvars: true,
+    };
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Form {
     Simple,
@@ -92,6 +107,12 @@ pub fn open_intersection(out: &mut String) {
     out.push('I');
 }
 
+pub fn open_capture(out: &mut String, id: usize) {
+    out.push(OPEN);
+    out.push('C');
+    out.push_str(&id.to_string());
+}
+
 pub fn mark_part(out: &mut String) {
     out.push(PART);
 }
@@ -112,6 +133,7 @@ pub fn sanitize(text: &str) -> Cow<'_, str> {
     }
 }
 
+#[derive(Clone)]
 enum Node {
     Text(String),
     Class {
@@ -127,6 +149,10 @@ enum Node {
     },
     Intersection {
         raw: String,
+        parts: Vec<Vec<Node>>,
+    },
+    Capture {
+        id: usize,
         parts: Vec<Vec<Node>>,
     },
     Hidden(Vec<Vec<Node>>),
@@ -176,6 +202,19 @@ impl Parser<'_, '_> {
         let rest = &self.text[self.at..];
         let tag = rest.chars().next()?;
         self.at += tag.len_utf8();
+        if tag == 'C' {
+            let rest = &self.text[self.at..];
+            let end = rest.find([OPEN, CLOSE, PART]).unwrap_or(rest.len());
+            let id = rest[..end].parse().ok()?;
+            self.at += end;
+            let mut parts = Vec::new();
+            while self.text[self.at..].starts_with(PART) {
+                self.at += PART.len_utf8();
+                parts.push(self.seq());
+            }
+            self.close();
+            return Some(Node::Capture { id, parts });
+        }
         if tag == 'I' || tag == 'H' {
             let mut parts = Vec::new();
             while self.text[self.at..].starts_with(PART) {
@@ -279,7 +318,8 @@ struct Clauses<'r> {
     usages: Vec<(String, String)>,
     vars: Vec<VarEntry>,
     intersections: Vec<(String, Vec<Vec<Node>>)>,
-    simple: bool,
+    captures: Vec<(usize, [Vec<Node>; 3])>,
+    features: Features,
 }
 
 impl Clauses<'_> {
@@ -336,11 +376,24 @@ impl Clauses<'_> {
                     }
                     self.vars[index].2 = parts;
                 }
+                Node::Capture { id, parts } => {
+                    if !self.captures.iter().any(|(c, _)| c == id) {
+                        let entry = if parts.len() >= 3 {
+                            [parts[0].clone(), parts[1].clone(), parts[2].clone()]
+                        } else {
+                            [Vec::new(), Vec::new(), Vec::new()]
+                        };
+                        self.captures.push((*id, entry));
+                        for p in parts {
+                            self.discover(p);
+                        }
+                    }
+                }
                 Node::Intersection { raw, parts } => {
                     if self.intersections.iter().any(|(r, _)| r == raw) {
                         continue;
                     }
-                    self.intersections.push((raw.clone(), Vec::new()));
+                    self.intersections.push((raw.clone(), parts.clone()));
                     for p in parts {
                         self.discover(p);
                     }
@@ -349,14 +402,37 @@ impl Clauses<'_> {
         }
     }
 
+    fn var_position(&self, id: (usize, u32), name: &str) -> Option<usize> {
+        if self.vars.iter().filter(|(_, n, _)| n == name).count() <= 1 {
+            return None;
+        }
+        self.vars
+            .iter()
+            .filter(|(_, n, _)| n == name)
+            .position(|(i, ..)| *i == id)
+            .map(|pos| pos + 1)
+    }
+
     fn var_name(&self, id: (usize, u32), name: &str, out: &mut String) {
         out.push_str(name);
-        let mut same = self.vars.iter().filter(|(_, n, _)| n == name);
-        if self.vars.iter().filter(|(_, n, _)| n == name).count() > 1
-            && let Some(pos) = same.position(|(i, ..)| *i == id)
+        if self.features.unique_tvars
+            && let Some(pos) = self.var_position(id, name)
         {
             out.push('#');
-            out.push_str(&(pos + 1).to_string());
+            out.push_str(&pos.to_string());
+        }
+    }
+
+    fn raw_var_name(&self, id: (usize, u32), name: &str, out: &mut String) {
+        if self.features.unique_tvars
+            && let Some(pos) = self.var_position(id, name)
+        {
+            out.push_str("compiler.misc.type.var: ");
+            out.push_str(name);
+            out.push_str(", ");
+            out.push_str(&pos.to_string());
+        } else {
+            out.push_str(name);
         }
     }
 
@@ -369,7 +445,60 @@ impl Clauses<'_> {
                     simple,
                     shown: true,
                 } => {
-                    if !self.simple {
+                    if !self.features.simple {
+                        out.push_str(qualified);
+                    } else {
+                        let k = key(simple);
+                        let clash = self
+                            .usages
+                            .iter()
+                            .any(|(uk, uq)| uk == k && uq != qualified);
+                        out.push_str(if clash { qualified } else { simple });
+                    }
+                }
+                Node::Class { .. } | Node::Hidden(_) | Node::Capture { .. } => {}
+                Node::Seq(nodes) => self.render(nodes, out),
+                Node::Var { id, name, .. } => self.var_name(*id, name, out),
+                Node::Intersection { raw, parts } => {
+                    if self.features.where_clauses {
+                        let index = self
+                            .intersections
+                            .iter()
+                            .position(|(r, _)| r == raw)
+                            .unwrap_or(0);
+                        out.push_str("INT#");
+                        out.push_str(&(index + 1).to_string());
+                    } else {
+                        for (i, p) in parts.iter().enumerate() {
+                            if i > 0 {
+                                out.push('&');
+                            }
+                            self.render(p, out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn capture_index(&self, id: usize) -> usize {
+        self.captures
+            .iter()
+            .position(|(c, _)| *c == id)
+            .map(|i| i + 1)
+            .unwrap_or(0)
+    }
+
+    fn render_raw(&self, nodes: &[Node], out: &mut String) {
+        for n in nodes {
+            match n {
+                Node::Text(t) => out.push_str(t),
+                Node::Class {
+                    qualified,
+                    simple,
+                    shown: true,
+                } => {
+                    if !self.features.simple {
                         out.push_str(qualified);
                     } else {
                         let k = key(simple);
@@ -381,18 +510,154 @@ impl Clauses<'_> {
                     }
                 }
                 Node::Class { .. } | Node::Hidden(_) => {}
-                Node::Seq(nodes) => self.render(nodes, out),
-                Node::Var { id, name, .. } => self.var_name(*id, name, out),
-                Node::Intersection { raw, .. } => {
-                    let index = self
-                        .intersections
-                        .iter()
-                        .position(|(r, _)| r == raw)
-                        .unwrap_or(0);
-                    out.push_str("INT#");
-                    out.push_str(&(index + 1).to_string());
+                Node::Seq(nodes) => self.render_raw(nodes, out),
+                Node::Var { id, name, .. } => self.raw_var_name(*id, name, out),
+                Node::Capture { id, .. } => {
+                    out.push_str("compiler.misc.captured.type: ");
+                    out.push_str(&self.capture_index(*id).to_string());
+                }
+                Node::Intersection { raw, parts } => {
+                    if self.features.where_clauses {
+                        let index = self
+                            .intersections
+                            .iter()
+                            .position(|(r, _)| r == raw)
+                            .unwrap_or(0);
+                        out.push_str("compiler.misc.intersection.type: ");
+                        out.push_str(&(index + 1).to_string());
+                    } else {
+                        for (i, p) in parts.iter().enumerate() {
+                            if i > 0 {
+                                out.push('&');
+                            }
+                            self.render_raw(p, out);
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    fn raw_where_clauses(&self, out: &mut String) {
+        if !self.features.where_clauses {
+            return;
+        }
+        if !self.vars.is_empty() {
+            let names: Vec<String> = self
+                .vars
+                .iter()
+                .map(|(id, name, _)| {
+                    let mut s = String::new();
+                    self.raw_var_name(*id, name, &mut s);
+                    s
+                })
+                .collect();
+            out.push_str("\n- compiler.misc.where.description.typevar");
+            if names.len() > 1 {
+                out.push_str(".1");
+            }
+            out.push_str(": ");
+            out.push_str(&names.join(","));
+            out.push_str(",{");
+            for (i, ((id, name, [owner, _, bounds]), shown)) in
+                self.vars.iter().zip(&names).enumerate()
+            {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str("(compiler.misc.where.typevar");
+                if bounds.is_empty() {
+                    out.push_str(".1: ");
+                } else {
+                    out.push_str(": ");
+                }
+                out.push_str(shown);
+                if !bounds.is_empty() {
+                    out.push_str(", ");
+                    self.render_raw(bounds, out);
+                }
+                let mut owner_text = String::new();
+                self.render_raw(owner, &mut owner_text);
+                let (kind, location) = owner_text
+                    .split_once(' ')
+                    .unwrap_or(("class", owner_text.as_str()));
+                out.push_str(", ");
+                out.push_str(crate::catalog::raw_kind_name(kind).unwrap_or(kind));
+                out.push_str(", ");
+                out.push_str(location);
+                out.push(')');
+                let _ = (id, name);
+            }
+            out.push('}');
+        }
+        if !self.captures.is_empty() {
+            let names: Vec<String> = (1..=self.captures.len())
+                .map(|i| format!("compiler.misc.captured.type: {i}"))
+                .collect();
+            out.push_str("\n- compiler.misc.where.description.captured");
+            if names.len() > 1 {
+                out.push_str(".1");
+            }
+            out.push_str(": ");
+            out.push_str(&names.join(","));
+            out.push_str(",{");
+            for (i, ((id, parts), _)) in self.captures.iter().zip(&names).enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                let mut lower = String::new();
+                self.render_raw(&parts[1], &mut lower);
+                let suffix = if lower.is_empty() || lower == "compiler.misc.type.null" {
+                    ".1"
+                } else {
+                    ""
+                };
+                out.push_str("(compiler.misc.where.captured");
+                out.push_str(suffix);
+                out.push_str(": compiler.misc.captured.type: ");
+                out.push_str(&self.capture_index(*id).to_string());
+                out.push_str(", ");
+                self.render_raw(&parts[2], out);
+                out.push_str(", ");
+                out.push_str(&lower);
+                out.push_str(", ");
+                self.render_raw(&parts[0], out);
+                out.push(')');
+            }
+            out.push('}');
+        }
+        if !self.intersections.is_empty() {
+            let names: Vec<String> = (1..=self.intersections.len())
+                .map(|i| format!("compiler.misc.intersection.type: {i}"))
+                .collect();
+            out.push_str("\n- compiler.misc.where.description.intersection");
+            if names.len() > 1 {
+                out.push_str(".1");
+            }
+            out.push_str(": ");
+            out.push_str(&names.join(","));
+            out.push_str(",{");
+            for (i, ((raw, parts), _)) in self.intersections.iter().zip(&names).enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(
+                    "(compiler.misc.where.intersection: compiler.misc.intersection.type: ",
+                );
+                out.push_str(&(i + 1).to_string());
+                out.push_str(", ");
+                let mut first = true;
+                for p in parts {
+                    if !first {
+                        out.push(',');
+                    }
+                    first = false;
+                    self.render_raw(p, out);
+                }
+                out.push(')');
+                let _ = raw;
+            }
+            out.push('}');
         }
     }
 
@@ -403,7 +668,7 @@ impl Clauses<'_> {
     }
 
     fn var_clauses(&self, out: &mut String) {
-        if self.vars.is_empty() {
+        if self.vars.is_empty() || !self.features.where_clauses {
             return;
         }
         let names: Vec<String> = self
@@ -429,7 +694,7 @@ impl Clauses<'_> {
     }
 
     fn intersection_clauses(&self, body: &[Node], rest: &[Node], out: &mut String) {
-        if self.intersections.is_empty() {
+        if self.intersections.is_empty() || !self.features.where_clauses {
             return;
         }
         let names: Vec<String> = (1..=self.intersections.len())
@@ -560,7 +825,7 @@ pub fn render(
     tail: &str,
     resolve: Option<&dyn Resolve>,
 ) -> Option<String> {
-    render_with(message, args, tail, resolve, true)
+    render_with_features(message, args, tail, resolve, Features::ALL, false)
 }
 
 pub fn render_with(
@@ -569,6 +834,39 @@ pub fn render_with(
     tail: &str,
     resolve: Option<&dyn Resolve>,
     simple: bool,
+) -> Option<String> {
+    let mut features = Features::ALL;
+    features.simple = simple;
+    render_with_features(message, args, tail, resolve, features, false)
+}
+
+pub fn render_features(
+    message: &str,
+    args: &[&str],
+    tail: &str,
+    resolve: Option<&dyn Resolve>,
+    features: Features,
+) -> Option<String> {
+    render_with_features(message, args, tail, resolve, features, false)
+}
+
+pub fn render_raw_features(
+    message: &str,
+    args: &[&str],
+    tail: &str,
+    resolve: Option<&dyn Resolve>,
+    features: Features,
+) -> Option<String> {
+    render_with_features(message, args, tail, resolve, features, true)
+}
+
+fn render_with_features(
+    message: &str,
+    args: &[&str],
+    tail: &str,
+    resolve: Option<&dyn Resolve>,
+    features: Features,
+    raw: bool,
 ) -> Option<String> {
     if !message.contains(OPEN) && !tail.contains(OPEN) && !args.iter().any(|a| a.contains(OPEN)) {
         return None;
@@ -580,7 +878,8 @@ pub fn render_with(
         usages: Vec::new(),
         vars: Vec::new(),
         intersections: Vec::new(),
-        simple,
+        captures: Vec::new(),
+        features,
     };
     for arg in args.iter().filter(|a| a.contains(OPEN)) {
         clauses.discover(&parse(arg, resolve));
@@ -588,12 +887,20 @@ pub fn render_with(
     clauses.discover(&body);
     clauses.discover(&rest);
     let mut out = String::with_capacity(message.len() + tail.len());
+    if raw {
+        clauses.render_raw(&body, &mut out);
+        clauses.render_raw(&rest, &mut out);
+        clauses.raw_where_clauses(&mut out);
+        return Some(out);
+    }
     clauses.render(&body, &mut out);
-    let captured = captured_clause(&out).map(|at| out.split_off(at));
-    clauses.var_clauses(&mut out);
-    out.push_str(captured.as_deref().unwrap_or_default());
-    clauses.render(&rest, &mut out);
-    clauses.intersection_clauses(&body, &rest, &mut out);
+    if features.where_clauses {
+        let captured = captured_clause(&out).map(|at| out.split_off(at));
+        clauses.var_clauses(&mut out);
+        out.push_str(captured.as_deref().unwrap_or_default());
+        clauses.render(&rest, &mut out);
+        clauses.intersection_clauses(&body, &rest, &mut out);
+    }
     Some(out)
 }
 
@@ -611,6 +918,11 @@ fn plain(nodes: &[Node], qualify: bool, out: &mut String) {
                 simple
             }),
             Node::Class { .. } | Node::Hidden(_) => {}
+            Node::Capture { parts, .. } => {
+                for p in parts {
+                    plain(p, qualify, out);
+                }
+            }
             Node::Seq(nodes) => plain(nodes, qualify, out),
             Node::Var { name, .. } => out.push_str(name),
             Node::Intersection { parts, .. } => {

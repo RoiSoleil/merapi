@@ -554,7 +554,6 @@ fn configure_hidden(options: &Options, emitter: &mut Emitter) {
         return;
     }
     let mut layout: Option<String> = None;
-    let mut formatter: Option<String> = None;
     let mut args = options.flags.iter();
     while let Some(arg) = args.next() {
         if arg == "--diags" {
@@ -562,24 +561,23 @@ fn configure_hidden(options: &Options, emitter: &mut Emitter) {
                 continue;
             };
             for item in value.split(';') {
-                if let Some((key, value)) = item.trim().split_once('=') {
-                    match key.trim() {
-                        "layout" => layout = Some(value.to_string()),
-                        "formatterOptions" => formatter = Some(value.to_string()),
-                        _ => {}
-                    }
+                if let Some((key, value)) = item.trim().split_once('=')
+                    && key.trim() == "layout"
+                {
+                    layout = Some(value.to_string());
                 }
             }
         }
     }
-    if let Some(value) = formatter {
-        for item in value.split(',') {
-            match item {
-                "-simpleNames" => emitter.set_simple_names(false),
-                "simpleNames" => emitter.set_simple_names(true),
-                _ => {}
-            }
-        }
+    let formatter = options::formatter_overrides(options);
+    if let Some(simple) = formatter.simple {
+        emitter.set_simple_names(simple);
+    }
+    if let Some(where_clauses) = formatter.where_clauses {
+        emitter.set_where_clauses(where_clauses);
+    }
+    if let Some(unique_tvars) = formatter.unique_tvars {
+        emitter.set_unique_tvars(unique_tvars);
     }
     if let Some(value) = layout {
         let (pos, nopos, class) = if value == "OLD" {

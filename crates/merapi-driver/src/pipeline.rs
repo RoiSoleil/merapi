@@ -2245,6 +2245,7 @@ fn attempt(
                 documentation,
             }
         });
+        let formatter = reporter.emitter.features();
         let entered = merapi_check::enter(
             &model,
             units,
@@ -2255,6 +2256,9 @@ fn attempt(
                 source,
                 compact_diags: compact_diags(options),
                 raw_diags: reporter.emitter.raw(),
+                formatter_simple: formatter.simple,
+                formatter_where: formatter.where_clauses,
+                formatter_unique: formatter.unique_tvars,
                 javac: jdk,
                 lints: reporter.lint.enabled,
                 record_uses: ecj_unused_private

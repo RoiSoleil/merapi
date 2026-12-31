@@ -268,6 +268,49 @@ pub fn is_raw_diagnostics(arg: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FormatterOverrides {
+    pub simple: Option<bool>,
+    pub where_clauses: Option<bool>,
+    pub unique_tvars: Option<bool>,
+}
+
+pub fn formatter_overrides(options: &Options) -> FormatterOverrides {
+    let mut overrides = FormatterOverrides::default();
+    let mut i = 0;
+    while i < options.flags.len() {
+        if options.flags[i] != "--diags" {
+            i += 1;
+            continue;
+        }
+        let Some(value) = options.flags.get(i + 1) else {
+            break;
+        };
+        i += 2;
+        for item in value.split(';') {
+            let Some((key, value)) = item.trim().split_once('=') else {
+                continue;
+            };
+            if key.trim() != "formatterOptions" {
+                continue;
+            }
+            overrides = FormatterOverrides::default();
+            for token in value.split(',') {
+                match token {
+                    "-simpleNames" => overrides.simple = Some(false),
+                    "simpleNames" => overrides.simple = Some(true),
+                    "-where" => overrides.where_clauses = Some(false),
+                    "where" => overrides.where_clauses = Some(true),
+                    "-disambiguateTvars" => overrides.unique_tvars = Some(false),
+                    "disambiguateTvars" => overrides.unique_tvars = Some(true),
+                    _ => {}
+                }
+            }
+        }
+    }
+    overrides
+}
+
 const JAVAC_FLAG_PREFIXES: &[&str] = &[
     "-g:",
     "-Xlint:",

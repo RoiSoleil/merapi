@@ -272,6 +272,9 @@ pub struct CheckOptions {
     pub source: u32,
     pub compact_diags: bool,
     pub raw_diags: bool,
+    pub formatter_simple: bool,
+    pub formatter_where: bool,
+    pub formatter_unique: bool,
     pub javac: u32,
     pub lints: u64,
     pub record_uses: bool,
@@ -3193,7 +3196,12 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         syms: {
             let mut syms = Symtab::new(model, options.raw_diags, options.javac);
             syms.ecj = options.ecj.active;
-            syms.names = !options.raw_diags && !options.ecj.active;
+            syms.where_clauses = options.formatter_where;
+            syms.names = !options.ecj.active
+                && (!options.raw_diags
+                    || options.formatter_simple
+                    || options.formatter_where
+                    || options.formatter_unique);
             syms
         },
         options,

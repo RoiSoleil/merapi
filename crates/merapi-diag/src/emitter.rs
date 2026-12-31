@@ -121,7 +121,6 @@ pub struct Emitter {
     mode: Mode,
     format: Format,
     layout: Option<Layout>,
-    simple_names: bool,
     errors: usize,
     warnings: usize,
     infos: usize,
@@ -129,17 +128,18 @@ pub struct Emitter {
     notes: usize,
     ecj_unit: Option<Option<FileId>>,
     names: Option<std::sync::Arc<dyn crate::names::Resolve + Send + Sync>>,
+    features: crate::names::Features,
 }
 
 impl Emitter {
     pub fn new(mode: Mode, format: Format) -> Emitter {
+        let raw = format == Format::Raw;
         Emitter {
             collected: None,
             listener: false,
             mode,
             format,
             layout: None,
-            simple_names: true,
             errors: 0,
             warnings: 0,
             infos: 0,
@@ -147,7 +147,28 @@ impl Emitter {
             notes: 0,
             ecj_unit: None,
             names: None,
+            features: crate::names::Features {
+                simple: !raw,
+                where_clauses: !raw,
+                unique_tvars: !raw,
+            },
         }
+    }
+
+    pub fn set_simple_names(&mut self, simple: bool) {
+        self.features.simple = simple;
+    }
+
+    pub fn set_where_clauses(&mut self, where_clauses: bool) {
+        self.features.where_clauses = where_clauses;
+    }
+
+    pub fn set_unique_tvars(&mut self, unique: bool) {
+        self.features.unique_tvars = unique;
+    }
+
+    pub fn features(&self) -> crate::names::Features {
+        self.features
     }
 
     pub fn resolve_names(
@@ -163,14 +184,7 @@ impl Emitter {
         }
     }
 
-    fn render_names(&self, message: String, diagnostic: &Diagnostic, tail: &str) -> String {
-        let Some(names) = self.names.as_deref() else {
-            return message + tail;
-        };
-        let captured = tail.contains("CAP#");
-        if !captured && !crate::names::is_marked(&message) && !crate::names::is_marked(tail) {
-            return message + tail;
-        }
+    fn ordered_args<'a>(&self, diagnostic: &'a Diagnostic) -> Vec<&'a str> {
         let placeholders = |template: &str| {
             let mut found: Vec<usize> = Vec::new();
             let mut rest = template;
@@ -195,10 +209,21 @@ impl Emitter {
                 order.push(i);
             }
         }
-        let args: Vec<&str> = order
+        order
             .iter()
             .filter_map(|&i| diagnostic.args.get(i).map(String::as_str))
-            .collect();
+            .collect()
+    }
+
+    fn render_names(&self, message: String, diagnostic: &Diagnostic, tail: &str) -> String {
+        let Some(names) = self.names.as_deref() else {
+            return message + tail;
+        };
+        let captured = tail.contains("CAP#");
+        if !captured && !crate::names::is_marked(&message) && !crate::names::is_marked(tail) {
+            return message + tail;
+        }
+        let args = self.ordered_args(diagnostic);
         let ordered = captured
             .then(|| crate::names::order_captures(&message, &args, tail))
             .flatten();
@@ -206,7 +231,7 @@ impl Emitter {
             Some((message, tail)) => (message.clone(), &tail[..]),
             None => (message, tail),
         };
-        match crate::names::render_with(&message, &args, tail, Some(names), self.simple_names) {
+        match crate::names::render_features(&message, &args, tail, Some(names), self.features) {
             Some(rendered) => rendered,
             None => message + tail,
         }
@@ -216,8 +241,21 @@ impl Emitter {
         self.layout = Some(layout);
     }
 
-    pub fn set_simple_names(&mut self, simple: bool) {
-        self.simple_names = simple;
+    fn render_raw_names(&self, message: String, diagnostic: &Diagnostic, tail: &str) -> String {
+        let Some(names) = self.names.as_deref() else {
+            return message;
+        };
+        if !crate::names::is_marked(&message)
+            && !crate::names::is_marked(tail)
+            && !diagnostic.args.iter().any(|a| crate::names::is_marked(a))
+        {
+            return message;
+        }
+        let args = self.ordered_args(diagnostic);
+        match crate::names::render_raw_features(&message, &args, tail, Some(names), self.features) {
+            Some(rendered) => rendered,
+            None => message,
+        }
     }
 
     pub fn collect(&mut self, listener: bool) {
@@ -286,7 +324,8 @@ impl Emitter {
         if self.raw() {
             let raw = !diagnostic.key.raw.is_empty();
             let message = if raw {
-                crate::catalog::format_raw(diagnostic.key.raw, &diagnostic.args)
+                let message = crate::catalog::format_raw(diagnostic.key.raw, &diagnostic.args);
+                self.render_raw_names(message, diagnostic, &diagnostic.where_clause)
             } else {
                 let message = crate::catalog::format_message(
                     diagnostic.key.template(self.mode),

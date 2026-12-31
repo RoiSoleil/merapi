@@ -57,6 +57,7 @@ pub struct Symtab {
     pub javac: u32,
     pub ecj: bool,
     pub names: bool,
+    pub where_clauses: bool,
 }
 
 impl Symtab {
@@ -79,6 +80,7 @@ impl Symtab {
             javac,
             ecj: false,
             names: false,
+            where_clauses: false,
         }
     }
 
@@ -310,7 +312,8 @@ pub fn clear_captures() {
 impl Types<'_> {
     pub fn take_capture_where(&self) -> String {
         let count = || CAPTURES.with(|c| c.borrow().len());
-        if count() == 0 {
+        if !self.syms.where_clauses || count() == 0 {
+            CAPTURES.with(|c| c.borrow_mut().clear());
             return String::new();
         }
         let mut lines = Vec::new();
@@ -607,7 +610,14 @@ impl<'a> Types<'a> {
                         }
                         out.push_str(&simple);
                     }
-                    None if self.syms.raw => out.push_str(&self.raw_type_class_name(c.class)),
+                    None if self.syms.raw
+                        && (!self.syms.names
+                            || self.model.complete(c.class).is_ok_and(|i| {
+                                matches!(i.nesting, merapi_model::Nesting::Anonymous { .. })
+                            })) =>
+                    {
+                        out.push_str(&self.raw_type_class_name(c.class))
+                    }
                     None => out.push_str(&self.type_class_display(c.class)),
                 }
                 if !c.args.is_empty() {
@@ -653,19 +663,34 @@ impl<'a> Types<'a> {
                         }
                     }
                 });
-                if self.syms.raw {
+                if self.syms.raw && !(self.syms.names && self.syms.where_clauses) {
                     out.push_str(&format!("compiler.misc.type.captureof: {n}, "));
                     self.write_display(
                         &Type::Wildcard(std::sync::Arc::new(c.wildcard.clone())),
                         out,
                     );
-                } else {
+                } else if self.syms.raw {
+                    merapi_diag::names::open_capture(out, n);
+                    if !seen {
+                        let wildcard = Type::Wildcard(std::sync::Arc::new(c.wildcard.clone()));
+                        let parts = [wildcard, c.lower.clone(), c.upper().clone()];
+                        for part in &parts {
+                            merapi_diag::names::mark_part(out);
+                            self.write_display(part, out);
+                        }
+                    }
+                    merapi_diag::names::close_group(out);
+                } else if self.syms.where_clauses {
                     out.push_str(&format!("CAP#{n}"));
                     if !seen {
                         let wildcard = Type::Wildcard(std::sync::Arc::new(c.wildcard.clone()));
                         let parts = [wildcard, c.lower.clone(), c.upper().clone()];
                         out.push_str(&self.hidden(&parts));
                     }
+                } else {
+                    let wildcard = Type::Wildcard(std::sync::Arc::new(c.wildcard.clone()));
+                    out.push_str(&format!("capture#{n} of "));
+                    self.write_display(&wildcard, out);
                 }
             }
             Type::Intersection(i) if self.syms.names => {
@@ -741,7 +766,7 @@ impl<'a> Types<'a> {
     }
 
     pub fn where_clause(&self, tys: &[Type]) -> String {
-        if self.syms.raw || self.syms.ecj {
+        if self.syms.ecj || self.syms.raw || !self.syms.where_clauses {
             return String::new();
         }
         if self.syms.names {
@@ -1013,7 +1038,7 @@ impl<'a> Types<'a> {
     }
 
     pub fn class_symbol(&self, class: ClassId) -> String {
-        if self.syms.raw {
+        if self.syms.raw && !self.syms.names {
             self.raw_class_name(class)
         } else if self.syms.names {
             let mut out = String::new();
@@ -1080,7 +1105,7 @@ impl<'a> Types<'a> {
     }
 
     pub fn class_display(&self, class: ClassId) -> String {
-        if self.syms.raw {
+        if self.syms.raw && !self.syms.names {
             return self.raw_class_name(class);
         }
         if !self.syms.names {
