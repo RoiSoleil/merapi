@@ -2637,6 +2637,7 @@ pub fn lower_nest(
     major_version: u16,
     javac: u32,
     ecj: bool,
+    null_check_outer: Option<bool>,
 ) {
     let legacy = javac < 22 && !ecj;
     let index: FxHashMap<ClassId, usize> = units
@@ -2946,7 +2947,7 @@ pub fn lower_nest(
         unit.nest.lambda_proxies.extend(proxies);
     }
     let optimize = major_version >= 62;
-    let null_check = major_version >= 69;
+    let null_check = null_check_outer.unwrap_or(major_version >= 69);
     for c in 0..units.len() {
         let caps = rw.captured[c].clone();
         let outer_field = rw.outer_this[c];

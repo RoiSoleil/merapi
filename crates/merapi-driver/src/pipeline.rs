@@ -3755,11 +3755,19 @@ fn attempt(
             });
             nests[slot].push(unit);
         }
+        let null_check_outer = hidden_bool(options, "nullCheckOuterThis");
         nests
             .par_iter_mut()
             .with_max_len(LARGEST_BLOCK)
             .for_each(|units| {
-                merapi_check::lower_nest(&model, units, major_version, jdk, options.ecj.is_some())
+                merapi_check::lower_nest(
+                    &model,
+                    units,
+                    major_version,
+                    jdk,
+                    options.ecj.is_some(),
+                    null_check_outer,
+                )
             });
         let renumbered = merapi_check::class_order::final_names(&model, &sources_db);
         let debug = debug_info(options);
@@ -4462,6 +4470,19 @@ fn ecj_flow_error(d: &Diagnostic) -> bool {
 
 fn ecj_mandatory(d: &Diagnostic) -> bool {
     crate::ecj::problem_for_template(d.key.ecj).is_none_or(|p| p.option.is_none())
+}
+
+fn hidden_bool(options: &Options, name: &str) -> Option<bool> {
+    let mut found = None;
+    let prefix = format!("-XD{name}");
+    for flag in &options.flags {
+        if flag == &prefix {
+            found = Some(false);
+        } else if let Some(value) = flag.strip_prefix(&format!("{prefix}=")) {
+            found = Some(value.eq_ignore_ascii_case("true"));
+        }
+    }
+    found
 }
 
 fn debug_dump_modifiers(options: &Options) -> Option<&str> {
