@@ -1,0 +1,28 @@
+false
+----------
+1. ERROR in A.java (at line 2)
+	class Top extends Outer.Inner {}
+	      ^^^
+No enclosing instance of type Outer is available due to some intermediate constructor invocation
+----------
+2. ERROR in A.java (at line 3)
+	class Static { static class Nested extends Outer.Inner {} }
+	                            ^^^^^^
+No enclosing instance of type Outer is available due to some intermediate constructor invocation
+----------
+3. ERROR in A.java (at line 4)
+	class Member { class M extends Outer.Inner {} }
+	                     ^
+No enclosing instance of type Outer is accessible to invoke the super constructor. Must define a constructor and explicitly qualify its super constructor invocation with an instance of Outer (e.g. x.super() where x is an instance of Outer).
+----------
+4. ERROR in A.java (at line 6)
+	void f() { class L extends Outer.Inner {} }
+	                 ^
+No enclosing instance of type Outer is accessible to invoke the super constructor. Must define a constructor and explicitly qualify its super constructor invocation with an instance of Outer (e.g. x.super() where x is an instance of Outer).
+----------
+5. ERROR in A.java (at line 7)
+	static void g() { class S extends Outer.Inner {} }
+	                        ^
+No enclosing instance of type Outer is accessible to invoke the super constructor. Must define a constructor and explicitly qualify its super constructor invocation with an instance of Outer (e.g. x.super() where x is an instance of Outer).
+----------
+5 problems (5 errors)

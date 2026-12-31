@@ -179,10 +179,37 @@ impl Attr<'_, '_> {
         let Some(at) = at.filter(|_| self.syms().ecj) else {
             return;
         };
-        if self.cx.sources.classes()[self.cx.index].kind == crate::enter::NestKind::Local
-            && let Some(superclass) = self.cx.info.superclass_id()
-        {
-            let key = crate::ecj_messages::MISSING_ENCLOSING_INSTANCE_FOR_SUPER;
+        let header_error = {
+            let supers = self.cx.sources.supers(self.model(), self.cx.index);
+            supers.superclass_error
+                || supers
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.severity == merapi_diag::Severity::Error)
+        };
+        if header_error {
+            let mut i = mark;
+            while i < self.diags.len() {
+                if matches!(
+                    self.diags[i].key,
+                    crate::messages::NON_STATIC_THIS | crate::messages::ENCL_CLASS_REQUIRED
+                ) {
+                    self.diags.remove(i);
+                } else {
+                    i += 1;
+                }
+            }
+        } else if let Some(superclass) = self.cx.info.superclass_id() {
+            let class = &self.cx.sources.classes()[self.cx.index];
+            let key = match class.kind {
+                crate::enter::NestKind::Local => {
+                    crate::ecj_messages::MISSING_ENCLOSING_INSTANCE_FOR_SUPER
+                }
+                crate::enter::NestKind::Member if class.has_outer_this => {
+                    crate::ecj_messages::MISSING_ENCLOSING_INSTANCE_FOR_SUPER
+                }
+                _ => crate::ecj_messages::ENCLOSING_INSTANCE_IN_CTOR_CALL,
+            };
             self.defer_missing_instance(mark, superclass, at.range, key);
         }
         for d in self.diags.iter_mut().skip(mark) {

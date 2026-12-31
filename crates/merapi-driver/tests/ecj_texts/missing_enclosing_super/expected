@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in A.java (at line 5)
+	class M extends Middle.Inner {}
+	      ^
+No enclosing instance of type A.Middle is accessible to invoke the super constructor. Must define a constructor and explicitly qualify its super constructor invocation with an instance of A.Middle (e.g. x.super() where x is an instance of A.Middle).
+----------
+1 problem (1 error)
