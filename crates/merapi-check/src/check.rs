@@ -3526,6 +3526,20 @@ impl<'a> ClassCx<'a> {
                 };
                 stack.extend(sup);
             }
+            let mut signatures = FxHashSet::default();
+            let mut shadowed = Vec::new();
+            for (index, method) in self.info.methods.iter().enumerate() {
+                if !method.is_constructor()
+                    && !signatures.insert((method.name, erased_params(method)))
+                {
+                    shadowed.push(index as u32);
+                }
+            }
+            if !shadowed.is_empty() {
+                out.retain(|&(_, id, _)| {
+                    id.class != self.class || shadowed.binary_search(&id.index).is_err()
+                });
+            }
             out.sort_by_key(|&(name, _, _)| name);
             out
         })
@@ -3547,40 +3561,6 @@ impl<'a> ClassCx<'a> {
             return;
         }
         let slice = &members[start..end];
-        let mut own_indices: Vec<usize> = slice
-            .iter()
-            .filter_map(|&(_, id, _)| (id.class == self.class).then_some(id.index as usize))
-            .collect();
-        let mut shadowed: Vec<usize> = Vec::new();
-        if !own_indices.is_empty() {
-            own_indices.sort_unstable();
-            own_indices.dedup();
-            let max_index = own_indices[own_indices.len() - 1];
-            let use_hash = own_indices.len() > 16;
-            let mut seen_hash: FxHashSet<&'static str> = FxHashSet::default();
-            let mut seen_small: Vec<&'static str> = Vec::new();
-            let mut pos_idx = 0usize;
-            for (idx, info) in self.info.methods.iter().enumerate().take(max_index + 1) {
-                if info.name != name || info.is_constructor() {
-                    continue;
-                }
-                let key = erased_params(info);
-                let seen = if use_hash {
-                    seen_hash.insert(key)
-                } else if seen_small.contains(&key) {
-                    false
-                } else {
-                    seen_small.push(key);
-                    true
-                };
-                if pos_idx < own_indices.len() && own_indices[pos_idx] == idx {
-                    if !seen {
-                        shadowed.push(idx);
-                    }
-                    pos_idx += 1;
-                }
-            }
-        }
         let cands: Vec<(MethodId, &MethodInfo)> = {
             let clashed = self.clashed.borrow();
             let clashed_empty = clashed.is_empty();
@@ -3588,8 +3568,8 @@ impl<'a> ClassCx<'a> {
                 .iter()
                 .filter(|&&(_, id, _)| {
                     id.class != self.class
-                        || !((!clashed_empty && clashed.contains(&(id.index as usize)))
-                            || shadowed.binary_search(&(id.index as usize)).is_ok())
+                        || clashed_empty
+                        || !clashed.contains(&(id.index as usize))
                 })
                 .map(|&(_, id, info)| (id, info))
                 .collect()
