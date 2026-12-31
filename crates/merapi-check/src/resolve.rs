@@ -1389,6 +1389,8 @@ impl Attr<'_, '_> {
                 self.ecj_deprecated(what, flags, field.class, shown, signature, name_at.range);
             } else if warned {
                 self.check_deprecated(flags, field.class, name.to_string(), at);
+            } else if !self.syms().ecj {
+                self.check_preview_api(flags, field.class, name.to_string(), at);
             }
             let (fname, fpublic) = match self.model().field(field) {
                 Some(info) => (
