@@ -2085,3 +2085,28 @@ fn put_compact(
     }
     put_full(out, pool, delta, locals, stack)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widening_is_local_to_the_method_at_the_short_branch_limit() {
+        let mut scratch = CodeScratch::default();
+        for offset in [32767, 32768, 32767] {
+            let mut code = CodeBuilder::new();
+            let target = code.new_label();
+            code.branch(Opcode::Goto, target);
+            for _ in 3..offset {
+                code.op(Opcode::Nop);
+            }
+            code.bind(target);
+            code.op(Opcode::Return);
+            let layout = code.layout(&mut scratch).unwrap();
+            let wide = offset > i16::MAX as u32;
+            assert_eq!(layout.len, offset + 1 + if wide { 2 } else { 0 });
+            assert_eq!(layout.wide.is_empty(), !wide);
+            scratch.wide = layout.wide;
+        }
+    }
+}
