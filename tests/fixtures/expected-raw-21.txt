@@ -905,6 +905,9 @@ errors/deprecation-for-removal
 errors/deref-array
 errors/diagnostic-class-name-clash
 errors/diagnostic-positions
+errors/diags-formatter-no-where
+errors/diags-formatter-options
+errors/diags-formatter-repeat
 errors/diags-layout
 errors/diags-layout-old
 errors/diags-layout-utf16
@@ -1213,6 +1216,7 @@ errors/outer-local-static-context
 errors/outer-type-variable-static-context
 errors/overridden-method-newest-first
 errors/override-annotation
+errors/override-fragment-keys
 errors/override-generic-methods
 errors/override-inner-class-owner
 errors/override-local-names
@@ -1234,6 +1238,7 @@ errors/pattern-modifiers
 errors/patterns-attr
 errors/patterns-flow
 errors/permits-clauses
+errors/permits-kind-names
 errors/permitted-class-in-other-package
 errors/preview21-preview-api-disabled
 errors/preview21-preview-api-imports-disabled
@@ -1248,6 +1253,7 @@ errors/preview21-unnamed-variables-disabled
 errors/primitive-patterns-boxes
 errors/primitive-type-variable-bound
 errors/private-access
+errors/private-generic-constructor-diamond
 errors/private-member-in-header-annotation
 errors/private-member-type-display
 errors/private-member-type-in-cyclic-header
@@ -1460,6 +1466,7 @@ errors/underscore-variables-release8
 errors/unobserved-parent-release8
 errors/unobserved-parent-release9
 errors/unreachable
+errors/unresolved-arg-name
 errors/unresolved-method-poly-arguments
 errors/untyped-variables
 errors/value-classes-disabled
