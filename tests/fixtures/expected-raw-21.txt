@@ -238,6 +238,7 @@ basic/lambda-review
 basic/lambda-streams
 basic/lambda-switch-pending-thrown
 basic/lambda-wildcard-arg-reattributed
+basic/line-separator
 basic/linetable-implicit-ctor
 basic/local-anon-in-local-super-call
 basic/local-class-annotation-scope

@@ -316,6 +316,10 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
         }
         launcher_args = args.extract_if(.., |arg| arg.starts_with("-J")).collect();
     }
+    if raw_mode == Mode::Javac && args.iter().all(|arg| arg.starts_with("--mode=")) {
+        let _ = write!(early.out.stdout, "{}", include_str!("help/javac-help.txt"));
+        return (ExitCode::CommandLine, Mode::Javac);
+    }
     let mut ecj_config = None;
     let expanded = if raw_mode == Mode::Ecj {
         match ecj::prepare(args, early.out) {
@@ -918,11 +922,26 @@ fn read_identified(path: &std::path::Path) -> (Option<std::io::Result<Vec<u8>>>,
 
 pub fn main_with_std(program: &str, args: Vec<String>) -> i32 {
     let _teardown = pipeline::SkipTeardown::enable();
+    let separator = args
+        .iter()
+        .rev()
+        .find_map(|arg| arg.strip_prefix("-J-Dline.separator="))
+        .map(str::to_string);
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
     let stderr_is_terminal = stderr.is_terminal();
-    let mut stdout = LineSeparated::platform(stdout);
-    let mut stderr = LineSeparated::platform(stderr);
+    let mut stdout = match &separator {
+        Some(separator) => {
+            LineSeparated::new(stdout, Box::leak(separator.clone().into_boxed_str()))
+        }
+        None => LineSeparated::platform(stdout),
+    };
+    let mut stderr = match &separator {
+        Some(separator) => {
+            LineSeparated::new(stderr, Box::leak(separator.clone().into_boxed_str()))
+        }
+        None => LineSeparated::platform(stderr),
+    };
     let mut output = Output {
         stdout: &mut stdout,
         stderr: &mut stderr,
