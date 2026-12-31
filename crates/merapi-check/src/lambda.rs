@@ -3309,7 +3309,15 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                     ));
                 }
                 (None, false) => {
-                    return Err(self.wrap_return(pos, self.env.missing_return(cx, pos, ret, false)));
+                    let missing = if self.explicit.is_some()
+                        && self.env.types().syms.raw
+                        && !self.env.syms().ecj
+                    {
+                        MethodCheckDetail::functional(pos, "missing return value")
+                    } else {
+                        self.env.missing_return(cx, pos, ret, false)
+                    };
+                    return Err(self.wrap_return(pos, missing));
                 }
                 (Some(_), false) if constant_assignable(cx, r.constant, ret) => {}
                 (Some(arg), false) => {
