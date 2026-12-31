@@ -3755,6 +3755,7 @@ fn attempt(
             });
             nests[slot].push(unit);
         }
+        let optimize_outer = hidden_bool(options, "optimizeOuterThis");
         let null_check_outer = hidden_bool(options, "nullCheckOuterThis");
         nests
             .par_iter_mut()
@@ -3766,6 +3767,7 @@ fn attempt(
                     major_version,
                     jdk,
                     options.ecj.is_some(),
+                    optimize_outer,
                     null_check_outer,
                 )
             });

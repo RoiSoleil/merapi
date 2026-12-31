@@ -349,6 +349,8 @@ basic/observable-qualified-ctor-bound-release8
 basic/observable-qualified-method-bound-release8
 basic/observable-qualified-release8
 basic/ondemand-import-inaccessible
+basic/optimize-outer-this
+basic/optimize-outer-this-false
 basic/outer-super-method-ref
 basic/overloads
 basic/override-erased-method-bound

@@ -2637,6 +2637,7 @@ pub fn lower_nest(
     major_version: u16,
     javac: u32,
     ecj: bool,
+    optimize_outer: Option<bool>,
     null_check_outer: Option<bool>,
 ) {
     let legacy = javac < 22 && !ecj;
@@ -2946,7 +2947,7 @@ pub fn lower_nest(
         unit.methods = methods;
         unit.nest.lambda_proxies.extend(proxies);
     }
-    let optimize = major_version >= 62;
+    let optimize = major_version >= 62 || optimize_outer.unwrap_or(false);
     let null_check = null_check_outer.unwrap_or(major_version >= 69);
     for c in 0..units.len() {
         let caps = rw.captured[c].clone();
