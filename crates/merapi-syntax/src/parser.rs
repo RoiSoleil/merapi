@@ -1746,9 +1746,6 @@ impl TokenCache {
 
     fn get(&mut self, kind: SyntaxKind, text: &str) -> rowan::GreenToken {
         let slot = if kind == WHITESPACE {
-            if text == " " {
-                return self.space.clone();
-            }
             let prefix = match text.as_bytes() {
                 [first, second, ..] => first.wrapping_add(*second),
                 [first] => *first,
@@ -1795,7 +1792,6 @@ impl NodeCache {
     fn clear(&mut self) {
         for &index in &self.used {
             let index = index as usize;
-            self.hashes[index] = 0;
             self.nodes[index] = None;
         }
         self.used.clear();
@@ -1847,6 +1843,15 @@ impl GreenSink {
         }
     }
 
+    fn trivia(&mut self, kind: SyntaxKind, text: &str) {
+        if kind == WHITESPACE && text == " " {
+            self.children
+                .push(rowan::NodeOrToken::Token(self.tokens.space.clone()));
+            return;
+        }
+        self.cached_token(kind, text);
+    }
+
     fn token(&mut self, kind: SyntaxKind, text: &str) {
         if (kind as u16) >= ABSTRACT_KW as u16 && (kind as u16) <= USHREQ as u16 {
             let idx = kind as usize - FIXED_START;
@@ -1873,6 +1878,10 @@ impl GreenSink {
                 return;
             }
         }
+        self.cached_token(kind, text);
+    }
+
+    fn cached_token(&mut self, kind: SyntaxKind, text: &str) {
         let token = if text.len() <= INTERNED_TOKEN_LEN {
             self.tokens.get(kind, text)
         } else {
@@ -2030,7 +2039,7 @@ impl<const LIMITED: bool> Builder<'_, '_, LIMITED> {
                 break;
             }
             let text = lexed.text(pos);
-            self.inner.token(kind, text);
+            self.inner.trivia(kind, text);
             pos += 1;
         }
         self.pos = pos;
@@ -2042,7 +2051,7 @@ impl<const LIMITED: bool> Builder<'_, '_, LIMITED> {
         for _ in 0..n {
             let kind = lexed.kind(pos);
             let text = lexed.text(pos);
-            self.inner.token(kind, text);
+            self.inner.trivia(kind, text);
             pos += 1;
         }
         self.pos = pos;
