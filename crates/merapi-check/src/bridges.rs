@@ -289,10 +289,19 @@ impl MethodIndex {
         };
         let start = self.entries.partition_point(|e| e.0 < query.name);
         let named = &self.entries[start..];
-        let named = &named[..named.partition_point(|e| e.0 == query.name)];
-        if named.len() <= SCANNED_METHODS || !query.by_shape {
-            out.extend(named.iter().map(|e| e.2).filter(admits));
+        if named.first().is_none_or(|e| e.0 != query.name) {
+            return;
+        }
+        if !query.by_shape || named.get(SCANNED_METHODS).is_none_or(|e| e.0 != query.name) {
+            out.extend(
+                named
+                    .iter()
+                    .take_while(|e| e.0 == query.name)
+                    .map(|e| e.2)
+                    .filter(admits),
+            );
         } else {
+            let named = &named[..named.partition_point(|e| e.0 == query.name)];
             let shape = Shape::new(query.params);
             let mut rest = named;
             while let Some(&(_, first, _)) = rest.first() {
