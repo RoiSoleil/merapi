@@ -229,6 +229,17 @@ impl Emitter {
         self.format == Format::Raw && !self.listener
     }
 
+    pub fn emit_plain(&mut self, diagnostic: &Diagnostic, sources: &SourceMap) -> String {
+        if self.format == Format::Raw {
+            self.format = Format::Javac;
+            let out = self.emit(diagnostic, sources);
+            self.format = Format::Raw;
+            out
+        } else {
+            self.emit(diagnostic, sources)
+        }
+    }
+
     pub fn listener(&self) -> bool {
         self.listener
     }

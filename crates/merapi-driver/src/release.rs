@@ -255,6 +255,13 @@ pub fn validate(
             return (out, Outcome::Fail);
         }
     }
+    if !ecj
+        && options.flags.iter().any(|f| f == "-profile")
+        && m.boot_class_path.contains(&"--boot-class-path")
+    {
+        out.push(Diagnostic::error(messages::PROFILE_BOOTCLASSPATH_CONFLICT));
+        failed = true;
+    }
     if !task && options.source_path.is_some() && !m.module_source_path.is_empty() {
         out.push(Diagnostic::error(
             messages::SOURCEPATH_MODULESOURCEPATH_CONFLICT,
@@ -272,7 +279,20 @@ pub fn validate(
         };
         let legacy = jdk < RELEASE_NOTE_SINCE;
         if source <= 8 {
-            if m.boot_class_path.is_empty() {
+            let default_bootclasspath = if ecj {
+                m.boot_class_path.is_empty()
+            } else {
+                !m.boot_class_path.iter().any(|option| {
+                    matches!(
+                        *option,
+                        "--boot-class-path"
+                            | "-Xbootclasspath:"
+                            | "-Xbootclasspath/a:"
+                            | "-Xbootclasspath/p:"
+                    )
+                })
+            };
+            if default_bootclasspath {
                 let runs_on = if with_target.is_empty() {
                     name(source)
                 } else {
@@ -396,7 +416,10 @@ pub fn validate(
             ("--limit-modules", &m.limit_modules, &[][..]),
         ] {
             for name in values.iter().flat_map(|value| value.split(',')) {
-                if name.is_empty() || special.contains(&name) || crate::options::is_name(name) {
+                if name.is_empty()
+                    || special.contains(&name)
+                    || crate::options::is_name_for_source(name, source)
+                {
                     continue;
                 }
                 out.push(
@@ -407,6 +430,17 @@ pub fn validate(
                 failed = true;
             }
         }
+    }
+    if !ecj
+        && let Some(name) = &options.default_module_for_created_files
+        && !crate::options::is_name_for_source(name, source)
+    {
+        out.push(
+            Diagnostic::error(messages::BAD_NAME_FOR_OPTION)
+                .arg("--default-module-for-created-files")
+                .arg(name),
+        );
+        failed = true;
     }
     if !m.add_opens.is_empty() {
         out.push(Diagnostic::warning(messages::ADDOPENS_IGNORED).lint("options"));
@@ -536,6 +570,159 @@ mod tests {
                 messages::OPTION_OBSOLETE_SUPPRESSION.code,
             ]
         );
+    }
+
+    #[test]
+    fn profile_bootclasspath_validation() {
+        let (codes, outcome) = run(&[
+            "-source", "8", "-target", "8", "-profile", "compact1", "-extdirs", "foo",
+        ]);
+        assert_eq!(
+            codes,
+            vec![
+                messages::SOURCE_NO_BOOTCLASSPATH.code,
+                messages::OPTION_OBSOLETE_SOURCE.code,
+                messages::OPTION_OBSOLETE_TARGET.code,
+                messages::OPTION_OBSOLETE_SUPPRESSION.code,
+            ]
+        );
+        assert_eq!(
+            outcome,
+            Outcome::Ok(Levels {
+                source: 8,
+                target: 8,
+                release: None
+            })
+        );
+        let args = [
+            "-source",
+            "8",
+            "-target",
+            "8",
+            "-profile",
+            "compact1",
+            "-Xbootclasspath/a:foo",
+        ];
+        let (codes, outcome) = run(&args);
+        assert_eq!(
+            codes,
+            vec![
+                messages::OPTION_OBSOLETE_SOURCE.code,
+                messages::OPTION_OBSOLETE_TARGET.code,
+                messages::OPTION_OBSOLETE_SUPPRESSION.code,
+            ]
+        );
+        assert_eq!(
+            outcome,
+            Outcome::Ok(Levels {
+                source: 8,
+                target: 8,
+                release: None
+            })
+        );
+        let args = [
+            "-source",
+            "8",
+            "-target",
+            "8",
+            "-profile",
+            "compact1",
+            "-Xbootclasspath:foo",
+        ];
+        let (codes, outcome) = run(&args);
+        assert_eq!(
+            codes,
+            vec![
+                messages::OPTION_OBSOLETE_SOURCE.code,
+                messages::OPTION_OBSOLETE_TARGET.code,
+                messages::OPTION_OBSOLETE_SUPPRESSION.code,
+            ]
+        );
+        assert_eq!(
+            outcome,
+            Outcome::Ok(Levels {
+                source: 8,
+                target: 8,
+                release: None
+            })
+        );
+        for args in [
+            vec![
+                "-source",
+                "8",
+                "-target",
+                "8",
+                "-profile",
+                "compact1",
+                "-bootclasspath",
+                "foo",
+            ],
+            vec![
+                "-profile",
+                "compact1",
+                "-bootclasspath",
+                "foo",
+                "-source",
+                "8",
+                "-target",
+                "8",
+            ],
+        ] {
+            let (codes, outcome) = run(&args);
+            assert_eq!(
+                codes,
+                vec![
+                    messages::PROFILE_BOOTCLASSPATH_CONFLICT.code,
+                    messages::OPTION_OBSOLETE_SOURCE.code,
+                    messages::OPTION_OBSOLETE_TARGET.code,
+                    messages::OPTION_OBSOLETE_SUPPRESSION.code,
+                ]
+            );
+            assert_eq!(outcome, Outcome::Fail);
+        }
+    }
+
+    #[test]
+    fn default_module_name_uses_source_version() {
+        let (codes, outcome) = run(&[
+            "--default-module-for-created-files=_",
+            "-source",
+            "8",
+            "-target",
+            "8",
+        ]);
+        assert_eq!(
+            codes,
+            vec![
+                messages::SOURCE_NO_BOOTCLASSPATH.code,
+                messages::OPTION_OBSOLETE_SOURCE.code,
+                messages::OPTION_OBSOLETE_TARGET.code,
+                messages::OPTION_OBSOLETE_SUPPRESSION.code,
+            ]
+        );
+        assert_eq!(
+            outcome,
+            Outcome::Ok(Levels {
+                source: 8,
+                target: 8,
+                release: None
+            })
+        );
+        let (codes, outcome) = run(&[
+            "--default-module-for-created-files=_",
+            "-source",
+            "9",
+            "-target",
+            "9",
+        ]);
+        assert_eq!(
+            codes,
+            vec![
+                messages::SOURCE_NO_SYSTEM_MODULES_PATH.code,
+                messages::BAD_NAME_FOR_OPTION.code,
+            ]
+        );
+        assert_eq!(outcome, Outcome::Fail);
     }
 
     #[test]

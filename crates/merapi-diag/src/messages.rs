@@ -623,3 +623,27 @@ pub const COUNT_WARN_RECOMPILE: MessageKey = MessageKey {
     ecj: "only showing the first {0} warnings, of {1} total; use -Xmaxwarns if you would like to see more",
     raw: "",
 };
+
+pub const NOT_A_FILE: MessageKey = MessageKey {
+    code: "M4642",
+    merapi: "not a file: {0}",
+    javac: "not a file: {0}",
+    ecj: "not a file: {0}",
+    raw: "compiler.err.file.not.file: {0}",
+};
+
+pub const OPTION_TOO_MANY: MessageKey = MessageKey {
+    code: "M4643",
+    merapi: "option {0} can only be specified once",
+    javac: "option {0} can only be specified once",
+    ecj: "option {0} can only be specified once",
+    raw: "compiler.err.option.too.many: {0}",
+};
+
+pub const PROFILE_BOOTCLASSPATH_CONFLICT: MessageKey = MessageKey {
+    code: "M4644",
+    merapi: "profile and bootclasspath options cannot be used together",
+    javac: "profile and bootclasspath options cannot be used together",
+    ecj: "profile and bootclasspath options cannot be used together",
+    raw: "compiler.err.profile.bootclasspath.conflict",
+};

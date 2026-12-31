@@ -776,6 +776,22 @@ fn compile(
         return ExitCode::Ok;
     }
     if paths.is_empty() && options.class_names.is_empty() {
+        let java_home = pipeline::find_java_home();
+        let jdk = java_home
+            .as_deref()
+            .and_then(pipeline::jdk_feature)
+            .unwrap_or(JAVA_FEATURE)
+            .min(JAVA_FEATURE);
+        let task = pipeline::JAVAX_TOOLS_TASK.with(|t| t.get());
+        let (validation, outcome) =
+            crate::release::validate(options, jdk, java_home.as_deref(), task);
+        if outcome == crate::release::Outcome::Usage {
+            for diagnostic in &validation {
+                let _ = write!(out.stderr, "{}", emitter.emit(diagnostic, sources));
+            }
+            let _ = write!(out.stderr, "{}", usage_text(options.mode));
+            return ExitCode::CommandLine;
+        }
         let message = if options.mode != Mode::Ecj && options.explicit_processing_requested() {
             messages::NO_SOURCE_FILES_CLASSES
         } else {
@@ -786,6 +802,18 @@ fn compile(
         if options.mode != Mode::Javac {
             let _ = write!(out.stderr, "{}", usage_text(options.mode));
         }
+        return ExitCode::CommandLine;
+    }
+    if options.mode != Mode::Ecj
+        && let Some(path) = paths.iter().find(|path| {
+            path.extension().is_some_and(|ext| ext == "java")
+                && std::fs::metadata(path).is_ok_and(|metadata| metadata.is_dir())
+        })
+    {
+        let diagnostic =
+            Diagnostic::error(messages::NOT_A_FILE).arg(merapi_diag::display_path(path));
+        let _ = write!(out.stderr, "{}", emitter.emit_plain(&diagnostic, sources));
+        let _ = write!(out.stderr, "{}", usage_text(options.mode));
         return ExitCode::CommandLine;
     }
     pipeline::build_pool(options);

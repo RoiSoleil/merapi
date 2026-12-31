@@ -1177,6 +1177,7 @@ errors/nested-raw-minimized
 errors/new-with-wildcard-type-arguments
 errors/non-annotation-type-in-body
 errors/non-static
+errors/not-a-file
 errors/not-applicable
 errors/not-loop-label
 errors/null-cast-to-primitive
@@ -1192,6 +1193,7 @@ errors/octal-digits
 errors/ondemand-ambiguous-annotation
 errors/ondemand-ambiguous-expression
 errors/ondemand-import-ambiguous
+errors/option-too-many
 errors/outer-local-static-context
 errors/outer-type-variable-static-context
 errors/overridden-method-newest-first

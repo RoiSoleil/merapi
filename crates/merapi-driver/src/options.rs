@@ -115,6 +115,7 @@ pub struct Options {
     pub source_path: Option<Vec<PathBuf>>,
     pub source_output: Option<PathBuf>,
     pub module_version: Option<String>,
+    pub default_module_for_created_files: Option<String>,
     pub should_stop: ShouldStop,
     pub pkginfo: PkgInfo,
     pub implicit: Option<Implicit>,
@@ -354,6 +355,15 @@ fn is_processor_key(key: &str) -> bool {
 
 pub(crate) fn is_name(text: &str) -> bool {
     text.split('.').all(is_identifier)
+}
+
+pub(crate) fn is_name_for_source(text: &str, source: u32) -> bool {
+    text.split('.').all(|part| {
+        let mut chars = part.chars();
+        chars.next().is_some_and(is_java_identifier_start)
+            && chars.all(is_java_identifier_part)
+            && !(JAVA_KEYWORDS.contains(&part) && !(source < 9 && part == "_"))
+    })
 }
 
 fn is_class_name(text: &str) -> bool {
@@ -798,6 +808,7 @@ pub(crate) fn parse_command_line(
         source_path: None,
         source_output: None,
         module_version: None,
+        default_module_for_created_files: None,
         should_stop: ShouldStop::default(),
         pkginfo: PkgInfo::Legacy,
         implicit: None,
@@ -870,7 +881,14 @@ pub(crate) fn parse_command_line(
             }
             _ if JAVAC_VALUE_OPTIONS.contains(&arg.as_str()) => match args.next() {
                 Some(value) => (arg.clone(), Some(value)),
-                None => return Err(invalid(messages::REQUIRES_ARGUMENT, arg)),
+                None => {
+                    let name = match arg.as_str() {
+                        "-target" | "--target" => "--target",
+                        "-source" | "--source" => "--source",
+                        _ => arg.as_str(),
+                    };
+                    return Err(invalid(messages::REQUIRES_ARGUMENT, name));
+                }
             },
             _ => (arg.clone(), None),
         };
@@ -902,6 +920,25 @@ pub(crate) fn parse_command_line(
                     options.source_output = Some(PathBuf::from(&value));
                     options.flags.push(arg);
                     options.flags.push(value);
+                }
+                "--default-module-for-created-files" => {
+                    if options.default_module_for_created_files.is_some() {
+                        return Err(invalid(
+                            messages::OPTION_TOO_MANY,
+                            "--default-module-for-created-files",
+                        ));
+                    }
+                    if value.is_empty() {
+                        return Err(invalid(messages::NO_VALUE_FOR_OPTION, arg));
+                    }
+                    if value.starts_with(',') {
+                        return Err(Box::new(
+                            Diagnostic::error(messages::BAD_VALUE_FOR_OPTION)
+                                .arg(arg)
+                                .arg(value),
+                        ));
+                    }
+                    options.default_module_for_created_files = Some(value);
                 }
                 "--module-version" => {
                     if value.is_empty() {
