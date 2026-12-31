@@ -28,6 +28,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
         CheckOptions {
             major_version,
             preview: false,
+            force_preview: false,
             source: 27,
             compact_diags: true,
             raw_diags: false,

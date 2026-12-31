@@ -1588,7 +1588,12 @@ impl Attr<'_, '_> {
         if !strict && self.cx.field_has_init(field.index as usize) {
             return false;
         }
-        let lang = crate::features::Lang::new(options.source, options.javac, options.preview);
+        let lang = crate::features::Lang::new(
+            options.source,
+            options.javac,
+            options.preview,
+            options.force_preview,
+        );
         if let Some(d) = lang.check(crate::features::Feature::ValueClasses, at) {
             if d.severity == merapi_diag::Severity::Error {
                 self.diags.push(d);

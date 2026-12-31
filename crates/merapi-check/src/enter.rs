@@ -268,6 +268,7 @@ pub struct ParsedFile {
 pub struct CheckOptions {
     pub major_version: u16,
     pub preview: bool,
+    pub force_preview: bool,
     pub source: u32,
     pub compact_diags: bool,
     pub raw_diags: bool,

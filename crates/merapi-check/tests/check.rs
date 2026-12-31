@@ -35,6 +35,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
         CheckOptions {
             major_version: 69,
             preview: false,
+            force_preview: false,
             source: 27,
             compact_diags: true,
             raw_diags: false,
@@ -99,6 +100,7 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
         CheckOptions {
             major_version: 69,
             preview: false,
+            force_preview: false,
             source: 27,
             compact_diags: true,
             raw_diags: false,
@@ -377,6 +379,7 @@ fn cyclic_supertype_annotation_applicability_skips_erroneous_targets() {
             CheckOptions {
                 major_version: 69,
                 preview: false,
+                force_preview: false,
                 source: 27,
                 compact_diags: true,
                 raw_diags: false,
@@ -463,6 +466,7 @@ fn cyclic_type_variables_on_annotation_and_enum() {
             CheckOptions {
                 major_version: 69,
                 preview: false,
+                force_preview: false,
                 source: 27,
                 compact_diags: true,
                 raw_diags: false,
@@ -595,6 +599,7 @@ fn deeply_nested_code_is_discovered_on_small_worker_stacks() {
             CheckOptions {
                 major_version: 69,
                 preview: false,
+                force_preview: false,
                 source: 27,
                 compact_diags: true,
                 raw_diags: false,

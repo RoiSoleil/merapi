@@ -40,15 +40,17 @@ pub struct Lang {
     pub source: u32,
     pub javac: u32,
     pub preview: bool,
+    pub force_preview: bool,
     pub ecj: bool,
 }
 
 impl Lang {
-    pub fn new(source: u32, javac: u32, preview: bool) -> Lang {
+    pub fn new(source: u32, javac: u32, preview: bool, force_preview: bool) -> Lang {
         Lang {
             source,
             javac,
             preview,
+            force_preview,
             ecj: false,
         }
     }
@@ -61,12 +63,16 @@ impl Lang {
         Feature::StringTemplates.preview_in(self.javac)
     }
 
+    pub fn is_preview_feature(self, f: Feature) -> bool {
+        self.force_preview || f.preview_in(self.javac)
+    }
+
     pub fn needs_check(self, f: Feature) -> bool {
-        f.preview_in(self.javac) || !f.allowed_in(self.source)
+        self.is_preview_feature(f) || !f.allowed_in(self.source)
     }
 
     pub fn check(self, f: Feature, at: Span) -> Option<Diagnostic> {
-        if f.preview_in(self.javac) {
+        if self.is_preview_feature(f) {
             let name = f.name_in(self.javac);
             if !self.preview {
                 let key = if f.plural() {
@@ -1189,6 +1195,9 @@ impl Scan {
                 {
                     let pos = t.text_range().start();
                     self.report(Feature::Records, pos);
+                    if self.lang.force_preview {
+                        self.report(Feature::Records, pos);
+                    }
                     self.warn_record(pos);
                 }
                 self.warn_decl_name(n);
@@ -1624,7 +1633,7 @@ fn module_header(scan: &mut Scan, module: &ast::ModuleDecl) {
                 .at(Span::new(scan.file, TextRange::empty(at))),
         );
     }
-    if !Feature::Modules.allowed_in(scan.source) {
+    if scan.lang.needs_check(Feature::Modules) {
         scan.report(Feature::Modules, at);
     }
 }

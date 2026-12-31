@@ -1213,10 +1213,16 @@ fn attempt(
     let mut implicit_rewritten: FxHashMap<PathBuf, FileId> = FxHashMap::default();
     let source_level = levels.source;
     let warn_on_illegal_utf8 = options.ecj.is_none() && source_level <= 21;
+    let force_preview = options.ecj.is_none()
+        && options
+            .flags
+            .iter()
+            .any(|f| f == "-XDforcePreview" || f.starts_with("-XDforcePreview="));
     let mut lang = merapi_check::features::Lang::new(
         source_level,
         jdk,
         options.flags.iter().any(|f| f == "--enable-preview"),
+        force_preview,
     );
     lang.ecj = options.ecj.is_some();
     if let Some(d) = options
@@ -2168,6 +2174,7 @@ fn attempt(
             CheckOptions {
                 major_version,
                 preview,
+                force_preview,
                 source,
                 compact_diags: compact_diags(options),
                 raw_diags: reporter.emitter.raw(),
