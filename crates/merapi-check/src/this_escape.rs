@@ -8,6 +8,7 @@ use crate::generics::TypeOps;
 use crate::ir::*;
 use crate::lint_messages as lm;
 use crate::types::Types;
+use merapi_syntax::ast::AstNode;
 
 const DIRECT: u8 = 1;
 const OUTER: u8 = 2;
@@ -483,6 +484,31 @@ impl<'a> Analyzer<'a> {
         r.tsym.is_none_or(|c| !self.non_public_outers.contains(&c)) || r.ind & !OUTER != 0
     }
 
+    fn argument_pos(&self, pos: TextSize) -> TextSize {
+        let unit = self.methods[self.current].unit;
+        let Some(index) = self.source_index(self.units[unit].class) else {
+            return pos;
+        };
+        let file = &self.sources.files[self.sources.classes()[index].file];
+        let root = merapi_syntax::SyntaxNode::new_root(file.green.clone());
+        let Some(token) = root.token_at_offset(pos).right_biased() else {
+            return pos;
+        };
+        let mut out = pos;
+        for parent in token.parent_ancestors() {
+            if matches!(
+                parent.kind(),
+                merapi_syntax::SyntaxKind::ARG_LIST | merapi_syntax::SyntaxKind::ARRAY_INITIALIZER
+            ) {
+                break;
+            }
+            if merapi_syntax::ast::Expr::can_cast(parent.kind()) {
+                out = parent.text_range().start();
+            }
+        }
+        out
+    }
+
     fn leak_at(&mut self, pos: TextSize) {
         if self.legacy {
             if self.pending.is_none() {
@@ -775,7 +801,7 @@ impl<'a> Analyzer<'a> {
                 let found = self.refs.find(|r| r.kind == Kind::Outer);
                 self.push_exprs(found);
             }
-            ExprKind::OuterThis { .. } => self.outer_this(),
+            ExprKind::OuterThis { class } => self.outer_this(*class),
             ExprKind::Field { receiver, .. } | ExprKind::ArrayLength(receiver) => {
                 self.expr(receiver);
                 self.discard();
@@ -964,7 +990,12 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    fn outer_this(&mut self) {
+    fn outer_this(&mut self, requested: ClassId) {
+        let current_unit = self.methods[self.current].unit;
+        let current_class = self.units[current_unit].class;
+        if self.enclosing_class(current_class) != Some(requested) {
+            return;
+        }
         let depth = self.depth;
         for r in self.refs.this_refs() {
             if r.ind & OUTER == 0 {
@@ -1204,7 +1235,8 @@ impl<'a> Analyzer<'a> {
             self.expr(arg);
             let refs = self.take();
             if refs.iter().any(|r| legacy || self.triggers(r)) {
-                self.leak_at(arg.pos);
+                let at = self.argument_pos(arg.pos);
+                self.leak_at(at);
             }
         }
         if is_new && !legacy {
