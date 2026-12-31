@@ -1441,3 +1441,59 @@ fn release_sets_platform_module_requires_version() {
     }
 }
 
+#[test]
+fn module_compile_preserves_up_to_date_class_files() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let info = write(root, "src/m1x/module-info.java", "module m1x {}\n");
+    let class = write(
+        root,
+        "src/m1x/test/Test.java",
+        "package test;\npublic class Test {}\n",
+    );
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+    for source in [&info, &class] {
+        std::fs::File::options()
+            .write(true)
+            .open(source)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    let compile = |merapi: bool, out: &Path| {
+        let mut command = match merapi {
+            true => Command::new(env!("CARGO_BIN_EXE_merapi")),
+            false => Command::new(jdk.javac()),
+        };
+        if merapi {
+            command.arg("--mode=javac").env("JAVA_HOME", &jdk.home);
+        }
+        command
+            .current_dir(root)
+            .env_remove("JDK_JAVAC_OPTIONS")
+            .args(["-m", "m1x", "--module-source-path", "src", "-d"])
+            .arg(out);
+        run(&mut command);
+    };
+    for merapi in [false, true] {
+        let out = root.join(if merapi { "actual" } else { "expected" });
+        let classes = [
+            out.join("m1x/module-info.class"),
+            out.join("m1x/test/Test.class"),
+        ];
+        compile(merapi, &out);
+        let times = |paths: &[PathBuf]| -> Vec<std::time::SystemTime> {
+            paths
+                .iter()
+                .map(|path| std::fs::metadata(path).unwrap().modified().unwrap())
+                .collect()
+        };
+        let before = times(&classes);
+        compile(merapi, &out);
+        assert_eq!(before, times(&classes), "merapi={merapi}");
+    }
+}

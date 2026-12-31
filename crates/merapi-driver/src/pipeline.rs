@@ -3941,6 +3941,18 @@ fn attempt(
                     if intercepted.as_ref().is_some_and(|o| o.intercepts(&bytes)) {
                         return Ok(Some(bytes));
                     }
+                    if options.ecj.is_none()
+                        && options.modules.module.is_some()
+                        && options.sources.is_empty()
+                        && path.exists()
+                        && let (Ok(source_meta), Ok(output_meta)) =
+                            (std::fs::metadata(source.path()), std::fs::metadata(&path))
+                        && let (Ok(source_time), Ok(output_time)) =
+                            (source_meta.modified(), output_meta.modified())
+                        && source_time <= output_time
+                    {
+                        return Ok(None);
+                    }
                     write(&path, bytes).map(|()| None)
                 });
                 (name, path, written)
