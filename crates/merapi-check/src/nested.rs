@@ -2811,7 +2811,24 @@ impl<'a> Attr<'a, '_> {
             );
             return false;
         }
-        let shown = self.display(created);
+        let shown = match self.model().complete(class) {
+            Ok(info)
+                if !self.syms().ecj
+                    && matches!(info.nesting, merapi_model::Nesting::Member { .. })
+                    && !info.flags.intersects(Flags::STATIC | Flags::INTERFACE) =>
+            {
+                let merapi_model::Nesting::Member { outer } = info.nesting else {
+                    unreachable!()
+                };
+                format!(
+                    "{}.{}",
+                    self.types()
+                        .display(&crate::generics::TypeOps::this_type(self.types(), outer)),
+                    self.types().simple_name(class)
+                )
+            }
+            _ => self.display(created),
+        };
         let reason = format!("cannot use '<>' with non-generic class {shown}");
         let at = self.diamond_span(ct);
         self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
