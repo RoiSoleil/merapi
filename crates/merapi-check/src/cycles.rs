@@ -560,6 +560,9 @@ impl Checker<'_> {
             self.out.errors.push((c, d));
         }
         for y in targets {
+            if !self.sources.options.ecj.active && self.sources.classes()[y].is_interface {
+                continue;
+            }
             self.erroneous[y] = true;
             self.out.erroneous[y] = true;
         }

@@ -896,7 +896,10 @@ errors/constructor-without-body
 errors/ctor-prologue
 errors/cyclic
 errors/cyclic-check-member-of-cycle
+errors/cyclic-implements-interface
 errors/cyclic-inheritance
+errors/cyclic-inheritance-annotations
+errors/cyclic-inheritance-body
 errors/cyclic-member-edge-qualified
 errors/cyclic-packages
 errors/cyclic-path
@@ -1147,6 +1150,7 @@ errors/local-class-names-skip-explicit-classes
 errors/local-class-static-context
 errors/local-class-static-instantiation
 errors/local-class-static-subclass
+errors/local-cyclic-duplicate
 errors/local-enum-permitted-order
 errors/local-interface-source-15
 errors/local-modifiers

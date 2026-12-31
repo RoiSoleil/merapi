@@ -2017,8 +2017,35 @@ impl Attr<'_, '_> {
             {
                 self.no_var_location = true;
             }
+            let class_annotation_type = if !self.syms().ecj
+                && matches!(kind, DeclKind::Type { .. })
+                && self.cx.sources.class_erroneous(self.cx.index)
+            {
+                a.name().and_then(|name| {
+                    let segments = crate::enter::green_name_texts(name.syntax());
+                    let ty = self.scope.resolve_dotted(&segments, a.syntax())?;
+                    self.is_annotation_type(ty).then_some(ty)
+                })
+            } else {
+                None
+            };
             let compound = self.compound(&a, None);
             self.no_var_location = saved_no_var_location;
+            if let Some(ty) = class_annotation_type {
+                occurrences.push(Occurrence {
+                    compound: compound.unwrap_or(Compound {
+                        ty,
+                        values: Vec::new(),
+                    }),
+                    pos,
+                    node: a.syntax().clone(),
+                    is_type: false,
+                    is_decl: false,
+                    on_result: false,
+                    applicable: false,
+                });
+                continue;
+            }
             let Some(compound) = compound else {
                 continue;
             };
@@ -2486,9 +2513,10 @@ impl Attr<'_, '_> {
                 }
             }
             None => {
-                let applicable = names.any(|t| decl_applicable(t, kind))
-                    || (names.any(|t| t == "TYPE_USE")
-                        && type_use_applicable(kind, self.var_rules(), self.source_rules()));
+                let applicable = group.iter().all(|o| o.applicable)
+                    && (names.any(|t| decl_applicable(t, kind))
+                        || (names.any(|t| t == "TYPE_USE")
+                            && type_use_applicable(kind, self.var_rules(), self.source_rules())));
                 if !applicable && kind != DeclKind::RecordComponent {
                     let args = if self.syms().ecj {
                         vec![shown.clone(), container_shown.clone()]

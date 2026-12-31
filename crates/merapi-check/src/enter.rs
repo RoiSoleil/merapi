@@ -392,6 +392,7 @@ pub struct Header {
     pub methods: Vec<MethodSource>,
     pub fields: Vec<FieldSource>,
     pub diagnostics: Vec<Diagnostic>,
+    pub resolution_ranges: Vec<(usize, usize)>,
     pub where_pending: Vec<(usize, Vec<Type>)>,
     pub unique_pending: Vec<UniquePending>,
     pub duplicates: Vec<(usize, MethodInfo)>,
@@ -3059,7 +3060,10 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                             .at(meta.warning),
                     ));
                 }
-                if prev_annotated && current_annotated && let Some(meta) = meta {
+                if prev_annotated
+                    && current_annotated
+                    && let Some(meta) = meta
+                {
                     if let Some(at) = meta.annotation {
                         dup_diags.push((
                             diag_at,
@@ -6628,6 +6632,7 @@ impl Sources {
             return Err(Error::new(ErrorKind::Cycle, "cyclic inheritance"));
         }
         let mut diagnostics = Vec::new();
+        let mut resolution_ranges: Vec<(usize, usize)> = Vec::new();
         let mut where_pending = Vec::new();
         let mut unique_pending = Vec::new();
         let mut duplicates = Vec::new();
@@ -6652,6 +6657,7 @@ impl Sources {
                 &mut type_vars,
                 id,
                 false,
+                &mut resolution_ranges,
                 &mut diagnostics,
             ),
             None => Vec::new(),
@@ -6829,10 +6835,12 @@ impl Sources {
                     let Some(tok) = c.name() else {
                         continue;
                     };
+                    let comp_mark = diagnostics.len();
                     let mut ty = match c.ty() {
                         Some(t) => scope.resolve_type(&t, &mut diagnostics),
                         None => Type::Error,
                     };
+                    resolution_ranges.push((comp_mark, diagnostics.len()));
                     component_missing.push(match c.ty() {
                         Some(t) => scope.ecj_missing_type_names(&t),
                         None => (Box::default(), false),
@@ -7192,6 +7200,7 @@ impl Sources {
                             Some(t) => fscope.resolve_type(&t, &mut diagnostics),
                             None => Type::Error,
                         };
+                        let field_type_end = diagnostics.len();
                         let unresolved = self.options.ecj.active
                             && diagnostics[diag_mark..]
                                 .iter()
@@ -7199,6 +7208,7 @@ impl Sources {
                         if self.options.ecj.active && f.declarators().all(|d| d.name().is_none()) {
                             diagnostics.truncate(diag_mark);
                         }
+                        resolution_ranges.push((diag_mark, field_type_end));
                         let (missing_type_names, missing_type_problem) = match f.ty() {
                             Some(t) => fscope.ecj_missing_type_names(&t),
                             None => (Box::default(), false),
@@ -7318,6 +7328,7 @@ impl Sources {
                                 &mut type_vars,
                                 id,
                                 true,
+                                &mut resolution_ranges,
                                 &mut diagnostics,
                             ),
                             None => Vec::new(),
@@ -7413,6 +7424,7 @@ impl Sources {
                         if !self.options.ecj.active && ret_end > ret_mark {
                             diagnostics[ret_mark..].rotate_left(ret_end - ret_mark);
                         }
+                        resolution_ranges.push((ret_mark, diagnostics.len()));
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
@@ -7427,6 +7439,7 @@ impl Sources {
                         if has_annotation(modifiers.as_ref(), "SafeVarargs") {
                             mflags |= Flags::SAFE_VARARGS.0;
                         }
+                        let throws_mark = diagnostics.len();
                         let throws = self.throws(
                             scope,
                             &types,
@@ -7440,6 +7453,7 @@ impl Sources {
                             &mut diagnostics,
                             &mut throws_pending,
                         );
+                        resolution_ranges.push((throws_mark, diagnostics.len()));
                         let name = Symbol::intern(&ast::token_name(&name_tok));
                         let lcx = LocalCx {
                             model,
@@ -7624,6 +7638,7 @@ impl Sources {
                                 &mut type_vars,
                                 id,
                                 true,
+                                &mut resolution_ranges,
                                 &mut diagnostics,
                             ),
                             None => Vec::new(),
@@ -7662,8 +7677,10 @@ impl Sources {
                             mflags = Flags::PRIVATE.0;
                         }
                         mflags |= class_strict;
+                        let params_mark = diagnostics.len();
                         let (params, parameters, varargs) =
                             self.parameters(scope, c.parameters(), &mut diagnostics);
+                        resolution_ranges.push((params_mark, diagnostics.len()));
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
@@ -7675,6 +7692,7 @@ impl Sources {
                         if has_annotation(modifiers.as_ref(), "SafeVarargs") {
                             mflags |= Flags::SAFE_VARARGS.0;
                         }
+                        let throws_mark = diagnostics.len();
                         let throws = self.throws(
                             scope,
                             &types,
@@ -7688,6 +7706,7 @@ impl Sources {
                             &mut diagnostics,
                             &mut throws_pending,
                         );
+                        resolution_ranges.push((throws_mark, diagnostics.len()));
                         let name = Symbol::intern("<init>");
                         let lcx = LocalCx {
                             model,
@@ -7817,6 +7836,7 @@ impl Sources {
                                     &mut type_vars,
                                     id,
                                     true,
+                                    &mut resolution_ranges,
                                     &mut diagnostics,
                                 ),
                                 None => Vec::new(),
@@ -7859,6 +7879,7 @@ impl Sources {
                         if let Some(r) = &mut record {
                             r.canonical = Some((methods.len(), CanonicalKind::Compact));
                         }
+                        let throws_mark = diagnostics.len();
                         let throws = self.throws(
                             &cscope,
                             &types,
@@ -7868,6 +7889,7 @@ impl Sources {
                             &mut diagnostics,
                             &mut throws_pending,
                         );
+                        resolution_ranges.push((throws_mark, diagnostics.len()));
                         methods.push(MethodInfo {
                             name: Symbol::intern("<init>"),
                             descriptor: Symbol::intern(&descriptor),
@@ -8200,6 +8222,7 @@ impl Sources {
             methods: method_sources,
             fields: field_sources,
             diagnostics,
+            resolution_ranges,
             where_pending,
             unique_pending,
             duplicates,
@@ -8450,6 +8473,7 @@ impl Sources {
         vars: &mut Vec<TypeVarInfo>,
         class: ClassId,
         push_names: bool,
+        resolution_ranges: &mut Vec<(usize, usize)>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Vec<TypeVarId> {
         let params: Vec<ast::TypeParameter> = tps.params().collect();
@@ -8494,6 +8518,7 @@ impl Sources {
             for (j, b) in bounds.iter().enumerate() {
                 let diag_start = diagnostics.len();
                 let ty = scope.resolve_type(b, diagnostics);
+                resolution_ranges.push((diag_start, diagnostics.len()));
                 if matches!(ty, Type::Error) {
                     bound_diagnosed = true;
                     if j == 0 {
@@ -8963,6 +8988,24 @@ impl Sources {
         self.throws_diagnostics_in(model, header, None)
     }
 
+    pub fn header_diagnostics_kept(&self, model: &Model, header: &Header) -> Vec<Diagnostic> {
+        let out = self.header_diagnostics(model, header);
+        if header.resolution_ranges.is_empty() {
+            return out;
+        }
+        out.into_iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                let i = *i;
+                !header
+                    .resolution_ranges
+                    .iter()
+                    .any(|&(start, end)| start <= i && i < end)
+            })
+            .map(|(_, d)| d)
+            .collect()
+    }
+
     pub fn header_diagnostics(&self, model: &Model, header: &Header) -> Vec<Diagnostic> {
         let mut out = header.diagnostics.clone();
         if !header.where_pending.is_empty() {
@@ -9205,7 +9248,11 @@ impl Sources {
                 out.push(d);
             }
             if let Some(header) = self.header(model, index) {
-                out.extend(self.header_diagnostics(model, header));
+                if self.options.ecj.active || !self.class_erroneous(index) {
+                    out.extend(self.header_diagnostics(model, header));
+                } else {
+                    out.extend(self.header_diagnostics_kept(model, header));
+                }
             }
             if let Some(slot) = first_of_file {
                 finished_imports.push((slot, out.len()));
@@ -17128,6 +17175,13 @@ fn internal_annotation(
 }
 
 impl Sources {
+    pub(crate) fn class_erroneous(&self, index: usize) -> bool {
+        self.cycles
+            .get()
+            .and_then(|cycles| cycles.erroneous.get(index).copied())
+            .unwrap_or(false)
+    }
+
     pub(crate) fn class_is_cyclic(&self, class: ClassId) -> bool {
         let Some(index) = self.class_index(class) else {
             return false;

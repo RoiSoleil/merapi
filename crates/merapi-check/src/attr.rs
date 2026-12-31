@@ -4114,6 +4114,86 @@ fn ecj_abstract_declared_diagnostics(
     out
 }
 
+fn erroneous_parameter_type(cx: &ClassCx<'_>, ty: &Type) -> bool {
+    if crate::enter::is_erroneous_type(cx.model, ty) {
+        return true;
+    }
+    match ty {
+        Type::Class(c) => {
+            cx.sources.class_is_cyclic(c.class)
+                || c.args.iter().any(|a| erroneous_parameter_type(cx, a))
+                || c.outer
+                    .as_ref()
+                    .is_some_and(|o| erroneous_parameter_type(cx, o))
+        }
+        Type::Array(e) => erroneous_parameter_type(cx, e),
+        Type::Wildcard(w) => match &**w {
+            merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                erroneous_parameter_type(cx, b)
+            }
+            merapi_model::Wildcard::Unbounded => false,
+        },
+        Type::Intersection(i) => i.components.iter().any(|c| erroneous_parameter_type(cx, c)),
+        _ => false,
+    }
+}
+
+fn erroneous_parameter_duplicates(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let header = cx.header;
+    let members = cx.members();
+    for (mi, source) in header.methods.iter().enumerate() {
+        let crate::enter::MethodSource::Declared { member } = *source else {
+            continue;
+        };
+        let Some(minfo) = cx.info.methods.get(mi) else {
+            continue;
+        };
+        let params = match members.get(member) {
+            Some(ast::Member::MethodDecl(d)) => d.parameters(),
+            Some(ast::Member::ConstructorDecl(c)) => c.parameters(),
+            _ => continue,
+        };
+        let Some(params) = params else {
+            continue;
+        };
+        let mut attr = Attr::new(cx, minfo.flags.contains(merapi_model::Flags::STATIC));
+        attr.owner = if minfo.is_constructor() {
+            OwnerDesc::Constructor {
+                type_params: &minfo.type_params,
+                params: &minfo.params,
+            }
+        } else {
+            OwnerDesc::Method {
+                name: minfo.name,
+                type_params: &minfo.type_params,
+                params: &minfo.params,
+            }
+        };
+        attr.method_params = true;
+        let mut seen: Vec<(Symbol, bool)> = Vec::new();
+        for (i, p) in params.params().enumerate() {
+            let Some(tok) = crate::enter::green_name_tok(p.syntax()) else {
+                continue;
+            };
+            let name = Symbol::intern(tok.as_str());
+            let unnamed = name.as_str() == "_"
+                && cx.sources.options.source >= if cx.sources.options.ecj.active { 22 } else { 9 };
+            let ty = minfo.params.get(i).cloned().unwrap_or(Type::Error);
+            let erroneous = erroneous_parameter_type(cx, &ty);
+            if !unnamed && seen.iter().any(|(n, erroneous)| *n == name && !*erroneous) {
+                let at = crate::enter::node_span(cx.file, tok.range.start(), p.syntax());
+                attr.already_defined(messages::ALREADY_DEFINED_PARAMETER, at, name.as_str());
+            }
+            if !unnamed {
+                seen.push((name, erroneous));
+            }
+        }
+        out.extend(attr.diags);
+    }
+    out
+}
+
 pub fn attribute_with<'a>(
     model: &'a Model,
     mt: Option<&'a merapi_types::Types<'a>>,
@@ -4121,6 +4201,51 @@ pub fn attribute_with<'a>(
     index: usize,
     outers: Vec<OuterLevel<'a>>,
 ) -> Option<Attributed> {
+    if !sources.options.ecj.active && sources.class_erroneous(index) {
+        let local = matches!(
+            sources.classes()[index].kind,
+            crate::enter::NestKind::Local | crate::enter::NestKind::Anonymous
+        );
+        let mut diagnostics = Vec::new();
+        if local || sources.inside_local(index) {
+            diagnostics.extend(sources.supers(model, index).diagnostics.iter().cloned());
+            if let Some(header) = sources.header(model, index) {
+                diagnostics.extend(sources.header_diagnostics_kept(model, header));
+            }
+        }
+        let Some(cx) = ClassCx::build(model, mt, sources, index, outers) else {
+            return Some(Attributed {
+                units: Vec::new(),
+                diagnostics,
+                annotate_diagnostics: Vec::new(),
+                validate_diagnostics: Vec::new(),
+                signature_diagnostics: Vec::new(),
+                receiver_diagnostics: Vec::new(),
+                find: Vec::new(),
+            });
+        };
+        diagnostics.extend(erroneous_parameter_duplicates(&cx));
+        let outer_deferred = crate::annotate::suspend_deferred();
+        let (_, anno_diags) = crate::annotate::class_annotations(&cx);
+        let mut annotate_diagnostics = anno_diags.annotate;
+        let mut validate_diagnostics = anno_diags.validate;
+        diagnostics.extend(anno_diags.attr);
+        diagnostics.extend(crate::annotate::take_deferred());
+        crate::annotate::restore_deferred(outer_deferred);
+        if local {
+            diagnostics.append(&mut annotate_diagnostics);
+            diagnostics.append(&mut validate_diagnostics);
+        }
+        return Some(Attributed {
+            units: Vec::new(),
+            diagnostics,
+            annotate_diagnostics,
+            validate_diagnostics,
+            signature_diagnostics: Vec::new(),
+            receiver_diagnostics: Vec::new(),
+            find: Vec::new(),
+        });
+    }
     let cx = ClassCx::build(model, mt, sources, index, outers)?;
     let info = cx.info;
     let header = cx.header;
