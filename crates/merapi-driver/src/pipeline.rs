@@ -2368,6 +2368,11 @@ fn attempt(
                     .flags
                     .iter()
                     .any(|f| f == "-XDwarnOnAccessToMembers"),
+                use_before_decl_warning: options.ecj.is_none()
+                    && options
+                        .flags
+                        .iter()
+                        .any(|f| f == "-XDuseBeforeDeclarationWarning"),
                 find: if options.ecj.is_some() {
                     0
                 } else {

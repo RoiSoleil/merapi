@@ -1667,6 +1667,22 @@ pub const ILLEGAL_SELF_REF: MessageKey = MessageKey {
     raw: "compiler.err.illegal.self.ref",
 };
 
+pub const WARN_FORWARD_REF: MessageKey = MessageKey {
+    code: "W4071",
+    merapi: "reference to variable `{0}` before it has been initialized",
+    javac: "reference to variable '{0}' before it has been initialized",
+    ecj: "The field {0} may not have been initialized",
+    raw: "compiler.warn.forward.ref: {0}",
+};
+
+pub const WARN_SELF_REF: MessageKey = MessageKey {
+    code: "W4072",
+    merapi: "self-reference in initializer of variable `{0}`",
+    javac: "self-reference in initializer of variable '{0}'",
+    ecj: "The field {0} may not have been initialized",
+    raw: "compiler.warn.self.ref: {0}",
+};
+
 pub const ILLEGAL_ENUM_STATIC_REF: MessageKey = MessageKey {
     code: "M2297",
     merapi: "illegal reference to static field from initializer",

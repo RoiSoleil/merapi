@@ -282,6 +282,7 @@ pub struct CheckOptions {
     pub exhaustive_details: bool,
     pub find: u8,
     pub warn_on_access: bool,
+    pub use_before_decl_warning: bool,
     pub string_concat_inline: bool,
     pub save_parameter_names: bool,
     pub module_version: Option<Symbol>,

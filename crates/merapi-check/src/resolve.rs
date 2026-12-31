@@ -1658,15 +1658,31 @@ impl Attr<'_, '_> {
         } else {
             at
         };
+        let warning_only = !ident && !enum_static;
         if let Some(var) = self.init_field
             && f.class == self.cx.class
             && is_static == self.is_static
-            && (ident || enum_static)
+            && (ident || enum_static || self.cx.sources.options.use_before_decl_warning)
             && !assign_lhs(tok)
         {
-            if var == Some(f.index) {
+            let self_ref = var == Some(f.index);
+            let forward = !self_ref && self.cx.field_pos(f.index as usize).is_some_and(|p| p > pos);
+            if warning_only {
+                if self.cx.sources.options.use_before_decl_warning {
+                    let key = if self_ref {
+                        messages::WARN_SELF_REF
+                    } else if forward {
+                        messages::WARN_FORWARD_REF
+                    } else {
+                        return;
+                    };
+                    let mut d = merapi_diag::Diagnostic::warning(key).at(at);
+                    d.args = vec![ast::token_name(tok).to_string()];
+                    self.diags.push(d);
+                }
+            } else if self_ref {
                 self.error(messages::ILLEGAL_SELF_REF, ref_at, &[]);
-            } else if self.cx.field_pos(f.index as usize).is_some_and(|p| p > pos) {
+            } else if forward {
                 self.error(messages::ILLEGAL_FORWARD_REF, ref_at, &[]);
             }
         }
