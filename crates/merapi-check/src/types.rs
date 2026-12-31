@@ -1028,6 +1028,23 @@ impl<'a> Types<'a> {
         }
     }
 
+    pub fn member_class_name(&self, class: ClassId) -> String {
+        if self.syms.raw {
+            return self.raw_class_name(class);
+        }
+        if self.syms.names {
+            return self.class_symbol(class);
+        }
+        let Ok(info) = self.model.complete(class) else {
+            return self.simple_name(class);
+        };
+        if let merapi_model::Nesting::Member { outer } = info.nesting {
+            format!("{}.{}", self.member_class_name(outer), info.simple_name)
+        } else {
+            self.simple_name(class)
+        }
+    }
+
     pub fn raw_type_class_name(&self, class: ClassId) -> String {
         match self.model.complete(class) {
             Ok(info) if matches!(info.nesting, merapi_model::Nesting::Anonymous { .. }) => {

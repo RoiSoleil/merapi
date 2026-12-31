@@ -2561,20 +2561,20 @@ pub(crate) fn type_path(
     };
     let mut current = c;
     let mut q = qualifier;
+    let qualifier_name = match cx.sources.outer_class(cx.model, c) {
+        Some(outer) => cx.types.member_class_name(outer),
+        None => cx
+            .model
+            .package_name(cx.model.class_package(c))
+            .as_str()
+            .replace('/', "."),
+    };
     while let Some(outer_syntax) = q {
         if !cx.sources.has_outer_instance(cx.model, current) {
             for _ in 0..inner_depth(cx, current) {
                 path.push((1, 0));
             }
-            return TypePath::Qualified(
-                outer_syntax
-                    .syntax()
-                    .text()
-                    .to_string()
-                    .split_whitespace()
-                    .collect(),
-                path,
-            );
+            return TypePath::Qualified(qualifier_name, path);
         }
         let Some(o) = cx.sources.outer_class(cx.model, current) else {
             return TypePath::None;
@@ -2887,7 +2887,7 @@ impl Attr<'_, '_> {
         let qualifier = resolved
             .class_id()
             .map(|c| match self.cx.sources.outer_class(self.cx.model, c) {
-                Some(outer) => self.types().class_symbol(outer),
+                Some(outer) => self.types().member_class_name(outer),
                 None => self
                     .model()
                     .package_name(self.model().class_package(c))
@@ -3547,7 +3547,7 @@ impl Attr<'_, '_> {
             .class_id()
             .and_then(|c| self.cx.sources.outer_class(self.cx.model, c));
         let qualifier = match (outer, ty.class_id()) {
-            (Some(outer), _) => self.types().class_symbol(outer),
+            (Some(outer), _) => self.types().member_class_name(outer),
             (None, Some(c)) => self
                 .model()
                 .package_name(self.model().class_package(c))
