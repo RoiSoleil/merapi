@@ -1048,6 +1048,7 @@ impl Attr<'_, '_> {
                                     && !assigned.iter().any(|(n, _, _, _)| *n == m.name)
                             } else {
                                 !assigned.iter().any(|(_, _, _, d)| *d == m.descriptor)
+                                    && !crate::enter::is_erroneous_type(self.model(), &m.ret)
                             }
                     })
                     .map(|m| m.name.as_str().to_string())
