@@ -503,18 +503,38 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         }
         let class = self.functional_class(target).unwrap_or(self.syms().object);
-        let name = mt
-            .find_descriptor_symbol(class)
-            .ok()
-            .and_then(|m| self.model().method(m))
-            .map(|i| i.name.to_string())
-            .unwrap_or_default();
+        if self.syms().ecj {
+            let name = mt
+                .find_descriptor_symbol(class)
+                .ok()
+                .and_then(|m| self.model().method(m))
+                .map(|i| i.name.to_string())
+                .unwrap_or_default();
+            return Some(format!(
+                "invalid functional descriptor for lambda expression\n  method {}{name}({}) in interface {} is generic",
+                self.display_tvars(desc),
+                self.types().display_list(&desc.params),
+                self.types().class_symbol(class)
+            ));
+        }
+        let tvars = if self.cx.sources.options.javac < 25 {
+            self.display_tvars(desc)
+        } else {
+            String::new()
+        };
         Some(format!(
-            "invalid functional descriptor for lambda expression\n  method {}{name}({}) in interface {} is generic",
-            self.display_tvars(desc),
+            "invalid functional descriptor for lambda expression\n  method {tvars}({}){} in interface {} is generic",
             self.types().display_list(&desc.params),
+            self.types().display(&desc.ret),
             self.types().class_symbol(class)
         ))
+    }
+
+    fn display_tvars(&self, desc: &MethodType) -> String {
+        if desc.tvars.is_empty() {
+            return String::new();
+        }
+        format!("<{}>", self.types().display_list(&desc.tvar_types()))
     }
 
     fn ecj_invalid_descriptor(
@@ -563,13 +583,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             target: pt.clone(),
             desc,
         })
-    }
-
-    fn display_tvars(&self, desc: &MethodType) -> String {
-        if desc.tvars.is_empty() {
-            return String::new();
-        }
-        format!("<{}>", self.types().display_list(&desc.tvar_types()))
     }
 
     pub(crate) fn wrong_arity(&self, pt: &Type) -> String {
