@@ -1,0 +1,23 @@
+false
+----------
+1. ERROR in A.java (at line 3)
+	class I extends S { I() { this.super(1); } }
+	                          ^^^^
+Cannot use 'this' in an early construction context
+----------
+2. ERROR in A.java (at line 4)
+	class J extends S { J(B b) { b.super(1); } }
+	                             ^
+Illegal enclosing instance specification for type B.S
+----------
+3. ERROR in A.java (at line 5)
+	class K extends S { K(int x) { x.super(1); } }
+	                               ^
+Type mismatch: cannot convert from int to B
+----------
+4. ERROR in A.java (at line 6)
+	class L extends S { L() { B.this.super(1); } }
+	                          ^^^^^^
+Illegal enclosing instance specification for type B.S
+----------
+4 problems (4 errors)

@@ -1,0 +1,28 @@
+false
+----------
+1. ERROR in A.java (at line 8)
+	T() { super(this.x); }
+	            ^^^^^^
+Cannot read field x in an early construction context
+----------
+2. ERROR in A.java (at line 14)
+	U() { this(this.x); }
+	           ^^^^^^
+Cannot read field x in an early construction context
+----------
+3. ERROR in A.java (at line 19)
+	V() { super(this.m(), this.x); }
+	            ^^^^
+Cannot use 'this' in an early construction context
+----------
+4. ERROR in A.java (at line 19)
+	V() { super(this.m(), this.x); }
+	                      ^^^^^^
+Cannot read field x in an early construction context
+----------
+5. ERROR in A.java (at line 22)
+	W() { super(this); }
+	            ^^^^
+Cannot use 'this' in an early construction context
+----------
+5 problems (5 errors)

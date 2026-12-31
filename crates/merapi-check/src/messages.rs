@@ -4510,6 +4510,14 @@ pub const ECJ_EARLY_CONSTRUCTION_EXPR: MessageKey = MessageKey {
     raw: "compiler.err.cant.ref.before.ctor.called: {0}",
 };
 
+pub const ECJ_EARLY_FIELD_READ: MessageKey = MessageKey {
+    code: "M3142",
+    merapi: "cannot read field `{0}` in an early construction context",
+    javac: "cannot read field {0} before supertype constructor has been called",
+    ecj: "Cannot read field {0} in an early construction context",
+    raw: "compiler.err.cant.ref.before.ctor.called: {0}",
+};
+
 pub const ECJ_METHOD_NOT_VISIBLE: MessageKey = MessageKey {
     code: "M3096",
     merapi: "method `{1}({2})` of `{0}` is not visible",

@@ -1380,8 +1380,34 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && !self.early_lhs
                     && !self.early_field_select(node, self.cx.class)
                 {
-                    if self.ecj_ctor_call_ref(node) {
-                        let at = self.span_at(start(node), node);
+                    let ctor_call = self.syms().ecj && in_ctor_call(node);
+                    let mut owner = node.clone();
+                    while let Some(parent) = owner.parent().filter(|p| p.kind() == PAREN_EXPR) {
+                        owner = parent;
+                    }
+                    let at = Span::new(self.cx.file, crate::unused::trimmed_range(&owner));
+                    if ctor_call && self.cx.sources.options.source >= 25 {
+                        if let Some((range, name)) = this_field_access(node) {
+                            self.error(
+                                messages::ECJ_EARLY_FIELD_READ,
+                                Span::new(self.cx.file, range),
+                                &[name],
+                            );
+                        } else if t.qualifier().is_none() {
+                            self.error(
+                                messages::ECJ_EARLY_CONSTRUCTION_EXPR,
+                                at,
+                                &["this".to_string()],
+                            );
+                        } else {
+                            let at = self.this_at(node);
+                            self.error(
+                                messages::CANT_REF_BEFORE_CTOR_CALLED,
+                                at,
+                                &["this".to_string()],
+                            );
+                        }
+                    } else if ctor_call && self.cx.sources.options.source < 25 {
                         self.error(messages::ECJ_THIS_SUPER_IN_CTOR_CALL, at, &[]);
                     } else {
                         let at = self.this_at(node);
@@ -5349,30 +5375,42 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.prepend_enum_args(&mut call, pos);
         }
         self.select_super = prev;
+        let ecj = self.syms().ecj;
+        let has_outer_instance = self.cx.sources.has_outer_instance(self.model(), site);
+        let has_enclosing_type = self.cx.sources.outer_class(self.model(), site).is_some();
         let qualifier = match mc.receiver() {
             Some(r) if !is_this => {
-                let v = self.value(&r);
-                if matches!(v.ty, Type::Null)
-                    && !self.syms().ecj
-                    && self.cx.sources.has_outer_instance(self.model(), site)
-                {
-                    let shown = self.display(&v.ty);
-                    self.error(
-                        messages::TYPE_FOUND_REQ_REFERENCE,
-                        self.span_of(r.syntax()),
-                        &[shown],
-                    );
-                }
-                if let Type::Class(sup) = &site_ty
-                    && self.cx.sources.has_outer_instance(self.model(), site)
-                {
-                    self.check_super_qualifier(&r, &v, sup);
-                }
-                if self.qualifier_needs_null_check(&r, &v) {
-                    let ty = v.ty.clone();
-                    Some(Expr::new(ExprKind::NullCheck(Box::new(v)), ty, pos))
+                if ecj && !has_enclosing_type {
+                    Some(Expr::error(pref(r.syntax())))
                 } else {
-                    Some(v)
+                    let mark = self.diags.len();
+                    let v = self.value(&r);
+                    if matches!(v.ty, Type::Null) && !ecj && has_outer_instance {
+                        let shown = self.display(&v.ty);
+                        self.error(
+                            messages::TYPE_FOUND_REQ_REFERENCE,
+                            self.span_of(r.syntax()),
+                            &[shown],
+                        );
+                    }
+                    if let Type::Class(sup) = &site_ty
+                        && (if ecj {
+                            has_enclosing_type
+                        } else {
+                            has_outer_instance
+                        })
+                        && (!ecj || self.diags.len() == mark)
+                    {
+                        self.check_super_qualifier(&r, &v, sup);
+                    }
+                    if ecj && !has_outer_instance && self.diags.len() > mark {
+                        None
+                    } else if self.qualifier_needs_null_check(&r, &v) {
+                        let ty = v.ty.clone();
+                        Some(Expr::new(ExprKind::NullCheck(Box::new(v)), ty, pos))
+                    } else {
+                        Some(v)
+                    }
                 }
             }
             _ => None,
@@ -12491,6 +12529,43 @@ fn is_variable_expr(e: &Expr) -> bool {
         ExprKind::Seq { then, .. } => matches!(then.kind, ExprKind::StaticField { .. }),
         _ => false,
     }
+}
+
+fn this_field_access(node: &merapi_syntax::SyntaxNode) -> Option<(TextRange, String)> {
+    let mut owner = node.clone();
+    while let Some(parent) = owner.parent().filter(|p| p.kind() == PAREN_EXPR) {
+        owner = parent;
+    }
+    let access = owner.parent().and_then(ast::FieldAccess::cast)?;
+    if access.receiver().map(|r| r.syntax().clone()).as_ref() != Some(&owner) {
+        return None;
+    }
+    let name = access.name()?;
+    Some((
+        crate::unused::trimmed_range(access.syntax()),
+        ast::token_name(&name).to_string(),
+    ))
+}
+
+fn in_ctor_call(node: &merapi_syntax::SyntaxNode) -> bool {
+    for anc in node.ancestors() {
+        match anc.kind() {
+            LAMBDA_EXPR
+            | CLASS_BODY
+            | ENUM_BODY
+            | METHOD_DECL
+            | CONSTRUCTOR_DECL
+            | COMPACT_CONSTRUCTOR_DECL => return false,
+            METHOD_CALL
+                if ast::MethodCall::cast(anc.clone())
+                    .is_some_and(|mc| mc.is_constructor_invocation()) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn in_ctor_call_args(node: &merapi_syntax::SyntaxNode) -> bool {
