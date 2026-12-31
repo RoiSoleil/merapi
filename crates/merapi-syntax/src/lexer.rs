@@ -17,6 +17,7 @@ pub struct Lexed<'a> {
     text: &'a str,
     tokens: Vec<(u32, SyntaxKind, SyntaxKind)>,
     end: u32,
+    pub(crate) eof: u32,
     errors: Vec<LexError>,
 }
 
@@ -64,6 +65,7 @@ impl<'a> Lexed<'a> {
             text,
             tokens: read.tokens,
             end: text.len() as u32,
+            eof: text.len() as u32,
             errors: read.errors,
         };
         if !repairs.is_empty() {
@@ -135,6 +137,7 @@ impl<'a> Lexed<'a> {
                 text,
                 tokens: lexed.tokens,
                 end: translated.raw_offset(translated.text.len() as u32),
+                eof: translated.raw_offset(lexed.eof as u32),
                 errors: lexed.errors,
             }
         } else {
@@ -143,6 +146,7 @@ impl<'a> Lexed<'a> {
                 text,
                 tokens: lexed.tokens,
                 end: text.len() as u32,
+                eof: lexed.eof as u32,
                 errors: lexed.errors,
             }
         }
@@ -285,6 +289,7 @@ struct RawLexed {
     tokens: Vec<(u32, SyntaxKind, SyntaxKind)>,
     errors: Vec<LexError>,
     emitted: Vec<u32>,
+    eof: usize,
 }
 
 struct Lexer<'a> {
@@ -356,6 +361,7 @@ impl<'a> Lexer<'a> {
                 tokens,
                 errors: Vec::new(),
                 emitted: Vec::new(),
+                eof: src.len(),
             },
             contextual: EOF,
             failed: false,
@@ -444,6 +450,7 @@ impl<'a> Lexer<'a> {
             raw = end;
             self.pos = translated.map_or(raw, |t| t.decoded_offset(raw as u32) as usize);
         }
+        self.out.eof = text.len();
         self.out
     }
 
@@ -625,6 +632,9 @@ impl<'a> Lexer<'a> {
                 }
             }
             EOI if self.pos + 1 == self.bytes.len() => {
+                if !self.ecj {
+                    self.out.eof = self.pos;
+                }
                 self.pos += 1;
                 WHITESPACE
             }

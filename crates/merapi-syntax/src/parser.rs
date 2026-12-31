@@ -765,8 +765,7 @@ impl<'t> Parser<'t> {
     fn token_range(&self, i: usize) -> TextRange {
         let raw = self.input.raw_index(i);
         if raw >= self.lexed.len() {
-            let end = TextSize::from(self.lexed.as_str().len() as u32);
-            TextRange::empty(end)
+            TextRange::empty(TextSize::from(self.lexed.eof))
         } else {
             self.lexed.range(raw)
         }
