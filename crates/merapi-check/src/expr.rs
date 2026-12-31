@@ -1763,6 +1763,40 @@ impl<'a, 'c> Attr<'a, 'c> {
                     return Resolved::Error;
                 };
                 let mut iface_super = None;
+                let ecj = self.syms().ecj;
+                let before_28 = self.cx.sources.options.javac < 28;
+                let super_receiver = matches!(&recv, ast::Expr::SuperExpr(_));
+                let parent = node.parent();
+                let assign = parent
+                    .as_ref()
+                    .and_then(|p| ast::AssignExpr::cast(p.clone()))
+                    .filter(|a| {
+                        a.lhs()
+                            .is_some_and(|l| l.syntax().text_range() == node.text_range())
+                    });
+                let simple_super_assign = !ecj
+                    && before_28
+                    && super_receiver
+                    && assign.as_ref().is_some_and(|a| a.op() == Some(EQ));
+                let super_field_write = !ecj
+                    && before_28
+                    && super_receiver
+                    && (assign.is_some()
+                        || parent.as_ref().is_some_and(|p| match p.kind() {
+                            POSTFIX_EXPR => ast::PostfixExpr::cast(p.clone()).is_some_and(|e| {
+                                matches!(e.op(), Some(PLUS2 | MINUS2))
+                                    && e.operand().is_some_and(|o| {
+                                        o.syntax().text_range() == node.text_range()
+                                    })
+                            }),
+                            PREFIX_EXPR => ast::PrefixExpr::cast(p.clone()).is_some_and(|e| {
+                                matches!(e.op(), Some(PLUS2 | MINUS2))
+                                    && e.operand().is_some_and(|o| {
+                                        o.syntax().text_range() == node.text_range()
+                                    })
+                            }),
+                            _ => false,
+                        }));
                 let site = match &recv {
                     ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
                         self.qualifier(&recv, true, allow_type)
@@ -1828,6 +1862,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         if misplaced.is_none()
                             && self.in_prologue
                             && !self.early_super_select(recv.syntax())
+                            && !simple_super_assign
                         {
                             let at = self.span_of(recv.syntax());
                             self.error(
@@ -1862,6 +1897,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Resolved::Value(e) => Some(e.pos),
                     _ => None,
                 };
+                if self.in_prologue
+                    && super_field_write
+                    && let Resolved::Value(v) = &resolved
+                    && matches!(v.kind, ExprKind::Field { .. })
+                {
+                    let at = Span::new(self.cx.file, TextRange::empty(pref(node)));
+                    self.error(
+                        messages::CANT_REF_BEFORE_CTOR_CALLED,
+                        at,
+                        &[ast::token_name(&name).to_string()],
+                    );
+                }
                 if self.missing_lookup.is_some() {
                     self.finish_missing_lookup(saved, result, false, None);
                 } else {

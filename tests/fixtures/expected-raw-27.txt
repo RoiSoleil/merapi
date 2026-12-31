@@ -960,6 +960,7 @@ errors/early-indirect-outer-capture
 errors/early-qualified-this-assign
 errors/early-qualified-this-assign-release21
 errors/early-reference-messages
+errors/early-super-field-assignment
 errors/encl-class-required-member-name
 errors/enclosing-class-non-denotable
 errors/enclosing-instance-not-reference

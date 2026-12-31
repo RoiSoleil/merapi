@@ -967,6 +967,7 @@ errors/early-qualified-field-read
 errors/early-qualified-this-assign
 errors/early-qualified-this-assign-release21
 errors/early-reference-messages
+errors/early-super-field-assignment
 errors/early-super-field-javac28
 errors/encl-class-required-member-name
 errors/enclosing-class-non-denotable
