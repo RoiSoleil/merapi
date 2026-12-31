@@ -4716,6 +4716,9 @@ pub fn attribute_with<'a>(
     ));
     diagnostics.extend(component_lints.drain());
     let mut member_units = Vec::new();
+    let extra_lints = !sources.options.ecj.active
+        && sources.options.lints
+            != crate::lint::defaults(sources.options.source, sources.options.preview);
     let mut fields = Vec::with_capacity(header.fields.len() + usize::from(is_enum));
     let mut initializers = Vec::new();
     let mut constant_inits = Vec::new();
@@ -4951,7 +4954,8 @@ pub fn attribute_with<'a>(
                         && is_static
                         && constant.is_some()
                         && (green_has_ident(&init.syntax().green())
-                            || constant.as_ref().is_some_and(Const::is_too_long))
+                            || constant.as_ref().is_some_and(Const::is_too_long)
+                            || extra_lints)
                     {
                         let mut attr = Attr::new(&cx, is_static);
                         attr.in_ctor = true;
