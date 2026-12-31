@@ -1595,6 +1595,7 @@ modules/anachronistic-module-info-direct
 modules/anachronistic-module-info-jar
 modules/bad-jar-on-module-path
 modules/bad-module-info-on-path
+modules/bad-option-value
 modules/class-after-module
 modules/conflicting-directives
 modules/cyclic-requires-order
@@ -1627,6 +1628,7 @@ modules/module-source-path-sourcepath-conflict
 modules/msp-illegal
 modules/multi
 modules/multi-braces
+modules/multi-errors
 modules/multi-module-comment-only
 modules/multi-module-name-mismatch
 modules/multi-module-swapped-names
@@ -1635,6 +1637,7 @@ modules/multi-patch-other
 modules/named-inner-classes
 modules/open-module-nonzero-opens
 modules/open-module-nonzero-opens-direct-unused
+modules/opens-resources
 modules/package-clash-add-modules
 modules/package-clash-add-modules-multiple
 modules/package-clash-add-reads-all-unnamed
@@ -1659,6 +1662,7 @@ modules/requires-java-base
 modules/requires-java-base-release9
 modules/requires-java-base-transitive
 modules/requires-unobservable
+modules/resource-package
 modules/service-implementation-not-in-right-module
 modules/services-not-used
 modules/services-provides
