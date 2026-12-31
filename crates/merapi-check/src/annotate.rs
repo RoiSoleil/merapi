@@ -4214,6 +4214,41 @@ impl ClassCx<'_> {
     }
 }
 
+pub fn compound_suppressions(
+    model: &merapi_model::Model,
+    compounds: &[Compound],
+) -> crate::lint::LintSet {
+    fn add(value: &AValue, out: &mut crate::lint::LintSet) {
+        match value {
+            AValue::Const {
+                value: Const::String(units),
+                ..
+            } => {
+                let name = String::from_utf16_lossy(units);
+                if crate::lint::suppressible(&name) {
+                    *out |= crate::lint::category_bit(&name);
+                }
+            }
+            AValue::Array(items) => {
+                for item in items {
+                    add(item, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = 0;
+    for compound in compounds {
+        if model.class_name(compound.ty).as_str() != "java/lang/SuppressWarnings" {
+            continue;
+        }
+        for (_, value) in &compound.values {
+            add(value, &mut out);
+        }
+    }
+    out
+}
+
 pub(crate) fn take_deferred() -> Vec<Diagnostic> {
     let mut out = DEFERRED.with(|d| std::mem::take(&mut *d.borrow_mut()));
     out.extend(LATE.with(|d| std::mem::take(&mut *d.borrow_mut())));

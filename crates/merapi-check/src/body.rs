@@ -323,8 +323,16 @@ pub fn method(
     index: usize,
     member: &ast::Member,
     lints: MemberLints,
+    annotation_suppress: crate::lint::LintSet,
 ) -> (MethodUnit, Vec<Diagnostic>) {
-    method_with(cx, Some(index), &cx.info.methods[index], member, lints)
+    method_with(
+        cx,
+        Some(index),
+        &cx.info.methods[index],
+        member,
+        lints,
+        annotation_suppress,
+    )
 }
 
 pub fn method_with<'a>(
@@ -333,6 +341,7 @@ pub fn method_with<'a>(
     minfo: &'a MethodInfo,
     member: &ast::Member,
     mut lints: MemberLints,
+    annotation_suppress: crate::lint::LintSet,
 ) -> (MethodUnit, Vec<Diagnostic>) {
     let is_static = minfo.flags.contains(Flags::STATIC);
     let is_ctor = minfo.is_constructor();
@@ -385,7 +394,7 @@ pub fn method_with<'a>(
         ast::Member::CompactConstructorDecl(c) => c.body(),
         _ => None,
     };
-    attr.suppress |= crate::lint::suppressions(mods.as_ref());
+    attr.suppress |= crate::lint::suppressions(mods.as_ref()) | annotation_suppress;
     if minfo.flags.contains(Flags::DEPRECATED) {
         attr.suppress |= crate::lint::WITHIN_DEPRECATED;
     }

@@ -2587,6 +2587,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.untyped_vars.pop();
             }
         }
+        self.suppress |= crate::annotate::compound_suppressions(self.model(), &decl_annos);
         let diag_mark = self.diags.len();
         let base = match (&ty_node, is_var_decl) {
             (Some(_), true) => None,
@@ -4246,7 +4247,7 @@ pub fn attribute_with<'a>(
             find: Vec::new(),
         });
     }
-    let cx = ClassCx::build(model, mt, sources, index, outers)?;
+    let mut cx = ClassCx::build(model, mt, sources, index, outers)?;
     let info = cx.info;
     let header = cx.header;
     let decl = sources.decl(index);
@@ -4298,8 +4299,7 @@ pub fn attribute_with<'a>(
     let decl_pos = sources.class_pos(index);
     let start_pos = sources.class_start(index);
     let class_node = sources.class_node(index)?;
-    let members = cx.members();
-    crate::hiding::check_type_parameter_hiding(&cx, &class_node, members);
+    crate::hiding::check_type_parameter_hiding(&cx, &class_node, cx.members());
     if sources.classes()[index].kind == crate::enter::NestKind::Local {
         crate::hiding::check_local_type_hiding(&cx);
     } else if sources.classes()[index].kind == crate::enter::NestKind::Member {
@@ -4418,6 +4418,8 @@ pub fn attribute_with<'a>(
     }
     let outer_deferred = crate::annotate::suspend_deferred();
     let (annotations, anno_diags) = crate::annotate::class_annotations(&cx);
+    cx.class_suppress |= crate::annotate::compound_suppressions(model, &annotations.class);
+    let members = cx.members();
     let local = matches!(
         sources.classes()[index].kind,
         crate::enter::NestKind::Local | crate::enter::NestKind::Anonymous
@@ -4886,6 +4888,11 @@ pub fn attribute_with<'a>(
                 for fi in field_start..field_cursor {
                     let FieldSource { declarator, .. } = header.fields[fi];
                     let finfo = &info.fields[fi];
+                    let member_suppress = annotations
+                        .field(finfo.name, finfo.descriptor)
+                        .map_or(0, |m| {
+                            crate::annotate::compound_suppressions(model, &m.decl)
+                        });
                     let d = f.declarators().nth(declarator);
                     let constant = crate::body::declared_constant(&cx, fi);
                     let init = d.as_ref().and_then(|d| d.initializer());
@@ -4911,7 +4918,8 @@ pub fn attribute_with<'a>(
                     let own_at = diagnostics.len();
                     {
                         let mut attr = Attr::new(&cx, is_static);
-                        attr.suppress |= crate::lint::suppressions(f.modifiers().as_ref());
+                        attr.suppress |=
+                            crate::lint::suppressions(f.modifiers().as_ref()) | member_suppress;
                         let at = attr.span_at(field_pos, f.syntax());
                         if let Some(name) = &name_tok {
                             attr.check_field_hiding(
@@ -4949,7 +4957,8 @@ pub fn attribute_with<'a>(
                         attr.in_ctor = true;
                         attr.init_field = Some(Some(fi as u32));
                         attr.suppress |=
-                            crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
+                            crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref())
+                                | member_suppress;
                         let value = attr.initializer(init, &finfo.ty);
                         attr.flush_type_annotations(0);
                         diagnostics.extend(attr.diags);
@@ -4965,7 +4974,8 @@ pub fn attribute_with<'a>(
                             && finfo.flags.contains(Flags::STRICT)
                             && sources.options.value_classes();
                         attr.suppress |=
-                            crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
+                            crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref())
+                                | member_suppress;
                         let snapshot = attr.find_begin();
                         let value = attr.initializer(&init, &finfo.ty);
                         attr.flush_type_annotations(0);
@@ -5027,17 +5037,33 @@ pub fn attribute_with<'a>(
             | ast::Member::ConstructorDecl(_)
             | ast::Member::CompactConstructorDecl(_) => {
                 if let Some(mi) = method_of_member(member_index) {
-                    diagnostics.extend(cx.check_type_param_bounds(
-                        &cx.info.methods[mi].type_params,
-                        member.syntax(),
-                    ));
+                    let minfo = &cx.info.methods[mi];
+                    diagnostics
+                        .extend(cx.check_type_param_bounds(&minfo.type_params, member.syntax()));
                     diagnostics.extend(cx.ecj_method_bound_collisions(
                         member.syntax(),
                         &cx.info.methods[mi].type_params,
                     ));
                     diagnostics.extend(crate::records::check_member(&cx, mi, member));
                     diagnostics.extend(cx.check_method_override(mi, member));
-                    let (unit, d) = crate::body::method(&cx, mi, member, lints);
+                    let method_pos = match member {
+                        ast::Member::ConstructorDecl(c) => c
+                            .name()
+                            .map(|t| t.text_range().start())
+                            .unwrap_or_else(|| start(member.syntax())),
+                        _ => start(member.syntax()),
+                    };
+                    let method_suppress = annotations
+                        .method(
+                            minfo.name,
+                            minfo.descriptor,
+                            method_pos,
+                            info.flags.contains(Flags::RECORD),
+                        )
+                        .map_or(0, |m| {
+                            crate::annotate::compound_suppressions(model, &m.decl)
+                        });
+                    let (unit, d) = crate::body::method(&cx, mi, member, lints, method_suppress);
                     diagnostics.extend(d);
                     methods.push(unit);
                 } else if let Some((_, minfo)) = cx
@@ -5053,7 +5079,7 @@ pub fn attribute_with<'a>(
                         header,
                         Some(member.syntax().text_range()),
                     ));
-                    let (_, d) = crate::body::method_with(&cx, None, minfo, member, lints);
+                    let (_, d) = crate::body::method_with(&cx, None, minfo, member, lints, 0);
                     diagnostics.extend(d);
                 } else {
                     diagnostics.extend(sources.throws_diagnostics_in(
