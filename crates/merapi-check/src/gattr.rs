@@ -604,8 +604,51 @@ impl Attr<'_, '_> {
             ExprKind::Conditional { .. } | ExprKind::Switch { .. } if javac => self.arg_capture(a),
             _ => self.shown_type(a),
         };
-        let types: Vec<Type> = args.iter().map(shown).collect();
-        self.types().display_list(&types)
+        let parts: Vec<String> = args
+            .iter()
+            .map(|a| {
+                if a.ty == Type::Error
+                    && matches!(a.kind, ExprKind::Error)
+                    && let Some(name) = self.error_ident_name(a.pos)
+                {
+                    return name;
+                }
+                self.types().display(&shown(a))
+            })
+            .collect();
+        parts.join(",")
+    }
+
+    fn error_ident_name(&self, pos: merapi_span::TextSize) -> Option<String> {
+        let root = self.cx.sources.root(self.cx.scope.file_index);
+        let token = root.syntax().token_at_offset(pos).right_biased()?;
+        if token.text_range().start() != pos {
+            return None;
+        }
+        let mut node = match token.kind() {
+            merapi_syntax::SyntaxKind::IDENT => token.parent()?,
+            merapi_syntax::SyntaxKind::DOT => {
+                let parent = token.parent()?;
+                if parent.kind() != merapi_syntax::SyntaxKind::FIELD_ACCESS {
+                    return None;
+                }
+                parent
+            }
+            _ => return None,
+        };
+        if token.kind() == merapi_syntax::SyntaxKind::IDENT {
+            while let Some(parent) = node.parent()
+                && parent.kind() == merapi_syntax::SyntaxKind::FIELD_ACCESS
+                && parent.text_range().start() == pos
+            {
+                node = parent;
+            }
+        }
+        node.descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| t.kind() == merapi_syntax::SyntaxKind::IDENT)
+            .last()
+            .map(|t| t.text().to_string())
     }
 
     pub fn check_call_args(
