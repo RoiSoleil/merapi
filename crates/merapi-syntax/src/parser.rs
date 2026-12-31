@@ -1707,12 +1707,16 @@ fn token_slot_hash(kind: SyntaxKind, text: &str) -> usize {
             h ^= mid.rotate_left(13).wrapping_mul(0x94d049bb133111eb);
         }
     } else {
-        let mut packed = 0u64;
-        let mut i = 0;
-        while i < len {
-            packed |= (bytes[i] as u64) << (i * 8);
-            i += 1;
-        }
+        let packed = if len >= 4 {
+            let first = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+            let last = u32::from_le_bytes(bytes[len - 4..].try_into().unwrap());
+            u64::from(first) | (u64::from(last) << ((len - 4) * 8))
+        } else if len >= 2 {
+            let first = u16::from_le_bytes(bytes[..2].try_into().unwrap());
+            u64::from(first) | (u64::from(bytes[len - 1]) << ((len - 1) * 8))
+        } else {
+            u64::from(bytes.first().copied().unwrap_or_default())
+        };
         h ^= packed.wrapping_mul(0x9e3779b97f4a7c15);
     }
     h ^= h >> 31;
@@ -1720,6 +1724,7 @@ fn token_slot_hash(kind: SyntaxKind, text: &str) -> usize {
 }
 
 struct TokenCache {
+    space: rowan::GreenToken,
     slots: Box<[Option<rowan::GreenToken>; TOKEN_CACHE_LEN]>,
     whitespace: Box<[Option<rowan::GreenToken>; WHITESPACE_CACHE_LEN]>,
 }
@@ -1727,6 +1732,7 @@ struct TokenCache {
 impl TokenCache {
     fn new() -> TokenCache {
         TokenCache {
+            space: rowan::GreenToken::new(WHITESPACE.into(), " "),
             slots: vec![None; TOKEN_CACHE_LEN]
                 .into_boxed_slice()
                 .try_into()
@@ -1739,25 +1745,28 @@ impl TokenCache {
     }
 
     fn get(&mut self, kind: SyntaxKind, text: &str) -> rowan::GreenToken {
-        let (slot, index): (&mut [Option<rowan::GreenToken>], usize) = if kind == WHITESPACE {
-            (
-                &mut self.whitespace[..],
-                token_slot_hash(kind, text) & (WHITESPACE_CACHE_LEN - 1),
-            )
+        let slot = if kind == WHITESPACE {
+            if text == " " {
+                return self.space.clone();
+            }
+            let prefix = match text.as_bytes() {
+                [first, second, ..] => first.wrapping_add(*second),
+                [first] => *first,
+                [] => 0,
+            };
+            let index = (text.len() << 3) | usize::from(prefix & 7);
+            &mut self.whitespace[index & (WHITESPACE_CACHE_LEN - 1)]
         } else {
-            (
-                &mut self.slots[..],
-                token_slot_hash(kind, text) & (TOKEN_CACHE_LEN - 1),
-            )
+            &mut self.slots[token_slot_hash(kind, text) & (TOKEN_CACHE_LEN - 1)]
         };
-        if let Some(token) = &slot[index]
+        if let Some(token) = slot
             && token.kind().0 == kind as u16
             && token.text() == text
         {
             return token.clone();
         }
         let token = rowan::GreenToken::new(kind.into(), text);
-        slot[index] = Some(token.clone());
+        *slot = Some(token.clone());
         token
     }
 }

@@ -705,6 +705,13 @@ fn unicode_escapes_in_source() {
 }
 
 #[test]
+fn cached_whitespace_preserves_distinct_spellings() {
+    for gap in [" ", "\t", "\n  ", "\n \t", "\n\n ", "   ", "\r\n ", "\u{c}"] {
+        parse_ok(&format!("class T {{{gap}int x;{gap}int y; }}"));
+    }
+}
+
+#[test]
 fn trivia_attachment() {
     let parse = parse_ok(
         "class A {\n  // line\n  /** doc */\n  @Deprecated\n  void m() {}\n\n  // detached\n\n  int x;\n}\n",
