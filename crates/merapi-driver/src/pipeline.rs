@@ -2431,6 +2431,23 @@ fn attempt(
         reporter.emit(&preview_classfiles(&model, options, &reporter));
         reporter.emit(&invalid_utf8_warnings(&model));
         reporter.emit(&merge_enter_newer(&sources_db, &header_diags, enter_newer));
+        if !enter_only
+            && (!host || options.plugins.is_empty())
+            && crate::processing::doclint_requested(options)
+        {
+            let paths: Vec<PathBuf> = files
+                .iter()
+                .map(|&f| sources.get(f).path().to_path_buf())
+                .collect();
+            let mut doc_files = crate::processing::Files::new(sources, &files, charset);
+            match crate::processing::doclint(options, &java_home, &paths, &mut doc_files) {
+                Ok(diagnostics) => reporter.emit(&diagnostics),
+                Err(error) => reporter.emit(&[crate::processing::jvm_unavailable(
+                    &java_home,
+                    &merapi_jvm::JvmError::Java(error),
+                )]),
+            }
+        }
         reporter.times.mark("complete");
         if enter_only {
             reporter.emit(&crate::modules::recovered_module_clash_diagnostics(

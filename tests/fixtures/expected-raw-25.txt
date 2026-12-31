@@ -934,6 +934,7 @@ errors/diamond-inference-details
 errors/diamond-source-class-throws-var
 errors/diamond-type-parameter-bound
 errors/diamond-type-positions
+errors/doclint-should-stop-process
 errors/does-not-override-erroneous-params
 errors/duplicate-class
 errors/duplicate-dominated-labels
@@ -1800,6 +1801,8 @@ plugins/processor-error-late
 plugins/warning
 plugins/werror-late
 plugins/with-processor
+processing/doclint-runs-after-processing
+processing/doclint-should-stop-enter
 processing/edit-trees
 processing/edit-trees-cr
 processing/edit-trees-errors

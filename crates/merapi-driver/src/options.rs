@@ -38,6 +38,23 @@ pub enum CompileState {
 }
 
 impl CompileState {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            CompileState::Init => "INIT",
+            CompileState::Parse => "PARSE",
+            CompileState::Enter => "ENTER",
+            CompileState::Process => "PROCESS",
+            CompileState::Attr => "ATTR",
+            CompileState::Flow => "FLOW",
+            CompileState::Warn => "WARN",
+            CompileState::TransTypes => "TRANSTYPES",
+            CompileState::TransPatterns => "TRANSPATTERNS",
+            CompileState::Lower => "LOWER",
+            CompileState::Unlambda => "UNLAMBDA",
+            CompileState::Generate => "GENERATE",
+        }
+    }
+
     fn parse(name: &str) -> Option<CompileState> {
         Some(match name {
             "INIT" => CompileState::Init,

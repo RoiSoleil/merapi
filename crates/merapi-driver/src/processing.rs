@@ -1165,7 +1165,10 @@ fn request(options: &Options, paths: &[PathBuf]) -> HostRequest {
         if !options.processing_enabled() {
             host_options.push("-proc:none".into());
         }
-        host_options.push("-XDshould-stop.ifNoError=FLOW".into());
+        host_options.push(format!(
+            "-XDshould-stop.ifNoError={}",
+            host_stop(options).name()
+        ));
         if !options
             .should_stop
             .should_stop(CompileState::Generate, false)
@@ -1192,12 +1195,90 @@ fn request(options: &Options, paths: &[PathBuf]) -> HostRequest {
     }
 }
 
+pub(crate) fn doclint_requested(options: &Options) -> bool {
+    if options.ecj.is_some()
+        || options.mode == merapi_diag::Mode::Ecj
+        || options.processing_only()
+        || options.should_stop.should_stop(CompileState::Attr, false)
+    {
+        return false;
+    }
+    let mut all = false;
+    let mut custom: Option<&str> = None;
+    for flag in &options.flags {
+        if flag == "-Xdoclint" {
+            all = true;
+        } else if let Some(list) = flag.strip_prefix("-Xdoclint:") {
+            custom = Some(list);
+        }
+    }
+    if !all && custom.is_none() {
+        return false;
+    }
+    if !all && let Some(list) = custom {
+        let mut items = list.split_whitespace().filter(|s| !s.is_empty()).peekable();
+        if items.peek() == Some(&"none") && items.next().is_some() && items.next().is_none() {
+            return false;
+        }
+    }
+    true
+}
+
+fn host_stop(options: &Options) -> CompileState {
+    if options.should_stop.should_stop(CompileState::Flow, false) {
+        options.should_stop.if_no_error
+    } else {
+        CompileState::Flow
+    }
+}
+
+fn doclint_request(options: &Options, paths: &[PathBuf]) -> HostRequest {
+    let mut host_options = options.host_options();
+    host_options.push("-proc:none".into());
+    host_options.push(format!(
+        "-XDshould-stop.ifNoError={}",
+        host_stop(options).name()
+    ));
+    if !options
+        .should_stop
+        .should_stop(CompileState::Generate, false)
+    {
+        host_options.push("-XDmerapi.synthesizeGenerate=true".into());
+    }
+    host_options.push("-implicit:none".into());
+    host_options.extend(["-Xmaxerrs", "2147483647", "-Xmaxwarns", "2147483647"].map(String::from));
+    let werror = |f: &&String| *f == "-Werror" || f.starts_with("-Werror:");
+    host_options.extend(options.flags.iter().filter(werror).cloned());
+    HostRequest {
+        options: host_options,
+        files: paths.iter().map(|p| p.display().to_string()).collect(),
+        class_names: Vec::new(),
+    }
+}
+
+pub(crate) fn doclint(
+    options: &Options,
+    java_home: &Path,
+    paths: &[PathBuf],
+    files: &mut Files<'_>,
+) -> Result<Vec<Diagnostic>, String> {
+    let config = vm_config(options, java_home, paths.len());
+    let result = merapi_jvm::process(&config, doclint_request(options, paths))
+        .map_err(|error| error.to_string())?;
+    Ok(result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.ends_with(MESSAGER) && kept(d, false, true))
+        .map(|d| convert(d, files))
+        .collect())
+}
+
 pub(crate) fn start(options: &Options, java_home: &Path, paths: &[PathBuf]) -> merapi_jvm::Pending {
     let config = vm_config(options, java_home, paths.len());
     merapi_jvm::spawn_process(&config, request(options, paths))
 }
 
-fn jvm_unavailable(java_home: &Path, error: &merapi_jvm::JvmError) -> Diagnostic {
+pub(crate) fn jvm_unavailable(java_home: &Path, error: &merapi_jvm::JvmError) -> Diagnostic {
     let reason = match crate::pipeline::jdk_feature(java_home) {
         Some(feature) if feature < 21 => format!(
             "a JDK 21 or later is required, and {} is a JDK {feature}",
@@ -1602,6 +1683,95 @@ mod tests {
         };
         assert!(!kept(&attr, false, true));
         assert!(kept(&attr, false, false));
+    }
+
+    #[test]
+    fn doclint_options_follow_javac_arguments() {
+        let parse = |list: &[&str]| {
+            let args = list.iter().map(|s| s.to_string()).collect();
+            crate::options::parse(merapi_diag::Mode::Javac, args).unwrap()
+        };
+        assert!(doclint_requested(&parse(&["-Xdoclint", "A.java"])));
+        assert!(doclint_requested(&parse(&[
+            "-Xdoclint:all,-missing",
+            "A.java"
+        ])));
+        assert!(!doclint_requested(&parse(&["-Xdoclint:none", "A.java"])));
+        assert!(!doclint_requested(&parse(&[
+            "-Xdoclint/package:a.b",
+            "A.java"
+        ])));
+        assert!(doclint_requested(&parse(&[
+            "-Xdoclint",
+            "-Xdoclint:none",
+            "A.java"
+        ])));
+        assert!(!doclint_requested(&parse(&[
+            "-Xdoclint",
+            "-proc:only",
+            "A.java"
+        ])));
+        assert!(!doclint_requested(&parse(&[
+            "-Xdoclint",
+            "--should-stop=ifNoError=ENTER",
+            "A.java"
+        ])));
+        assert!(!doclint_requested(&parse(&[
+            "-Xdoclint",
+            "--should-stop=ifNoError=PROCESS",
+            "A.java"
+        ])));
+        assert!(doclint_requested(&parse(&[
+            "-Xdoclint",
+            "--should-stop=ifNoError=ATTR",
+            "A.java"
+        ])));
+        let none = doclint_request(&parse(&["-proc:none", "-Xdoclint", "A.java"]), &[]);
+        assert!(none.options.iter().any(|f| f == "-proc:none"));
+        let default = doclint_request(&parse(&["-Xdoclint", "A.java"]), &[]);
+        assert!(default.options.iter().any(|f| f == "-proc:none"));
+        assert!(
+            default
+                .options
+                .iter()
+                .any(|f| f == "-XDshould-stop.ifNoError=FLOW")
+        );
+        assert!(
+            default
+                .options
+                .iter()
+                .any(|f| f == "-XDmerapi.synthesizeGenerate=true")
+        );
+        let attr = doclint_request(
+            &parse(&["-Xdoclint", "--should-stop=ifNoError=ATTR", "A.java"]),
+            &[],
+        );
+        assert!(
+            attr.options
+                .iter()
+                .any(|f| f == "-XDshould-stop.ifNoError=ATTR")
+        );
+        assert!(
+            !attr
+                .options
+                .iter()
+                .any(|f| f == "-XDmerapi.synthesizeGenerate=true")
+        );
+        let flow = doclint_request(
+            &parse(&["-Xdoclint", "--should-stop=ifNoError=FLOW", "A.java"]),
+            &[],
+        );
+        assert!(
+            flow.options
+                .iter()
+                .any(|f| f == "-XDshould-stop.ifNoError=FLOW")
+        );
+        assert!(
+            !flow
+                .options
+                .iter()
+                .any(|f| f == "-XDmerapi.synthesizeGenerate=true")
+        );
     }
 
     #[test]

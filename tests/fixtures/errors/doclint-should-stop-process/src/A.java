@@ -1,0 +1,5 @@
+/**
+ * {@link Nope}
+ */
+class A {
+}
