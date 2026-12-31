@@ -1403,3 +1403,40 @@ impl Translation<'_> {
         self.order.insert(self.sources.classes()[class].id, next);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indexed_candidates_match_linear_scan_at_overload_threshold() {
+        let name = Symbol::intern("pick");
+        let other = Symbol::intern("other");
+        let missing = Symbol::intern("absent");
+        for count in [0, 1, SCANNED_METHODS, SCANNED_METHODS + 1] {
+            let methods: Vec<_> = (0..count)
+                .flat_map(|i| [(other, vec![]), (name, vec![Type::Null; i % 3])])
+                .collect();
+            let signature = |i: usize| (methods[i].0, methods[i].1.as_slice());
+            let index = MethodIndex::new((0..methods.len()).map(signature));
+            let mut found = vec![u32::MAX];
+            for name in [name, other, missing] {
+                for by_shape in [false, true] {
+                    let query = Query {
+                        name,
+                        params: &[Type::Null],
+                        by_shape,
+                    };
+                    index.candidates(&query, signature, &mut found);
+                    let expected: Vec<_> = methods
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (n, params))| query.admits(*n, params))
+                        .map(|(i, _)| i as u32)
+                        .collect();
+                    assert_eq!(found, expected);
+                }
+            }
+        }
+    }
+}
