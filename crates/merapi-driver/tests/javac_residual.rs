@@ -1084,3 +1084,53 @@ class C {
         }
     }
 }
+
+#[test]
+fn annotated_expression_illegal_start_position_matches_javac() {
+    let source = "class T { Object x = @Ann m(); }\n";
+    let jdks: Vec<jdk::Jdk> = jdk::discover()
+        .into_iter()
+        .filter(|jdk| jdk.feature >= 21)
+        .collect();
+    if jdks.is_empty() {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    }
+    for jdk in jdks {
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("T.java"), source).unwrap();
+        let run = |program: std::path::PathBuf, own: &[&str]| {
+            let output = Command::new(program)
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .env("CLASSPATH", ".")
+                .args(own)
+                .args([
+                    "--release",
+                    "21",
+                    "-XDrawDiagnostics",
+                    "-proc:none",
+                    "-d",
+                    "none",
+                    "T.java",
+                ])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n")
+        };
+        let expected = run(jdk.javac(), &[]);
+        let actual = run(env!("CARGO_BIN_EXE_merapi").into(), &["--mode=javac"]);
+        assert_eq!(
+            expected.lines().next(),
+            actual.lines().next(),
+            "JDK {} {actual}",
+            jdk.feature
+        );
+        assert_eq!(
+            actual.lines().next(),
+            Some("T.java:1:22: compiler.err.illegal.start.of.expr"),
+            "JDK {} {actual}",
+            jdk.feature
+        );
+    }
+}

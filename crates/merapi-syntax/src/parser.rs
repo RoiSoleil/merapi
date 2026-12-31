@@ -612,6 +612,10 @@ impl<'t> Parser<'t> {
         self.input.kind(self.pos + n)
     }
 
+    pub(crate) fn kind_at(&self, index: usize) -> SyntaxKind {
+        self.input.kind(index)
+    }
+
     pub(crate) fn current(&self) -> SyntaxKind {
         self.input.kind(self.pos)
     }

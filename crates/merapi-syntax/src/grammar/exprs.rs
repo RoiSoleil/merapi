@@ -866,6 +866,7 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
                 primary(p, ctx);
                 return Some(m.complete(p, ERROR));
             }
+            let type_start = p.position();
             let (ty, groups) = if p.ecj {
                 let (ty, groups) = super::types::collect_type_annotation_groups(p, parse_type);
                 (ty?, groups)
@@ -891,7 +892,15 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
                 m.complete(p, CLASS_LITERAL)
             } else {
                 if !p.at(COLON2) {
-                    p.push_error(start, messages::ILLEGAL_START_OF_EXPR, vec![]);
+                    let selected = (type_start..p.position()).any(|i| p.kind_at(i) == DOT);
+                    let suffix =
+                        matches!(p.current(), L_PAREN | L_BRACK | PLUS2 | MINUS2 | COLON2);
+                    let at = if !p.ecj && selected && !suffix {
+                        p.current_range()
+                    } else {
+                        start
+                    };
+                    p.push_error(at, messages::ILLEGAL_START_OF_EXPR, vec![]);
                 }
                 ty
             }

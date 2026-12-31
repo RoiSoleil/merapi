@@ -1025,6 +1025,13 @@ fn review_cases_match_javac_positions() {
         errors("sealed class T permits { }"),
         vec![(22, messages::EXPECTED.code)]
     );
+    assert_eq!(
+        errors("class T { Object x = @Ann m(); }"),
+        vec![
+            (21, messages::ILLEGAL_START_OF_EXPR.code),
+            (27, messages::EXPECTED.code)
+        ]
+    );
 }
 
 fn find<N: AstNode>(text: &str) -> N {
