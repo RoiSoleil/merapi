@@ -26,17 +26,31 @@ impl<'a> Lexed<'a> {
     }
 
     pub fn with_templates(text: &'a str, templates: bool) -> Lexed<'a> {
-        Lexed::with_templates_impl(text, templates, false)
+        Lexed::with_templates_impl(text, templates, false, 0, false)
     }
 
     pub fn repaired(text: &'a str, templates: bool, repairs: &[crate::Repair]) -> Lexed<'a> {
-        let mut lexed = Lexed::with_templates(text, templates);
+        Lexed::repaired_with_javac(text, templates, repairs, 0)
+    }
+
+    pub(crate) fn repaired_with_javac(
+        text: &'a str,
+        templates: bool,
+        repairs: &[crate::Repair],
+        javac: u32,
+    ) -> Lexed<'a> {
+        let mut lexed = Lexed::with_templates_impl(text, templates, false, javac, false);
         crate::repair::apply(&mut lexed, repairs);
         lexed
     }
 
-    pub(crate) fn with_templates_recycled(text: &'a str, templates: bool) -> Lexed<'a> {
-        Lexed::with_templates_impl(text, templates, true)
+    pub(crate) fn with_templates_recycled(
+        text: &'a str,
+        templates: bool,
+        javac: u32,
+        ecj: bool,
+    ) -> Lexed<'a> {
+        Lexed::with_templates_impl(text, templates, true, javac, ecj)
     }
 
     #[cold]
@@ -44,7 +58,8 @@ impl<'a> Lexed<'a> {
         assert!(text.len() < u32::MAX as usize);
         let translated = unicode::has_unicode_escape(text).then(|| unicode::translate(text));
         let source = translated.as_ref().map_or(text, |t| &t.text);
-        let read = Lexer::with_tokens(source, false, false).run_ecj(text, translated.as_ref());
+        let read =
+            Lexer::with_tokens(source, false, false, true, 0).run_ecj(text, translated.as_ref());
         let mut lexed = Lexed {
             text,
             tokens: read.tokens,
@@ -57,11 +72,18 @@ impl<'a> Lexed<'a> {
         lexed
     }
 
-    fn with_templates_impl(text: &'a str, templates: bool, recycle: bool) -> Lexed<'a> {
+    fn with_templates_impl(
+        text: &'a str,
+        templates: bool,
+        recycle: bool,
+        javac: u32,
+        ecj: bool,
+    ) -> Lexed<'a> {
         assert!(text.len() < u32::MAX as usize);
         if unicode::has_unicode_escape(text) {
             let translated = unicode::translate(text);
-            let mut lexed = Lexer::with_tokens(&translated.text, templates, recycle).run();
+            let mut lexed =
+                Lexer::with_tokens(&translated.text, templates, recycle, ecj, javac).run();
             for token in lexed.tokens.iter_mut() {
                 token.0 = translated.raw_offset(token.0);
             }
@@ -116,7 +138,7 @@ impl<'a> Lexed<'a> {
                 errors: lexed.errors,
             }
         } else {
-            let lexed = Lexer::with_tokens(text, templates, recycle).run();
+            let lexed = Lexer::with_tokens(text, templates, recycle, ecj, javac).run();
             Lexed {
                 text,
                 tokens: lexed.tokens,
@@ -272,8 +294,11 @@ struct Lexer<'a> {
     out: RawLexed,
     contextual: SyntaxKind,
     failed: bool,
+    tk_error: bool,
     nonascii_digit_reported: Option<usize>,
     templates: bool,
+    ecj: bool,
+    javac: u32,
     frames: Vec<TemplateFrame>,
 }
 
@@ -302,7 +327,13 @@ const ASCII_IDENT: [u8; 256] = {
 };
 
 impl<'a> Lexer<'a> {
-    fn with_tokens(src: &'a str, templates: bool, recycle: bool) -> Lexer<'a> {
+    fn with_tokens(
+        src: &'a str,
+        templates: bool,
+        recycle: bool,
+        ecj: bool,
+        javac: u32,
+    ) -> Lexer<'a> {
         let estimate = src.len() / 4 + 16;
         let tokens = if recycle && estimate <= LEXED_TOKEN_POOL_MAX {
             let mut tokens = TOKEN_POOL
@@ -328,8 +359,11 @@ impl<'a> Lexer<'a> {
             },
             contextual: EOF,
             failed: false,
+            tk_error: false,
             nonascii_digit_reported: None,
             templates,
+            ecj,
+            javac,
             frames: Vec::new(),
         }
     }
@@ -341,6 +375,9 @@ impl<'a> Lexer<'a> {
             let kind = self.token();
             debug_assert!(self.pos > start);
             self.out.tokens.push((start as u32, kind, self.contextual));
+            if !self.ecj && !kind.is_trivia() {
+                self.tk_error = kind == ERROR_TOKEN;
+            }
         }
         if let Some(frame) = self.frames.first().copied() {
             self.template_error(frame);
@@ -349,6 +386,8 @@ impl<'a> Lexer<'a> {
     }
 
     fn run_ecj(mut self, text: &str, translated: Option<&unicode::Translated>) -> RawLexed {
+        self.ecj = true;
+        self.javac = 0;
         let raw_of = |pos: usize| translated.map_or(pos, |t| t.raw_offset(pos as u32) as usize);
         let broken = translated.map_or(&[][..], |t| &t.errors);
         let mut broken = broken
@@ -973,6 +1012,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn char_literal(&mut self, start: usize) -> SyntaxKind {
+        let stale_error = !self.ecj && (self.javac == 0 || self.javac >= 25) && self.tk_error;
         self.pos += 1;
         self.failed = false;
         if self.accept(b'\'') {
@@ -987,16 +1027,18 @@ impl<'a> Lexer<'a> {
             return CHAR_LITERAL;
         }
         self.scan_lit_char(start, false, false);
-        if self.failed {
+        if self.failed || stale_error {
             while !self.at_end() && !self.is(b'\'') {
                 if self.is(b'\\') {
                     self.pos += 1;
+                    if self.at_end() {
+                        break;
+                    }
                 }
-                if !self.at_end() {
-                    self.pos += self.current_char().len_utf8();
-                }
+                self.pos += self.current_char().len_utf8();
             }
             self.accept(b'\'');
+            self.failed = true;
         } else if !self.accept(b'\'') {
             self.error(start, self.pos, messages::UNCLOSED_CHAR_LIT);
         }

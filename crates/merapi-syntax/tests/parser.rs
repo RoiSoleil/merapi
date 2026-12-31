@@ -981,6 +981,33 @@ fn indented_blank_lines_detach_comments() {
 }
 
 #[test]
+fn character_literal_recovery_follows_javac_version() {
+    let errors = |javac: u32| {
+        let parse = parse_with(
+            "class T { int x = #'ab'; }",
+            ParseOptions {
+                javac,
+                ..ParseOptions::default()
+            },
+        );
+        parse
+            .errors()
+            .iter()
+            .map(|e| (usize::from(e.range.start()), e.key.code))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        errors(21),
+        vec![
+            (18, messages::ILLEGAL_CHAR.code),
+            (19, messages::UNCLOSED_CHAR_LIT.code),
+            (22, messages::UNCLOSED_CHAR_LIT.code)
+        ]
+    );
+    assert_eq!(errors(25), vec![(18, messages::ILLEGAL_CHAR.code)]);
+}
+
+#[test]
 fn review_cases_match_javac_positions() {
     assert_eq!(
         errors("class T { char c = '\\u00'; }"),

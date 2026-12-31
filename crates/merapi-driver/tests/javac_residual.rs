@@ -1181,3 +1181,8 @@ fn parenthesized_qualifier_diagnostics_match_javac() {
         "class T<U> { void f() { ((String)).toString(); ((U)).hashCode(); } }\n",
     );
 }
+
+#[test]
+fn character_literal_recovery_matches_javac_across_versions() {
+    compare_raw_across_jdks("class T { int x = #'ab'; }\n");
+}

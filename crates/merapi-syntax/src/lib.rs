@@ -169,7 +169,8 @@ pub fn parse(text: &str) -> Parse {
 }
 
 pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
-    let mut lexed = Lexed::with_templates_recycled(text, options.string_templates);
+    let mut lexed =
+        Lexed::with_templates_recycled(text, options.string_templates, options.javac, options.ecj);
     if options.ecj && lexed.has_errors() {
         lexed = Lexed::ecj(text, &[]);
     }
@@ -185,7 +186,7 @@ pub fn parse_repaired(text: &str, mut options: ParseOptions, repairs: &[Repair])
     options.modified_locals = true;
     let lexed = match options.ecj {
         true => Lexed::ecj(text, repairs),
-        false => Lexed::repaired(text, options.string_templates, repairs),
+        false => Lexed::repaired_with_javac(text, options.string_templates, repairs, options.javac),
     };
     parse_lexed(lexed, options)
 }
