@@ -4,6 +4,7 @@ use merapi_span::{TextRange, TextSize};
 use rustc_hash::FxHashMap;
 
 use crate::enter::{NestKind, Sources};
+use merapi_syntax::ast::AstNode;
 
 struct Class {
     range: TextRange,
@@ -175,4 +176,132 @@ fn enter_before(order: &mut Order, entered: &mut [bool], class: usize, pos: Text
             order.classes[class].stream.push(Event::Enter(child));
         }
     }
+}
+
+fn deprecation_annotation_warning(d: &Diagnostic) -> bool {
+    d.severity == merapi_diag::Severity::Warning
+        && matches!(d.lint, Some("deprecation" | "removal"))
+        && (d.key == crate::messages::HAS_BEEN_DEPRECATED
+            || d.key == crate::messages::HAS_BEEN_DEPRECATED_FOR_REMOVAL)
+}
+
+pub fn order_class_annotations(
+    sources: &Sources,
+    top: usize,
+    annotate: &mut Vec<Diagnostic>,
+    header: &mut Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    let top_class = &sources.classes()[top];
+    if matches!(
+        top_class.node.kind,
+        merapi_syntax::SyntaxKind::PACKAGE_DECL | merapi_syntax::SyntaxKind::MODULE_DECL
+    ) {
+        return Vec::new();
+    }
+    let top_range = top_class.node.range;
+    let file = top_class.file;
+    let mut classes: Vec<(usize, TextRange)> = sources
+        .classes()
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.file == file && top_range.contains_range(c.node.range))
+        .map(|(i, c)| (i, c.node.range))
+        .collect();
+    if classes.len() <= 1 && annotate.iter().all(|d| !deprecation_annotation_warning(d)) {
+        return Vec::new();
+    }
+    classes.sort_by_key(|&(_, r)| (r.start(), std::cmp::Reverse(r.end())));
+    let preorder: FxHashMap<usize, usize> = classes
+        .iter()
+        .enumerate()
+        .map(|(p, &(i, _))| (i, p))
+        .collect();
+    let member_ranges: FxHashMap<usize, Vec<TextRange>> = classes
+        .iter()
+        .map(|&(i, _)| {
+            let ranges = sources
+                .members(i)
+                .into_iter()
+                .filter(|m| {
+                    !matches!(
+                        m,
+                        merapi_syntax::ast::Member::ClassDecl(_)
+                            | merapi_syntax::ast::Member::InterfaceDecl(_)
+                            | merapi_syntax::ast::Member::EnumDecl(_)
+                            | merapi_syntax::ast::Member::RecordDecl(_)
+                            | merapi_syntax::ast::Member::AnnotationTypeDecl(_)
+                    )
+                })
+                .map(|m| m.syntax().text_range())
+                .collect();
+            (i, ranges)
+        })
+        .collect();
+    let target = |pos: TextSize| -> Option<usize> {
+        classes
+            .iter()
+            .filter(|(_, r)| r.start() <= pos && pos < r.end())
+            .max_by_key(|(_, r)| r.start())
+            .map(|&(i, _)| i)
+    };
+    let position = |d: &Diagnostic| d.primary.as_ref().map(|l| l.span.range.start());
+    let in_member = |class: usize, pos: TextSize| {
+        member_ranges
+            .get(&class)
+            .is_some_and(|rs| rs.iter().any(|r| r.contains(pos)))
+    };
+    let mut class_annotations = Vec::new();
+    annotate.retain(|d| {
+        if !deprecation_annotation_warning(d) {
+            return true;
+        }
+        let Some(pos) = position(d) else {
+            return true;
+        };
+        let Some(class) = target(pos) else {
+            return true;
+        };
+        if in_member(class, pos) {
+            return true;
+        }
+        class_annotations.push((class, d.clone()));
+        false
+    });
+    let mut member_annotations = Vec::new();
+    annotate.retain(|d| {
+        if !deprecation_annotation_warning(d) {
+            return true;
+        }
+        let Some(pos) = position(d) else {
+            return true;
+        };
+        let Some(class) = target(pos) else {
+            return true;
+        };
+        if in_member(class, pos) {
+            member_annotations.push((class, pos, d.clone()));
+            return false;
+        }
+        true
+    });
+    if class_annotations.is_empty() && member_annotations.is_empty() {
+        return Vec::new();
+    }
+    let mut events: Vec<((usize, u8, usize), Diagnostic)> = Vec::new();
+    let mut seq = 0usize;
+    for d in header.drain(..) {
+        let class = position(&d).and_then(target).unwrap_or(top);
+        let slot = position(&d).map_or(0, |pos| u8::from(in_member(class, pos)) * 2);
+        events.push(((preorder.get(&class).copied().unwrap_or(0), slot, seq), d));
+        seq += 1;
+    }
+    for (class, d) in class_annotations {
+        events.push(((preorder.get(&class).copied().unwrap_or(0), 1, seq), d));
+        seq += 1;
+    }
+    events.sort_by_key(|(key, _)| *key);
+    header.extend(events.into_iter().map(|(_, d)| d));
+    member_annotations
+        .sort_by_key(|&(class, pos, _)| (preorder.get(&class).copied().unwrap_or(0), pos));
+    member_annotations.into_iter().map(|(_, _, d)| d).collect()
 }

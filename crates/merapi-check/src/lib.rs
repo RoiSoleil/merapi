@@ -86,7 +86,7 @@ pub mod walk;
 
 pub use access::private_access;
 pub use attr::{Attributed, attribute};
-pub use attrib_order::sort_attribution;
+pub use attrib_order::{order_class_annotations, sort_attribution};
 pub use body::evaluate_deep_constants;
 pub use check::array_dims;
 pub use dangling::dangling_doc_comments;

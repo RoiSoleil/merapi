@@ -2844,6 +2844,17 @@ fn attempt(
                     a.diagnostics.extend(errors);
                 });
         }
+        if options.ecj.is_none() && jdk >= 26 {
+            for (i, a) in &mut attributed {
+                let member = merapi_check::order_class_annotations(
+                    &sources_db,
+                    *i,
+                    &mut a.annotate_diagnostics,
+                    &mut a.signature_diagnostics,
+                );
+                a.signature_diagnostics.extend(member);
+            }
+        }
         for (_, a) in &attributed {
             reporter.emit(&a.annotate_diagnostics);
         }
