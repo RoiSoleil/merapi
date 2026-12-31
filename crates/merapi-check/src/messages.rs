@@ -3955,7 +3955,7 @@ pub const LIMIT_STRING_OVERFLOW: MessageKey = MessageKey {
     merapi: "the string \"{0}...\" needs more than 65535 bytes in the constant pool",
     javac: "UTF8 representation for string \"{0}...\" is too long for the constant pool",
     ecj: "UTF8 representation for string \"{0}...\" is too long for the constant pool",
-    raw: "compiler.err.limit.string.overflow",
+    raw: "compiler.err.limit.string.overflow: {0}",
 };
 
 pub const LIMIT_DIMENSIONS: MessageKey = MessageKey {
