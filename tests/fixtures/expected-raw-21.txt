@@ -1379,6 +1379,8 @@ errors/static-context-javac
 errors/static-final-read-in-anonymous
 errors/static-final-read-in-anonymous-lambda
 errors/static-import-ambiguous
+errors/static-import-ambiguous-field
+errors/static-import-ambiguous-method
 errors/static-import-member-of
 errors/static-import-of-type-clash
 errors/static-import-single-checks

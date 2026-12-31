@@ -3884,7 +3884,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             let importing = self
                 .model()
                 .lookup_package(file.module, file.package.as_str());
-            for (on_demand, classes) in [(false, single), (true, scope.static_on_demand.clone())] {
+            let mut on_demand_classes = scope.static_on_demand.clone();
+            if !self.syms().ecj {
+                let mut seen = Vec::new();
+                on_demand_classes.retain(|c| {
+                    if seen.contains(c) {
+                        false
+                    } else {
+                        seen.push(*c);
+                        true
+                    }
+                });
+                on_demand_classes.reverse();
+            }
+            for (on_demand, classes) in [(false, single), (true, on_demand_classes)] {
                 for c in classes {
                     if !on_demand
                         && !self.cx.sources.static_import_valid(

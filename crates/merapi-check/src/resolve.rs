@@ -1795,7 +1795,30 @@ impl Attr<'_, '_> {
                 mark_simple(&mut e);
                 return Resolved::Value(e);
             }
-            if let FieldLookup::Found(f) = self.lookup_field_sym(c, sym, c)
+            let found = self.lookup_field_sym(c, sym, c);
+            if let FieldLookup::Ambiguous(a, b) = found
+                && !self.syms().ecj
+                && (on_demand
+                    || self
+                        .cx
+                        .sources
+                        .static_import_valid(model, self.cx.scope.file_index, c, sym))
+                && let (Some(ia), Some(ib)) = (model.field(a), model.field(b))
+                && ia.flags.contains(Flags::STATIC)
+                && ib.flags.contains(Flags::STATIC)
+                && (!on_demand
+                    || ia.flags.contains(Flags::PUBLIC)
+                    || !ia.flags.contains(Flags::PRIVATE)
+                        && model.class_package(a.class) == importing)
+                && (!on_demand
+                    || ib.flags.contains(Flags::PUBLIC)
+                    || !ib.flags.contains(Flags::PRIVATE)
+                        && model.class_package(b.class) == importing)
+            {
+                self.ambiguous_field(a, b, &name, at, node);
+                return Resolved::Error;
+            }
+            if let FieldLookup::Found(f) = found
                 && let Some(info) = model.field(f)
                 && info.flags.contains(Flags::STATIC)
                 && (!on_demand
@@ -5755,12 +5778,19 @@ impl Attr<'_, '_> {
         } else {
             name.to_string()
         };
+        let location = |c: &Cand| {
+            if self.cx.sources.options.ecj.active {
+                types.class_symbol(c.owner)
+            } else {
+                types.class_symbol(c.via.unwrap_or(c.owner))
+            }
+        };
         let args = [
             shown_name,
             first,
-            types.class_symbol(a.owner),
+            location(a),
             second,
-            types.class_symbol(b.owner),
+            location(b),
             if self.cx.sources.options.ecj.active {
                 a.params
                     .iter()
