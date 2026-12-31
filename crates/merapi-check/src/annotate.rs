@@ -2175,7 +2175,28 @@ impl Attr<'_, '_> {
             }
             return None;
         };
-        let value = self.model().complete(container).ok().and_then(|info| {
+        let container_result = self.model().complete(container);
+        if !self.syms().ecj
+            && container_result
+                .as_ref()
+                .is_err_and(|e| e.kind == merapi_model::ErrorKind::NotFound && e.detail.is_none())
+        {
+            let first = group[0];
+            let at = self.span_at(first.pos, &first.node);
+            let d = crate::enter::missing_class_file(self.model(), container, at);
+            self.diags.push(d);
+            let container_shown = self.display(&Type::class(container));
+            for o in &group[1..] {
+                let at = self.span_at(o.pos, &o.node);
+                self.error(
+                    messages::INVALID_REPEATABLE_ANNOTATION_NO_VALUE,
+                    at,
+                    std::slice::from_ref(&container_shown),
+                );
+            }
+            return None;
+        }
+        let value = container_result.ok().and_then(|info| {
             info.methods
                 .iter()
                 .find(|m| m.name.as_str() == "value" && m.params.is_empty())
