@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in A.java (at line 7)
+	abc = new A(abc = 2).returnA();
+	^^^
+The final local variable abc may already have been assigned
+----------
+1 problem (1 error)

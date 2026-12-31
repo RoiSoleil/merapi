@@ -1,0 +1,8 @@
+false
+----------
+1. ERROR in A.java (at line 3)
+	A() { abc = 1; this.abc = 2; }
+	                    ^^^
+The final field abc may already have been assigned
+----------
+1 problem (1 error)
