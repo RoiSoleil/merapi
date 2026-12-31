@@ -241,6 +241,8 @@ pub(crate) struct Parser<'t> {
     pub(crate) last_modifier_flags: u32,
     pub(crate) type_annotation_starts: Vec<TextRange>,
     pub(crate) collect_type_annotations: u32,
+    pub(crate) type_annotation_groups: Vec<TextRange>,
+    pub(crate) collect_type_annotation_groups: u32,
     pub(crate) decl_is_sealed: bool,
     pub(crate) type_allowed_head: bool,
     pub(crate) ecj_cast_head: bool,
@@ -344,6 +346,8 @@ pub(crate) struct ParserSnapshot {
     last_modifier_flags: u32,
     type_annotation_starts: usize,
     collect_type_annotations: u32,
+    type_annotation_groups: usize,
+    collect_type_annotation_groups: u32,
     decl_is_sealed: bool,
     type_allowed_head: bool,
     recovered_eq: bool,
@@ -559,6 +563,8 @@ impl<'t> Parser<'t> {
             last_modifier_flags: 0,
             type_annotation_starts,
             collect_type_annotations: 0,
+            type_annotation_groups: Vec::new(),
+            collect_type_annotation_groups: 0,
             decl_is_sealed: false,
             type_allowed_head: false,
             ecj_cast_head: false,
@@ -1158,6 +1164,8 @@ impl<'t> Parser<'t> {
             last_modifier_flags: self.last_modifier_flags,
             type_annotation_starts: self.type_annotation_starts.len(),
             collect_type_annotations: self.collect_type_annotations,
+            type_annotation_groups: self.type_annotation_groups.len(),
+            collect_type_annotation_groups: self.collect_type_annotation_groups,
             decl_is_sealed: self.decl_is_sealed,
             type_allowed_head: self.type_allowed_head,
             recovered_eq: self.recovered_eq,
@@ -1218,6 +1226,9 @@ impl<'t> Parser<'t> {
         self.type_annotation_starts
             .truncate(s.type_annotation_starts);
         self.collect_type_annotations = s.collect_type_annotations;
+        self.type_annotation_groups
+            .truncate(s.type_annotation_groups);
+        self.collect_type_annotation_groups = s.collect_type_annotation_groups;
         self.decl_is_sealed = s.decl_is_sealed;
         self.type_allowed_head = s.type_allowed_head;
         self.recovered_eq = s.recovered_eq;

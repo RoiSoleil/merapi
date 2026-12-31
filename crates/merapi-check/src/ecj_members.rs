@@ -661,8 +661,17 @@ impl Accesses<'_, '_> {
                     if self.referenced {
                         self.reference(method, receiver.as_deref(), e);
                     } else if let Some(owner) = owner {
-                        let range = self.analysis.expression(e).map(|n| trimmed_range(&n));
-                        self.method(method, owner, range);
+                        let node = self.analysis.expression(e);
+                        let illegal_annotation = node.as_ref().is_some_and(|n| {
+                            n.descendants().any(|d| {
+                                d.kind() == ANNOTATION
+                                    && d.parent().is_some_and(|p| p.kind() == FIELD_ACCESS)
+                            })
+                        });
+                        if !illegal_annotation {
+                            let range = node.map(|n| trimmed_range(&n));
+                            self.method(method, owner, range);
+                        }
                     }
                 }
             }

@@ -16,6 +16,8 @@ pub(crate) fn type_annotations(p: &mut Parser<'_>) -> bool {
 
 fn type_annotations_inner(p: &mut Parser<'_>) -> bool {
     let mut any = false;
+    let group = (p.collect_type_annotation_groups > 0 && p.at(AT) && !p.nth_at(1, INTERFACE_KW))
+        .then(|| p.current_range().start());
     if p.collect_type_annotations > 0 && p.at(AT) && !p.nth_at(1, INTERFACE_KW) {
         let range = p.current_range();
         p.type_annotation_starts.push(range);
@@ -23,6 +25,51 @@ fn type_annotations_inner(p: &mut Parser<'_>) -> bool {
     while p.at(AT) && !p.nth_at(1, INTERFACE_KW) {
         annotation(p);
         any = true;
+    }
+    if let Some(start) = group
+        && any
+    {
+        let end = p.prev_range().end();
+        p.type_annotation_groups
+            .push(merapi_span::TextRange::new(start, end));
+    }
+    any
+}
+
+pub(crate) fn collect_type_annotation_groups<R>(
+    p: &mut Parser<'_>,
+    f: impl FnOnce(&mut Parser<'_>) -> R,
+) -> (R, Vec<merapi_span::TextRange>) {
+    let start = p.type_annotation_groups.len();
+    p.collect_type_annotation_groups += 1;
+    let out = f(p);
+    p.collect_type_annotation_groups -= 1;
+    let groups = p.type_annotation_groups[start..].to_vec();
+    p.type_annotation_groups.truncate(start);
+    (out, groups)
+}
+
+pub(crate) fn report_illegal_type_annotations(
+    p: &mut Parser<'_>,
+    groups: &[merapi_span::TextRange],
+) {
+    for &range in groups {
+        p.push_error_force(range, messages::TYPE_ANNOTATIONS_ILLEGAL_HERE);
+    }
+}
+
+pub(crate) fn illegal_type_annotations(p: &mut Parser<'_>) -> bool {
+    if !p.ecj || !p.at(AT) || p.nth_at(1, INTERFACE_KW) {
+        return false;
+    }
+    let start = p.current_range().start();
+    let any = type_annotations(p);
+    if any {
+        let end = p.prev_range().end();
+        p.push_error_force(
+            merapi_span::TextRange::new(start, end),
+            messages::TYPE_ANNOTATIONS_ILLEGAL_HERE,
+        );
     }
     any
 }

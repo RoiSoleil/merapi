@@ -1,0 +1,8 @@
+true
+----------
+1. WARNING in B.java (at line 11)
+	B.super.f(new @TA Object());
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Access to enclosing method f(Object) from the type A is emulated by a synthetic accessor method
+----------
+1 problem (1 warning)

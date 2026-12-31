@@ -217,6 +217,7 @@ struct Occurrence {
     is_type: bool,
     is_decl: bool,
     on_result: bool,
+    applicable: bool,
 }
 
 fn type_parameters_end(a: &ast::Annotation) -> Option<TextSize> {
@@ -1315,6 +1316,14 @@ impl Attr<'_, '_> {
             false => self.span_of(node),
         }
     }
+    fn annotation_name_span(&self, pos: TextSize, node: &SyntaxNode) -> merapi_span::Span {
+        if self.syms().ecj
+            && let Some(name) = ast::Annotation::cast(node.clone()).and_then(|a| a.name())
+        {
+            return self.span_at(pos, name.syntax());
+        }
+        self.span_at(pos, node)
+    }
 
     fn name_attribute(&mut self, mark: usize, annotation: ClassId, name: Symbol) {
         let keys = [
@@ -1474,7 +1483,18 @@ impl Attr<'_, '_> {
                 is_decl = true;
             } else if !is_decl && !is_type {
                 let (at, args) = self.not_applicable_at(&a, pos, compound.ty);
-                self.validation_error(messages::ANNOTATION_TYPE_NOT_APPLICABLE, at, &args);
+                if self.syms().ecj
+                    && matches!(kind, DeclKind::Method { void: true })
+                    && names.any(|t| t == "TYPE_USE")
+                {
+                    self.validation_error(
+                        crate::ecj_messages::ILLEGAL_TYPE_ANNOTATION_FOR_VOID_METHOD,
+                        at,
+                        &[],
+                    );
+                } else {
+                    self.validation_error(messages::ANNOTATION_TYPE_NOT_APPLICABLE, at, &args);
+                }
                 continue;
             }
             let functional =
@@ -1515,6 +1535,7 @@ impl Attr<'_, '_> {
                 is_type,
                 is_decl,
                 on_result,
+                applicable: true,
             });
         }
         if let [o] = occurrences.as_slice() {
@@ -2163,7 +2184,7 @@ impl Attr<'_, '_> {
         }
         if ecj {
             for (n, _) in &only {
-                let at = self.span_at(start(n), n);
+                let at = self.annotation_name_span(start(n), n);
                 self.error(messages::TYPE_ANNOTATION_INADMISSIBLE, at, &args);
             }
         } else {
@@ -2327,16 +2348,28 @@ impl Attr<'_, '_> {
             let Some(c) = self.scope.resolve_dotted(&segments, a.syntax()) else {
                 continue;
             };
-            let type_use =
-                targets(self.cx, c).is_some_and(|t| t.iter().any(|n| n.as_str() == "TYPE_USE"));
-            if !type_use {
-                let at = self.span_at(start(a.syntax()), a.syntax());
-                let shown = self.display(&Type::class(c));
-                self.error(
-                    messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE,
-                    at,
-                    &[shown],
-                );
+            let at = self.span_at(start(a.syntax()), a.syntax());
+            let shown = self.display(&Type::class(c));
+            if self.syms().ecj {
+                match targets(self.cx, c) {
+                    None => self.error(messages::EXPLICIT_ANNOTATION_TARGET_REQUIRED, at, &[shown]),
+                    Some(t) if !t.iter().any(|n| n.as_str() == "TYPE_USE") => self.error(
+                        messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE,
+                        at,
+                        &[shown],
+                    ),
+                    _ => {}
+                }
+            } else {
+                let type_use =
+                    targets(self.cx, c).is_some_and(|t| t.iter().any(|n| n.as_str() == "TYPE_USE"));
+                if !type_use {
+                    self.error(
+                        messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE,
+                        at,
+                        &[shown],
+                    );
+                }
             }
         }
     }
@@ -2347,6 +2380,15 @@ impl Attr<'_, '_> {
     }
 
     fn type_use(&mut self, a: &ast::Annotation, type_param: bool) -> Option<Compound> {
+        self.type_use_checked(a, type_param)
+            .and_then(|(c, ok)| ok.then_some(c))
+    }
+
+    fn type_use_checked(
+        &mut self,
+        a: &ast::Annotation,
+        type_param: bool,
+    ) -> Option<(Compound, bool)> {
         let c = self.compound(a, None)?;
         let found = targets(self.cx, c.ty);
         let ok = match found {
@@ -2374,16 +2416,42 @@ impl Attr<'_, '_> {
                     self.span_at(start(a.syntax()), a.syntax())
                 };
                 let shown = self.display(&Type::class(c.ty));
-                let key = if found.is_none() {
-                    messages::EXPLICIT_ANNOTATION_TARGET_REQUIRED
+                let annotation_method_header = self.syms().ecj
+                    && a.syntax()
+                        .ancestors()
+                        .find(|n| n.kind() == METHOD_DECL)
+                        .is_some_and(|m| {
+                            m.ancestors().any(|n| n.kind() == ANNOTATION_TYPE_DECL)
+                                && m.children()
+                                    .find(|n| n.kind() == TYPE_PARAMETERS)
+                                    .is_some_and(|tps| {
+                                        let start = start(a.syntax());
+                                        let after_tps = start >= tps.text_range().end();
+                                        let before_ret =
+                                            m.children().find_map(ast::Type::cast).is_none_or(
+                                                |t| start <= t.syntax().text_range().start(),
+                                            );
+                                        after_tps && before_ret
+                                    })
+                        });
+                if annotation_method_header {
+                    self.validation_error(
+                        merapi_syntax::messages::TYPE_ANNOTATIONS_ILLEGAL_HERE,
+                        at,
+                        &[],
+                    );
                 } else {
-                    messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE
-                };
-                self.validation_error(key, at, &[shown]);
+                    let key = if found.is_none() {
+                        messages::EXPLICIT_ANNOTATION_TARGET_REQUIRED
+                    } else {
+                        messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE
+                    };
+                    self.validation_error(key, at, &[shown]);
+                }
             }
-            return None;
+            return Some((c, false));
         }
-        Some(c)
+        Some((c, true))
     }
 
     pub(crate) fn direct_annotations(
@@ -3202,7 +3270,9 @@ impl ClassCx<'_> {
                                         .and_then(|i| i.annotation_meta.repeatable);
                                     (only_classes.contains(&c)
                                         || container.is_some_and(|ct| only_classes.contains(&ct)))
-                                    .then(|| attr.span_at(start(a.syntax()), a.syntax()))
+                                    .then(|| {
+                                        attr.annotation_name_span(start(a.syntax()), a.syntax())
+                                    })
                                 })
                                 .unwrap_or(span);
                             attr.error(
@@ -3259,7 +3329,7 @@ impl ClassCx<'_> {
                             let class = anno.and_then(|a| attr.anno_class(&a));
                             class.is_some_and(|c| only.iter().any(|o| o.ty == c))
                         });
-                        let span = written.map_or(span, |n| attr.span_at(start(n), n));
+                        let span = written.map_or(span, |n| attr.annotation_name_span(start(n), n));
                         attr.error(
                             messages::TYPE_ANNOTATION_INADMISSIBLE,
                             span,

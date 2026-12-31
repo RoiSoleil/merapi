@@ -861,16 +861,28 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
                 primary(p, ctx);
                 return Some(m.complete(p, ERROR));
             }
-            let ty = match annotated_class_literal(p) {
-                true => class_literal_type(p),
-                false => parse_type(p)?,
+            let (ty, groups) = if p.ecj {
+                let (ty, groups) = super::types::collect_type_annotation_groups(p, parse_type);
+                (ty?, groups)
+            } else {
+                (
+                    match annotated_class_literal(p) {
+                        true => class_literal_type(p),
+                        false => parse_type(p)?,
+                    },
+                    Vec::new(),
+                )
             };
             if p.at(DOT) && p.nth_at(1, CLASS_KW) {
                 let m = ty.precede(p);
                 p.bump(DOT);
                 p.bump(CLASS_KW);
-                let range = p.current_range();
-                p.push_error_force(range, messages::NO_ANNOTATIONS_ON_DOT_CLASS);
+                if p.ecj {
+                    super::types::report_illegal_type_annotations(p, &groups);
+                } else {
+                    let range = p.current_range();
+                    p.push_error_force(range, messages::NO_ANNOTATIONS_ON_DOT_CLASS);
+                }
                 m.complete(p, CLASS_LITERAL)
             } else {
                 if !p.at(COLON2) {
@@ -895,10 +907,13 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
             let m = p.start();
             p.bump_any();
             let ty = m.complete(p, PRIMITIVE_TYPE);
-            let ty = match p.ecj {
-                true => dims_opt(p, ty),
-                false => super::types::type_dims_opt(p, ty),
+            let (ty, groups) = match p.ecj {
+                true => super::types::collect_type_annotation_groups(p, |p| dims_opt(p, ty)),
+                false => (super::types::type_dims_opt(p, ty), Vec::new()),
             };
+            if p.ecj && p.at(DOT) && p.nth_at(1, CLASS_KW) {
+                super::types::report_illegal_type_annotations(p, &groups);
+            }
             brackets_suffix(p, ty, type_allowed)
         }
         VOID_KW => {
@@ -1113,7 +1128,14 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
             L_BRACK => {
                 if p.nth_at(1, R_BRACK) {
                     retag_types(p, &mut chain);
-                    let ty = dims_opt(p, cm);
+                    let (ty, groups) = if p.ecj {
+                        super::types::collect_type_annotation_groups(p, |p| dims_opt(p, cm))
+                    } else {
+                        (dims_opt(p, cm), Vec::new())
+                    };
+                    if p.ecj && p.at(DOT) && p.nth_at(1, CLASS_KW) {
+                        super::types::report_illegal_type_annotations(p, &groups);
+                    }
                     return brackets_suffix(p, ty, type_allowed);
                 }
                 let m = cm.precede(p);
@@ -1125,7 +1147,14 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
             }
             AT if at_dims(p) => {
                 retag_types(p, &mut chain);
-                let ty = dims_opt(p, cm);
+                let (ty, groups) = if p.ecj {
+                    super::types::collect_type_annotation_groups(p, |p| dims_opt(p, cm))
+                } else {
+                    (dims_opt(p, cm), Vec::new())
+                };
+                if p.ecj && p.at(DOT) && p.nth_at(1, CLASS_KW) {
+                    super::types::report_illegal_type_annotations(p, &groups);
+                }
                 return brackets_suffix(p, ty, type_allowed);
             }
             AT if !p.nth_at(1, INTERFACE_KW) => {
@@ -1211,7 +1240,11 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
                     let m = cm.precede(p);
                     let op = p.position();
                     p.bump(DOT);
-                    type_annotations(p);
+                    if p.ecj {
+                        super::types::illegal_type_annotations(p);
+                    } else {
+                        type_annotations(p);
+                    }
                     ident_or_error(p);
                     cm = m.complete_op(p, FIELD_ACCESS, op);
                     chain.push(cm);
