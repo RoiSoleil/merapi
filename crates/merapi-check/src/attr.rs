@@ -1801,10 +1801,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             | ast::Stmt::RecordDecl(_) => self.local_class_stmt(node),
             ast::Stmt::AnnotationTypeDecl(d) => {
                 if !self.local_annotation_sealed_cascade(d) {
-                    let pos =
-                        token_start_of(node, |k| k == INTERFACE_KW).unwrap_or_else(|| start(node));
-                    let at = self.span_at(pos, node);
-                    self.error(messages::ANNOTATION_DECL_NOT_ALLOWED_HERE, at, &[]);
+                    if self.cx.sources.options.ecj.active {
+                        if let Some(name) = d.name() {
+                            let at = merapi_span::Span::new(self.cx.file, name.text_range());
+                            self.error(
+                                messages::ECJ_ANNOTATION_IN_INNER_TYPE,
+                                at,
+                                &[ast::token_name(&name).to_string()],
+                            );
+                        }
+                    } else {
+                        let pos = token_start_of(node, |k| k == INTERFACE_KW)
+                            .unwrap_or_else(|| start(node));
+                        let at = self.span_at(pos, node);
+                        self.error(messages::ANNOTATION_DECL_NOT_ALLOWED_HERE, at, &[]);
+                    }
                 }
                 StmtKind::Empty
             }

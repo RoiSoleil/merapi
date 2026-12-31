@@ -1678,8 +1678,21 @@ impl Discover<'_> {
         let local_annotation = node.kind() == ANNOTATION_TYPE_DECL
             && (kind == NestKind::Local || self.inside_local(outer));
         if local_annotation && kind != NestKind::Local {
-            self.diagnostics
-                .push(Diagnostic::error(messages::ANNOTATION_DECL_NOT_ALLOWED_HERE).at(decl_span));
+            if self.ecj {
+                if let Some(name) =
+                    ast::TypeDecl::cast(node.clone()).and_then(|d| crate::enter::decl_name(&d))
+                {
+                    self.diagnostics.push(
+                        Diagnostic::error(messages::ECJ_ANNOTATION_IN_INNER_TYPE)
+                            .arg(ast::token_name(&name).to_string())
+                            .at(Span::new(self.file, name.text_range())),
+                    );
+                }
+            } else {
+                self.diagnostics.push(
+                    Diagnostic::error(messages::ANNOTATION_DECL_NOT_ALLOWED_HERE).at(decl_span),
+                );
+            }
         }
         let supported = !local_annotation
             && matches!(

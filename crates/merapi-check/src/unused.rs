@@ -907,6 +907,46 @@ impl Tainted {
                 .any(|n| self.ranges.contains(&(file, n.text_range())))
     }
 
+    pub(crate) fn covers_inside_direct(
+        &self,
+        sources: &Sources,
+        file: FileId,
+        node: &SyntaxNode,
+    ) -> bool {
+        if self.ranges.is_empty() {
+            return false;
+        }
+        let Some(data) = sources.files.iter().find(|f| f.file == file) else {
+            return false;
+        };
+        let root = SyntaxNode::new_root(data.green.clone());
+        let decl = node.text_range();
+        self.ranges.iter().any(|(f, range)| {
+            if *f != file || *range == decl || !decl.contains_range(*range) {
+                return false;
+            }
+            let Some(tok) = root.token_at_offset(range.start()).right_biased() else {
+                return false;
+            };
+            let Some(err_node) = tok.parent_ancestors().find(|n| n.text_range() == *range) else {
+                return false;
+            };
+            !err_node
+                .ancestors()
+                .skip(1)
+                .take_while(|n| n.text_range() != decl)
+                .any(|n| {
+                    crate::enter::class_decl_kind(n.kind())
+                        || matches!(
+                            n.kind(),
+                            merapi_syntax::SyntaxKind::METHOD_DECL
+                                | merapi_syntax::SyntaxKind::CONSTRUCTOR_DECL
+                                | merapi_syntax::SyntaxKind::COMPACT_CONSTRUCTOR_DECL
+                        )
+                })
+        })
+    }
+
     pub fn suppress_lambda_missing(&self, sources: &Sources, d: &Diagnostic) -> bool {
         if self.tagged.is_empty()
             || d.key != messages::FUNCTIONAL_PROB
@@ -2018,7 +2058,10 @@ impl Unused<'_> {
             let Some(name) = name else {
                 continue;
             };
-            if self.tainted.covers(file, &decl) {
+            if self.tainted.covers(file, &decl)
+                || self.sources.options.ecj.active
+                    && self.tainted.covers_inside_direct(self.sources, file, &decl)
+            {
                 continue;
             }
             if self.suppressed_by_enclosing_collision(class.file, &decl) {
