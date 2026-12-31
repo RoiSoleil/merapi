@@ -141,7 +141,7 @@ pub const INT_NUMBER_TOO_LARGE: MessageKey = MessageKey {
     merapi: "integer literal `{0}` is too large for type `{1}`",
     javac: "integer number too large",
     ecj: "The literal {0} of type {1} is out of range ",
-    raw: "compiler.err.int.number.too.large",
+    raw: "compiler.err.int.number.too.large: {0}",
 };
 
 pub const FP_NUMBER_TOO_LARGE: MessageKey = MessageKey {

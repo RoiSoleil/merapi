@@ -724,8 +724,13 @@ fn literal(p: &mut Parser<'_>, negated: bool) -> CompletedMarker {
                     p.push_error_force(r, key);
                 }
                 IntLiteralError::TooLarge | IntLiteralError::Malformed => {
-                    let shown = if negated && !p.ecj {
-                        format!("-{}", text)
+                    let shown = if !p.ecj {
+                        let digits = literals::int_literal_digits(text).digits;
+                        if negated {
+                            format!("-{digits}")
+                        } else {
+                            digits
+                        }
                     } else {
                         text.to_string()
                     };
