@@ -573,6 +573,7 @@ errors/anon-init-lambda-inference
 errors/anon-init-twr-close
 errors/anonymous-class-of-enum-or-interface
 errors/anonymous-class-of-erroneous-type
+errors/anonymous-interface-args-typeargs
 errors/anonymous-no-location
 errors/argument-error-order
 errors/arguments-before-receiver

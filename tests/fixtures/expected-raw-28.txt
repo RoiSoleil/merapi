@@ -591,6 +591,7 @@ errors/anon-init-twr-close
 errors/anon-inner-without-enclosing
 errors/anonymous-class-of-enum-or-interface
 errors/anonymous-class-of-erroneous-type
+errors/anonymous-interface-args-typeargs
 errors/anonymous-no-location
 errors/anonymous-reads-blank-final-before-init
 errors/argument-error-order

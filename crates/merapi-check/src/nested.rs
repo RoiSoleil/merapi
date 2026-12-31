@@ -2066,6 +2066,14 @@ impl<'a> Attr<'a, '_> {
                 self.drop_deferred_errors(n.args());
                 let at = self.span_of(first.syntax());
                 self.error(messages::ANON_CLASS_IMPL_INTF_NO_ARGS, at, &[]);
+                if let Some(first) = node
+                    .children()
+                    .find_map(ast::TypeArguments::cast)
+                    .and_then(|a| a.args().next())
+                {
+                    let at = self.span_of(first.syntax());
+                    self.error(messages::ANON_CLASS_IMPL_INTF_NO_TYPEARGS, at, &[]);
+                }
             }
             return Expr::error(pos);
         }
