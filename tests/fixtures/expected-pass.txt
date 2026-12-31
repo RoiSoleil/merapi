@@ -1397,6 +1397,7 @@ errors/release-target8-modules
 errors/release10-api
 errors/release8-api
 errors/release8-bootclasspath-append-conflict
+errors/repeatable-value-return
 errors/repeated-interface
 errors/resource-variable-below-9
 errors/restricted-annotated-dims

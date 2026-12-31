@@ -2432,7 +2432,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_VALUE_RETURN: MessageKey = MessageKey {
     merapi: "containing annotation interface `{0}` must declare an element named `value` of type `{2}`",
     javac: "containing annotation interface ({0}) must declare an element named 'value' of type {2}",
     ecj: "The value method in the container annotation type @{0} must be of type {2} but is {1}",
-    raw: "compiler.err.invalid.repeatable.annotation.value.return: {0}, , {2}",
+    raw: "compiler.err.invalid.repeatable.annotation.value.return: {0}, {1}, {2}",
 };
 
 pub const INVALID_REPEATABLE_ANNOTATION_ELEM_NONDEFAULT: MessageKey = MessageKey {
