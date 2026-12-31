@@ -1202,6 +1202,79 @@ fn constant_fits(ty: &Type, value: &ConstValue) -> bool {
     }
 }
 
+fn class_file_basename(name: &str) -> String {
+    format!("{}.class", name.rsplit('/').next().unwrap_or(name))
+}
+
+fn bad_class_detail(detail: &mut Option<BadClassDetail>, text: String, raw: String) -> String {
+    *detail = Some(BadClassDetail {
+        text: text.clone(),
+        raw,
+        where_clause: String::new(),
+    });
+    text
+}
+
+fn bad_pool_index_detail(
+    cp: &ConstantPool<'_>,
+    file: &str,
+    index: u16,
+    detail: &mut Option<BadClassDetail>,
+) -> String {
+    let len = cp.len();
+    bad_class_detail(
+        detail,
+        format!("bad constant pool index in {file}\nindex {index} is not within pool size {len}."),
+        format!("(compiler.misc.bad.const.pool.index: {file}, {index}, {len})"),
+    )
+}
+
+fn unexpected_tag_detail(
+    cp: &ConstantPool<'_>,
+    file: &str,
+    index: u16,
+    detail: &mut Option<BadClassDetail>,
+) -> Option<String> {
+    let Some(tag) = cp.tag(index) else {
+        return Some(bad_pool_index_detail(cp, file, index, detail));
+    };
+    let offset = cp.entry_tag_offset(index).unwrap_or(0) + 1;
+    Some(bad_class_detail(
+        detail,
+        format!("unexpected constant pool tag: {tag} at {offset}"),
+        format!("(compiler.misc.unexpected.const.pool.tag.at: {tag}, {offset})"),
+    ))
+}
+
+fn check_utf8_tag(
+    cp: &ConstantPool<'_>,
+    file: &str,
+    index: u16,
+    detail: &mut Option<BadClassDetail>,
+) -> Option<String> {
+    match cp.tag(index) {
+        Some(tag) if tag == merapi_classfile::tag::UTF8 => None,
+        _ => unexpected_tag_detail(cp, file, index, detail),
+    }
+}
+
+fn check_class_ref(
+    cp: &ConstantPool<'_>,
+    file: &str,
+    index: u16,
+    detail: &mut Option<BadClassDetail>,
+) -> Option<String> {
+    match cp.tag(index) {
+        Some(tag) if tag == merapi_classfile::tag::CLASS => match cp.get(index) {
+            Ok(Constant::Class { name }) => check_utf8_tag(cp, file, name, detail),
+            Ok(_) => unexpected_tag_detail(cp, file, index, detail),
+            Err(_) => Some(bad_pool_index_detail(cp, file, index, detail)),
+        },
+        Some(_) => unexpected_tag_detail(cp, file, index, detail),
+        None => Some(bad_pool_index_detail(cp, file, index, detail)),
+    }
+}
+
 pub(crate) fn read_class(model: &Model, class: ClassId, bytes: &[u8]) -> Result<ClassInfo> {
     read_class_noting(model, class, bytes, None, false).map(|(info, _)| info)
 }
@@ -1249,6 +1322,31 @@ fn read_class_inner(
     let cf = match ClassFile::parse(bytes) {
         Ok(cf) => cf,
         Err(e) => {
+            if !ecj {
+                match e.kind {
+                    merapi_classfile::ErrorKind::BadMagic => {
+                        let text = "illegal start of class file".to_string();
+                        return Err(bad_class_detail(
+                            detail,
+                            text,
+                            "(compiler.misc.illegal.start.of.class.file)".to_string(),
+                        ));
+                    }
+                    merapi_classfile::ErrorKind::BadConstantTag(tag) => {
+                        let shown = tag as i8;
+                        let text = format!("bad constant pool tag: {shown} at {}", e.offset);
+                        return Err(bad_class_detail(
+                            detail,
+                            text,
+                            format!(
+                                "(compiler.misc.bad.const.pool.tag.at: {shown}, {})",
+                                e.offset
+                            ),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
             if e.kind == merapi_classfile::ErrorKind::UnexpectedEof && !collect_annotations {
                 *detail = Some(truncated_detail(bytes.len()));
             }
@@ -1256,6 +1354,7 @@ fn read_class_inner(
         }
     };
     let cp = &cf.constant_pool;
+    let file = class_file_basename(name.as_str());
     let utf8 = Utf8::new(
         ecj,
         cf.major_version,
@@ -1263,6 +1362,43 @@ fn read_class_inner(
         model.raw_utf8_names(),
         warnings.clone(),
     );
+    if !ecj {
+        if cf.access_flags & 0x8000 != 0 {
+            if cf.major_version < 53 {
+                let text = format!(
+                    "module declaration found in version {}.{} classfile",
+                    cf.major_version, cf.minor_version
+                );
+                return Err(bad_class_detail(
+                    detail,
+                    text,
+                    format!(
+                        "(compiler.misc.anachronistic.module.info: {}, {})",
+                        cf.major_version, cf.minor_version
+                    ),
+                ));
+            }
+            let text = "module-info definition expected".to_string();
+            return Err(bad_class_detail(
+                detail,
+                text,
+                "(compiler.misc.module.info.definition.expected)".to_string(),
+            ));
+        }
+        if let Some(msg) = check_class_ref(cp, &file, cf.this_class, detail) {
+            return Err(msg);
+        }
+        if cf.super_class != 0
+            && let Some(msg) = check_class_ref(cp, &file, cf.super_class, detail)
+        {
+            return Err(msg);
+        }
+        for i in cf.interfaces.iter() {
+            if let Some(msg) = check_class_ref(cp, &file, i, detail) {
+                return Err(msg);
+            }
+        }
+    }
     let mut collector =
         lint.map(|full| Collector::new(cf.major_version, cf.minor_version, cf.access_flags, full));
     let wrong_name = if ecj {
@@ -1325,7 +1461,7 @@ fn read_class_inner(
             None => Ok(()),
         }
     };
-    if cf.access_flags & 0x8000 != 0 {
+    if ecj && cf.access_flags & 0x8000 != 0 {
         return Err("module-info is not a class".to_string());
     }
     let module = model.class_module(class);
@@ -1368,6 +1504,9 @@ fn read_class_inner(
     let mut method_defaults: Vec<Option<Box<[Symbol]>>> = Vec::new();
     let mut class_identity = 0u64;
     for raw in cf.attributes.iter() {
+        if !ecj && let Some(msg) = check_utf8_tag(cp, &file, raw.name_index, detail) {
+            return Err(msg);
+        }
         if !ecj {
             utf8.check(cp, raw.name_index)?;
         }
@@ -1616,6 +1755,12 @@ fn read_class_inner(
 
     let mut fields = Vec::with_capacity(cf.fields.len());
     for f in cf.fields.iter() {
+        if !ecj
+            && let Some(msg) = check_utf8_tag(cp, &file, f.name_index, detail)
+                .or_else(|| check_utf8_tag(cp, &file, f.descriptor_index, detail))
+        {
+            return Err(msg);
+        }
         let fname = reader.symbol(cp, f.name_index)?;
         if let Some(c) = collector.as_mut() {
             c.begin_field(fname);
@@ -1629,6 +1774,9 @@ fn read_class_inner(
         let mut field_annos: Vec<crate::symbols::TypeAnnoEntry> = Vec::new();
         let mut field_summaries: Vec<crate::symbols::AnnoSummary> = Vec::new();
         for raw in f.attributes.iter() {
+            if !ecj && let Some(msg) = check_utf8_tag(cp, &file, raw.name_index, detail) {
+                return Err(msg);
+            }
             if !ecj {
                 utf8.check(cp, raw.name_index)?;
             }
@@ -1835,8 +1983,32 @@ fn read_class_inner(
     }
     let mut methods = Vec::with_capacity(cf.methods.len());
     for (index, m) in cf.methods.iter().enumerate() {
+        if !ecj
+            && let Some(msg) = check_utf8_tag(cp, &file, m.name_index, detail)
+                .or_else(|| check_utf8_tag(cp, &file, m.descriptor_index, detail))
+        {
+            return Err(msg);
+        }
         let mname = reader.symbol(cp, m.name_index)?;
         let mdesc = reader.symbol(cp, m.descriptor_index)?;
+        let descriptor = (!ecj).then(|| reader.descriptor_method(mdesc.as_str()));
+        if let Some(descriptor) = &descriptor {
+            let bad_descriptor = match descriptor {
+                Ok((_, ret)) => mname.as_str() == "<init>" && !matches!(ret, Type::Void),
+                Err(_) => true,
+            };
+            if bad_descriptor {
+                let text = format!("method descriptor invalid for {}", mname.as_str());
+                return Err(bad_class_detail(
+                    detail,
+                    text,
+                    format!(
+                        "(compiler.misc.method.descriptor.invalid: {})",
+                        mname.as_str()
+                    ),
+                ));
+            }
+        }
         let mut mflags = Flags::from_access(m.access_flags);
         let mut extra = AnnotationFlags::default();
         let mut msig: Option<u16> = None;
@@ -1856,6 +2028,9 @@ fn read_class_inner(
             c.begin_method(mname, mdesc, m.access_flags);
         }
         for raw in m.attributes.iter() {
+            if !ecj && let Some(msg) = check_utf8_tag(cp, &file, raw.name_index, detail) {
+                return Err(msg);
+            }
             if !ecj {
                 utf8.check(cp, raw.name_index)?;
             }
@@ -2026,7 +2201,10 @@ fn read_class_inner(
                 (params, ret, throws)
             }
             None => {
-                let (mut params, ret) = reader.descriptor_method(mdesc.as_str())?;
+                let (mut params, ret) = match &descriptor {
+                    Some(Ok((params, ret))) => (params.clone(), ret.clone()),
+                    _ => reader.descriptor_method(mdesc.as_str())?,
+                };
                 if has_outer_instance && mname.as_str() == "<init>" && !params.is_empty() {
                     params.remove(0);
                 }
