@@ -3939,6 +3939,14 @@ fn attempt(
                         Some(module) => dir.join(module).join(format!("{name}.class")),
                         None => dir.join(format!("{name}.class")),
                     },
+                    None if options.ecj.is_none()
+                        && merapi_span::archived::split(source.path()).is_some() =>
+                    {
+                        Path::new(".").join(format!(
+                            "{}.class",
+                            name.as_str().rsplit('/').next().unwrap_or_default()
+                        ))
+                    }
                     None => source
                         .path()
                         .parent()
