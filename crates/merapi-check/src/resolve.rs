@@ -2130,7 +2130,14 @@ impl Attr<'_, '_> {
                     return Resolved::Error;
                 } else if !self.syms().ecj && {
                     let flat = format!("{}${name}", p.replace('.', "/"));
-                    model.class_entered(module, &flat) && !model.class_available(module, &flat)
+                    let entered =
+                        model.class_entered(module, &flat) && !model.class_available(module, &flat);
+                    if entered {
+                        true
+                    } else {
+                        self.cx.sources.complete_deferred_imports(model);
+                        model.class_entered(module, &flat) && !model.class_available(module, &flat)
+                    }
                 } {
                     let flat = format!("{}${name}", p.replace('.', "/"));
                     let file_name = flat.replace('/', ".");

@@ -562,6 +562,8 @@ pub struct Sources {
     pub ecj_call_targs: parking_lot::Mutex<EcjCallTypeArgs>,
     pub ecj_concrete_inherited: parking_lot::Mutex<EcjConcreteInherited>,
     pub assertion_holders: parking_lot::Mutex<FxHashMap<usize, crate::assertions::AssertionHolder>>,
+    deferred_imports: parking_lot::Mutex<FxHashSet<ClassId>>,
+    deferred_imports_done: std::sync::atomic::AtomicBool,
     pub module_infos:
         parking_lot::Mutex<FxHashMap<ModuleId, Option<std::sync::Arc<merapi_model::ModuleInfo>>>>,
     pub(crate) bridges: crate::bridges::BridgeCache,
@@ -3001,6 +3003,8 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         ecj_call_targs: parking_lot::Mutex::new(FxHashMap::default()),
         ecj_concrete_inherited: parking_lot::Mutex::new(FxHashMap::default()),
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
+        deferred_imports: parking_lot::Mutex::new(FxHashSet::default()),
+        deferred_imports_done: std::sync::atomic::AtomicBool::new(false),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
         constant_reads: Default::default(),
         deep_constant: Default::default(),
@@ -4617,7 +4621,11 @@ impl Sources {
             let simple = (!import.is_static()).then(|| texts[class_segments - 1].as_str());
             self.complete_import(model, &mut scope, class, simple);
             if !self.options.ecj.active && !import.is_static() && !import.is_on_demand() {
-                let _ = model.complete(class);
+                if matches!(model.source(class), ClassSource::Source(_)) {
+                    self.deferred_imports.lock().insert(class);
+                } else {
+                    let _ = model.complete(class);
+                }
             }
             let restricted = match texts[class_segments - 1].as_str() {
                 "yield" => self.options.source >= 14,
@@ -9430,6 +9438,21 @@ impl Sources {
             return Some(self.qualifier_class(model, enclosing, scope, init, node));
         }
         Some(None)
+    }
+
+    pub(crate) fn complete_deferred_imports(&self, model: &Model) {
+        if self
+            .deferred_imports_done
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
+        let classes: Vec<ClassId> = self.deferred_imports.lock().iter().copied().collect();
+        for class in classes {
+            let _ = model.complete(class);
+        }
+        self.deferred_imports_done
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     fn read_imported_classes(&self, model: &Model, file: usize) {
