@@ -1136,7 +1136,7 @@ fn module_directive(p: &mut Parser<'_>) -> bool {
                     p.found_text(),
                     "with".to_string(),
                 ];
-                p.error_here_args(messages::EXPECTED, args);
+                p.error_here_args(messages::EXPECTED_STR, args);
             }
             p.expect(SEMICOLON);
             m.complete(p, PROVIDES_DIRECTIVE);

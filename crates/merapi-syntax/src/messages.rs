@@ -184,6 +184,14 @@ pub const EXPECTED: MessageKey = MessageKey {
     raw: "compiler.err.expected: {0:tok}",
 };
 
+pub const EXPECTED_STR: MessageKey = MessageKey {
+    code: "M1193",
+    merapi: "expected {0}, found {1}",
+    javac: "{0} expected",
+    ecj: "Syntax error on token \"{2}\", {3} expected",
+    raw: "compiler.err.expected.str: {0}",
+};
+
 pub const EXPECTED2: MessageKey = MessageKey {
     code: "M1101",
     merapi: "expected {0} or {1}, found {2}",
@@ -952,6 +960,7 @@ pub const ALL: &[MessageKey] = &[
     ILLEGAL_DIGIT_IN_OCTAL_LITERAL,
     ILLEGAL_DIGIT_IN_BINARY_LITERAL,
     EXPECTED,
+    EXPECTED_STR,
     EXPECTED2,
     EXPECTED3,
     EXPECTED4,
