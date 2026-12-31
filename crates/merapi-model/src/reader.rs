@@ -2216,7 +2216,39 @@ fn read_class_inner(
 }
 
 pub(crate) fn read_module_info(bytes: &[u8]) -> Result<ModuleInfo> {
-    read_module_inner(bytes).map_err(|m| Error::bad_class("module-info", m))
+    read_module_info_with(bytes, false, false, false).0
+}
+
+pub(crate) fn read_module_info_with(
+    bytes: &[u8],
+    ecj: bool,
+    warn_on_illegal_utf8: bool,
+    raw_utf8_names: bool,
+) -> (Result<ModuleInfo>, Vec<usize>) {
+    let mut detail = None;
+    let warnings = Rc::new(RefCell::new(Vec::new()));
+    let result = read_module_inner(
+        bytes,
+        &mut detail,
+        ecj,
+        warn_on_illegal_utf8,
+        raw_utf8_names,
+        &warnings,
+    )
+    .map_err(|m| {
+        if let Some(at) = utf8_failure_offset(&m) {
+            detail = Some(BadClassDetail {
+                text: m.clone(),
+                raw: format!("(compiler.misc.bad.utf8.byte.sequence.at: {at})"),
+                where_clause: String::new(),
+            });
+        }
+        let mut error = Error::bad_class("module-info", m);
+        error.detail = detail.map(Box::new);
+        error
+    });
+    let collected = warnings.borrow().clone();
+    (result, collected)
 }
 
 fn opt_sym(
@@ -2230,16 +2262,35 @@ fn opt_sym(
     symbols.symbol(cp, index).map(Some)
 }
 
-fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
+fn read_module_inner(
+    bytes: &[u8],
+    detail: &mut Option<BadClassDetail>,
+    ecj: bool,
+    warn_on_illegal_utf8: bool,
+    raw_utf8_names: bool,
+    warnings: &Rc<RefCell<Vec<usize>>>,
+) -> std::result::Result<ModuleInfo, String> {
     let cf = ClassFile::parse(bytes).map_err(fmt_err)?;
     let cp = &cf.constant_pool;
     let utf8 = Utf8::new(
-        true,
+        ecj,
         cf.major_version,
-        false,
-        false,
-        Rc::new(RefCell::new(Vec::new())),
+        warn_on_illegal_utf8,
+        raw_utf8_names,
+        warnings.clone(),
     );
+    let bad_pool_index = |detail: &mut Option<BadClassDetail>, index: u16| -> String {
+        let len = cp.len();
+        let text = format!(
+            "bad constant pool index in module-info.class\nindex {index} is not within pool size {len}."
+        );
+        *detail = Some(BadClassDetail {
+            text: text.clone(),
+            raw: format!("(compiler.misc.bad.const.pool.index: module-info.class, {index}, {len})"),
+            where_clause: String::new(),
+        });
+        text
+    };
     let mut symbols = SymbolCache::new(cp.len(), utf8.clone());
     let mut module = None;
     let mut packages = Vec::new();
@@ -2247,6 +2298,64 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
     let mut resolution = 0;
     let mut marks = AnnotationFlags::default();
     for raw in cf.attributes.iter() {
+        if !ecj {
+            let attr_name = utf8.check(cp, raw.name_index)?;
+            if attr_name.as_bytes() != b"Module" {
+                match raw.decode(cp).map_err(fmt_err)? {
+                    Attribute::Unknown { name_index, data }
+                        if cp.utf8(name_index).is_ok_and(|n| n == "ModuleResolution")
+                            && data.len() == 2 =>
+                    {
+                        resolution = u16::from_be_bytes([data[0], data[1]]);
+                    }
+                    Attribute::Module(m) => module = Some(m),
+                    Attribute::ModulePackages(table) => {
+                        for i in table.iter() {
+                            packages.push(symbols.package_symbol(cp, i)?);
+                        }
+                    }
+                    Attribute::ModuleMainClass(i) => {
+                        main_class = Some(symbols.class_symbol(cp, i)?);
+                    }
+                    Attribute::RuntimeVisibleAnnotations(all) => {
+                        scan_annotations(cp, &all, &mut marks, &utf8)?;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+        }
+        if !ecj
+            && cp
+                .utf8(raw.name_index)
+                .is_ok_and(|n| n.as_bytes() == b"Module")
+        {
+            if raw.data.len() < 2 {
+                return Err("unexpected end of data".to_string());
+            }
+            let name_index = u16::from_be_bytes([raw.data[0], raw.data[1]]);
+            let Some(entry) = cp.entry_data(name_index) else {
+                return Err(bad_pool_index(detail, name_index));
+            };
+            if entry.len() < 2 {
+                return Err("unexpected end of data".to_string());
+            }
+            let next = u16::from_be_bytes([entry[0], entry[1]]);
+            let Some(tag) = cp.tag(next) else {
+                return Err(bad_pool_index(detail, next));
+            };
+            if tag != merapi_classfile::tag::UTF8 {
+                let offset = cp.entry_tag_offset(next).unwrap_or(0);
+                let text = format!("unexpected constant pool tag: {tag} at {offset}");
+                *detail = Some(BadClassDetail {
+                    text: text.clone(),
+                    raw: format!("(compiler.misc.unexpected.const.pool.tag.at: {tag}, {offset})"),
+                    where_clause: String::new(),
+                });
+                return Err(text);
+            }
+            utf8.check(cp, next)?;
+        }
         match raw.decode(cp).map_err(fmt_err)? {
             Attribute::Unknown { name_index, data }
                 if cp.utf8(name_index).is_ok_and(|n| n == "ModuleResolution")

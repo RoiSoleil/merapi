@@ -1794,6 +1794,8 @@ fn attempt(
             &units,
             explicit,
             source_level >= 9,
+            warn_on_illegal_utf8,
+            jdk < 25,
             (44 + jdk) as u16,
             &parse_module_info,
             &generated_files,

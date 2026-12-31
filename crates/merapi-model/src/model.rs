@@ -788,7 +788,16 @@ impl Model {
                     .module_info(m)
                     .ok()
                     .flatten()
-                    .and_then(|bytes| reader::read_module_info(&bytes).ok())
+                    .and_then(|bytes| {
+                        reader::read_module_info_with(
+                            &bytes,
+                            self.ecj_class_reader,
+                            self.warn_on_illegal_utf8,
+                            self.raw_utf8_names,
+                        )
+                        .0
+                        .ok()
+                    })
                     .is_some_and(|info| {
                         !info
                             .exports
@@ -1933,7 +1942,16 @@ impl Model {
                 if let Some(&e) = entry.patch.first()
                     && let Ok(Some(bytes)) = self.class_path[e as usize].read("module-info")
                 {
-                    return reader::read_module_info(&bytes).map(Some);
+                    let (result, warnings) = reader::read_module_info_with(
+                        &bytes,
+                        self.ecj_class_reader,
+                        self.warn_on_illegal_utf8,
+                        self.raw_utf8_names,
+                    );
+                    for at in warnings {
+                        self.note_utf8_path_warning(PathBuf::from("module-info.class"), at);
+                    }
+                    return result.map(Some);
                 }
                 let Some(platform) = &self.platform else {
                     return Ok(None);
@@ -1951,8 +1969,16 @@ impl Model {
                             platform.release_module_info(entry.name.as_str(), release)
                         });
                         let selected = release_bytes.as_deref().unwrap_or(bytes.as_ref());
-                        let info = reader::read_module_info(selected)?;
-                        Ok(Some(info))
+                        let (result, warnings) = reader::read_module_info_with(
+                            selected,
+                            self.ecj_class_reader,
+                            self.warn_on_illegal_utf8,
+                            self.raw_utf8_names,
+                        );
+                        for at in warnings {
+                            self.note_utf8_path_warning(PathBuf::from("module-info.class"), at);
+                        }
+                        result.map(Some)
                     }
                     None => Ok(None),
                 }

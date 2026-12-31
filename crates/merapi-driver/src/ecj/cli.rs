@@ -1635,7 +1635,11 @@ pub(crate) fn module_dirs_on_source_path(
         } else if let Some(path) = &class_info {
             std::fs::read(path)
                 .ok()
-                .and_then(|bytes| merapi_model::read_module_info(&bytes).ok())
+                .and_then(|bytes| {
+                    merapi_model::read_module_info_with(&bytes, true, false, false)
+                        .0
+                        .ok()
+                })
                 .map(|info| info.name.as_str().to_string())
         } else {
             None

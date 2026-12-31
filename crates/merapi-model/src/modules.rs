@@ -118,9 +118,11 @@ pub(crate) fn is_jmod(path: &Path, ecj: bool) -> bool {
         .is_some_and(|e| e == "jmod" || ecj && e.eq_ignore_ascii_case("jmod"))
 }
 
-fn module_info_of(entry: &Entry) -> Option<ModuleInfo> {
+fn module_info_of(entry: &Entry, ecj: bool) -> Option<ModuleInfo> {
     let bytes = entry.read("module-info").ok()??;
-    crate::reader::read_module_info(&bytes).ok()
+    crate::reader::read_module_info_with(&bytes, ecj, false, false)
+        .0
+        .ok()
 }
 
 const KEYWORDS: &[&str] = &[
@@ -204,7 +206,7 @@ fn open_jmod(path: &Path, ecj: bool, errors: &mut Vec<ModulePathError>) -> Optio
         false => None,
     };
     let found = entry.and_then(|entry| {
-        let info = module_info_of(&entry)?;
+        let info = module_info_of(&entry, ecj)?;
         Some(Found::Explicit { info, entry })
     });
     if found.is_none() && path.exists() {
@@ -223,7 +225,7 @@ fn open_module_ecj(
         return open_jmod(path, ecj, errors);
     }
     let entry = Entry::open(path, release).ok()??;
-    if let Some(info) = module_info_of(&entry) {
+    if let Some(info) = module_info_of(&entry, ecj) {
         return Some(Found::Explicit { info, entry });
     }
     match &entry {
@@ -550,8 +552,17 @@ pub fn parse_add_exports(value: &str) -> Option<AddExports> {
     })
 }
 
-pub fn read_module_info(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
-    crate::reader::read_module_info(bytes).map_err(|e| e.message)
+pub fn read_module_info(bytes: &[u8]) -> crate::Result<ModuleInfo> {
+    crate::reader::read_module_info(bytes)
+}
+
+pub fn read_module_info_with(
+    bytes: &[u8],
+    ecj: bool,
+    warn_on_illegal_utf8: bool,
+    raw_utf8_names: bool,
+) -> (crate::Result<ModuleInfo>, Vec<usize>) {
+    crate::reader::read_module_info_with(bytes, ecj, warn_on_illegal_utf8, raw_utf8_names)
 }
 
 pub fn parse_add_reads(value: &str) -> Option<AddReads> {

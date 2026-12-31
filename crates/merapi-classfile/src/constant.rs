@@ -262,6 +262,15 @@ impl<'a> ConstantPool<'a> {
         (self.data.get(at) == Some(&tag::UTF8)).then_some(at + 3)
     }
 
+    pub fn entry_data(&self, index: u16) -> Option<&'a [u8]> {
+        let o = self.offset(index).ok()?;
+        Some(&self.data[o + 1..])
+    }
+
+    pub fn entry_tag_offset(&self, index: u16) -> Option<usize> {
+        self.offset(index).ok()
+    }
+
     pub fn invalid_utf8_offset(&self) -> Option<usize> {
         for i in 1..self.offsets.len() {
             let at = self.offsets[i] as usize;

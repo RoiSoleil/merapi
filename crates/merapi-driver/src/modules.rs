@@ -275,11 +275,14 @@ fn first_token_span(unit: &ParsedFile) -> Span {
     Span::new(unit.file, TextRange::empty(start))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn setup(
     options: &Options,
     units: &[ParsedFile],
     explicit: usize,
     allowed: bool,
+    warn_on_illegal_utf8: bool,
+    raw_utf8_names: bool,
     max_major: u16,
     parse: &Parse<'_>,
     generated: &[PathBuf],
@@ -487,7 +490,9 @@ pub fn setup(
                     }
                     let bytes =
                         std::fs::read(merapi_model::exact_file(d, "module-info.class")?).ok()?;
-                    merapi_model::read_module_info(&bytes).ok()
+                    merapi_model::read_module_info_with(&bytes, true, false, false)
+                        .0
+                        .ok()
                 });
                 info_from_class = info.is_some();
             }
@@ -565,7 +570,16 @@ pub fn setup(
             single_module(options, units, info, false, &mut out, &mut file_modules);
         }
     } else if let Some(found) = (allowed && !ecj)
-        .then(|| find_single_module(options, max_major, parse, &mut diagnostics))
+        .then(|| {
+            find_single_module(
+                options,
+                max_major,
+                warn_on_illegal_utf8,
+                raw_utf8_names,
+                parse,
+                &mut diagnostics,
+            )
+        })
         .flatten()
     {
         match found {
@@ -800,6 +814,8 @@ fn class_version(bytes: &[u8], max_major: u16, preview: bool) -> Version {
 fn find_single_module(
     options: &Options,
     max_major: u16,
+    warn_on_illegal_utf8: bool,
+    raw_utf8_names: bool,
     parse: &Parse<'_>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Option<SingleModule> {
@@ -855,7 +871,20 @@ fn find_single_module(
             }
             Version::Supported => None,
         };
-        let reason = match merapi_model::read_module_info(&bytes) {
+        let (result, utf8_warnings) = merapi_model::read_module_info_with(
+            &bytes,
+            options.ecj.is_some(),
+            warn_on_illegal_utf8,
+            raw_utf8_names,
+        );
+        for at in utf8_warnings {
+            warnings.push(
+                Diagnostic::warning(messages::INVALID_UTF8_IN_CLASSFILE)
+                    .arg(shown(&class))
+                    .arg(at.to_string()),
+            );
+        }
+        let reason = match result {
             Ok(info) => {
                 if let Some(major) = newer {
                     warnings.push(
@@ -867,14 +896,30 @@ fn find_single_module(
                 }
                 return Some(SingleModule::Found(info, true));
             }
-            Err(reason) => reason,
+            Err(error) => error,
         };
-        return Some(SingleModule::Unreadable(
+        let diagnostic = if options.ecj.is_some() {
             Diagnostic::error(messages::BAD_CLASS_FILE)
                 .arg("module-info")
                 .arg(shown(&class))
-                .arg(reason),
-        ));
+                .arg(reason.to_string())
+        } else {
+            match &reason.detail {
+                Some(detail) => {
+                    Diagnostic::error(merapi_check::messages::CANT_ACCESS_BAD_CLASS_FILE)
+                        .arg("module-info")
+                        .arg(shown(&class))
+                        .arg(detail.text.clone())
+                        .arg("<error>.module-info")
+                        .arg(detail.raw.clone())
+                }
+                None => Diagnostic::error(messages::BAD_CLASS_FILE)
+                    .arg("module-info")
+                    .arg(shown(&class))
+                    .arg(reason.to_string()),
+            }
+        };
+        return Some(SingleModule::Unreadable(diagnostic));
     }
     let source = source?;
     let (unit, diagnostics) = match parse(&source) {
