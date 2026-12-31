@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
+use merapi_classfile::{ClassFile, Constant};
 use merapi_testkit::{Jdk, jdk};
 
 fn shown(output: &Output) -> (bool, String) {
@@ -566,4 +567,229 @@ class Main {
 "#,
         &["-proc:none"],
     );
+}
+
+#[test]
+fn invalid_utf8_in_class_file_constants_follows_source_level() {
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        let classes = work.path().join("classes");
+        std::fs::create_dir_all(&classes).unwrap();
+        std::fs::write(
+            work.path().join("C.java"),
+            "public class C { public static final String S = \"ABè\"; }\n",
+        )
+        .unwrap();
+        let compiled = Command::new(jdk.javac())
+            .current_dir(work.path())
+            .args(["-d", "classes", "C.java"])
+            .output()
+            .unwrap();
+        assert!(compiled.status.success(), "{} {compiled:?}", jdk.feature);
+        let path = classes.join("C.class");
+        let bytes = std::fs::read(&path).unwrap();
+        let at = bytes
+            .windows(4)
+            .position(|w| w == [b'A', b'B', 0xC3, 0xA8])
+            .unwrap();
+        let mut bytes = bytes;
+        bytes[at..at + 4].copy_from_slice(&[b'A', b'B', 0xC3, 0xE8]);
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::write(
+            work.path().join("Use.java"),
+            "class Use { static final String V = C.S; }\n",
+        )
+        .unwrap();
+        let check = |args: &[&str], success: bool| {
+            let javac = Command::new(jdk.javac())
+                .current_dir(work.path())
+                .args(["-d", "expected", "-XDrawDiagnostics", "-cp", "classes"])
+                .args(args)
+                .arg("Use.java")
+                .output()
+                .unwrap();
+            let merapi = Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .args([
+                    "--mode=javac",
+                    "-d",
+                    "found",
+                    "-XDrawDiagnostics",
+                    "-cp",
+                    "classes",
+                ])
+                .args(args)
+                .arg("Use.java")
+                .output()
+                .unwrap();
+            assert_eq!(shown(&merapi), shown(&javac), "{} {args:?}", jdk.feature);
+            assert_eq!(merapi.status.success(), success, "{} {args:?}", jdk.feature);
+            if success {
+                let found = std::fs::read(work.path().join("found/Use.class")).unwrap();
+                let parsed = ClassFile::parse(&found).unwrap();
+                let has = parsed.constant_pool.iter().any(
+                    |(_, c)| matches!(c, Constant::Utf8(s) if s.to_str().as_deref() == Some("ABè")),
+                );
+                assert!(has, "{} {args:?}", jdk.feature);
+            }
+        };
+        check(&["-source", "21"], true);
+        check(&["--release", "21"], true);
+        if jdk.feature >= 22 {
+            check(&["-source", "22"], false);
+        }
+        check(&[], jdk.feature < 22);
+    }
+}
+
+#[test]
+fn unread_bytecode_utf8_is_not_validated() {
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        let classes = work.path().join("classes");
+        std::fs::create_dir_all(&classes).unwrap();
+        std::fs::write(
+            work.path().join("C.java"),
+            "public class C { public static String f = \"ABè\"; }\n",
+        )
+        .unwrap();
+        let compiled = Command::new(jdk.javac())
+            .current_dir(work.path())
+            .args(["-d", "classes", "C.java"])
+            .output()
+            .unwrap();
+        assert!(compiled.status.success(), "{} {compiled:?}", jdk.feature);
+        let path = classes.join("C.class");
+        let bytes = std::fs::read(&path).unwrap();
+        let at = bytes
+            .windows(4)
+            .position(|w| w == [b'A', b'B', 0xC3, 0xA8])
+            .unwrap();
+        let mut bytes = bytes;
+        bytes[at..at + 4].copy_from_slice(&[b'A', b'B', 0xC3, 0xE8]);
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::write(work.path().join("Use.java"), "class Use { C c; }\n").unwrap();
+        for args in [vec!["-source", "21"], vec!["--release", "21"], Vec::new()] {
+            let javac = Command::new(jdk.javac())
+                .current_dir(work.path())
+                .args(["-d", "expected", "-XDrawDiagnostics", "-cp", "classes"])
+                .args(&args)
+                .arg("Use.java")
+                .output()
+                .unwrap();
+            let merapi = Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .args([
+                    "--mode=javac",
+                    "-d",
+                    "found",
+                    "-XDrawDiagnostics",
+                    "-cp",
+                    "classes",
+                ])
+                .args(&args)
+                .arg("Use.java")
+                .output()
+                .unwrap();
+            assert_eq!(shown(&merapi), shown(&javac), "{} {args:?}", jdk.feature);
+            assert!(merapi.status.success(), "{} {args:?}", jdk.feature);
+            assert!(
+                !String::from_utf8_lossy(&merapi.stderr).contains("invalid.utf8"),
+                "{} {args:?}",
+                jdk.feature
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_utf8_class_name_matches_javac() {
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        let classes = work.path().join("classes");
+        std::fs::create_dir_all(&classes).unwrap();
+        let name = "AB\u{e8}";
+        std::fs::write(
+            work.path().join(format!("{name}.java")),
+            format!("public class {name} {{ }}\n"),
+        )
+        .unwrap();
+        let compiled = Command::new(jdk.javac())
+            .current_dir(work.path())
+            .args(["-d", "classes", &format!("{name}.java")])
+            .output()
+            .unwrap();
+        assert!(compiled.status.success(), "{} {compiled:?}", jdk.feature);
+        let mut bytes = std::fs::read(classes.join(format!("{name}.class"))).unwrap();
+        let pattern = [b'A', b'B', 0xC3, 0xA8];
+        let mut changed = false;
+        for at in 0..bytes.len().saturating_sub(pattern.len() - 1) {
+            if bytes[at..at + pattern.len()] == pattern {
+                bytes[at + pattern.len() - 1] = 0xE8;
+                changed = true;
+            }
+        }
+        assert!(changed, "{}", jdk.feature);
+        std::fs::write(classes.join("AB.class"), bytes).unwrap();
+        std::fs::write(work.path().join("Use.java"), "class Use { AB a; }\n").unwrap();
+        for options in [&["-source", "21"][..], &["--release", "21"], &[] as &[&str]] {
+            let args: Vec<&str> = options
+                .iter()
+                .copied()
+                .chain(["-cp", "classes", "Use.java"])
+                .collect();
+            compare_on(jdk, work.path(), &args);
+        }
+    }
+}
+
+#[test]
+fn invalid_utf8_member_name_resolution_matches_javac() {
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        let classes = work.path().join("classes");
+        std::fs::create_dir_all(&classes).unwrap();
+        let name = "ABC\u{e8}";
+        std::fs::write(
+            work.path().join("Class0.java"),
+            format!("public class Class0 {{ public void {name}() {{ }} }}\n"),
+        )
+        .unwrap();
+        let compiled = Command::new(jdk.javac())
+            .current_dir(work.path())
+            .args(["-d", "classes", "Class0.java"])
+            .output()
+            .unwrap();
+        assert!(compiled.status.success(), "{} {compiled:?}", jdk.feature);
+        let mut bytes = std::fs::read(classes.join("Class0.class")).unwrap();
+        let pattern = [b'A', b'B', b'C', 0xC3, 0xA8];
+        let mut changed = false;
+        for at in 0..bytes.len().saturating_sub(pattern.len() - 1) {
+            if bytes[at..at + pattern.len()] == pattern {
+                bytes[at + pattern.len() - 1] = 0xE8;
+                changed = true;
+            }
+        }
+        assert!(changed, "{}", jdk.feature);
+        std::fs::write(classes.join("Class0.class"), bytes).unwrap();
+        std::fs::write(
+            work.path().join("Use.java"),
+            format!("class Use {{ void f(Class0 c) {{ c.{name}(); }} }}\n"),
+        )
+        .unwrap();
+        let mut options = vec![&["-source", "21"][..], &["--release", "21"], &[] as &[&str]];
+        if jdk.feature >= 22 {
+            options.push(&["-source", "22"]);
+        }
+        for option in options {
+            let args: Vec<&str> = option
+                .iter()
+                .copied()
+                .chain(["-cp", "classes", "Use.java"])
+                .collect();
+            compare_on(jdk, work.path(), &args);
+        }
+    }
 }

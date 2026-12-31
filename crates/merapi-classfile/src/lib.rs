@@ -30,7 +30,7 @@ pub use insn::{
     Instruction, Instructions, LookupSwitch, NONZERO_PADDING_BYTES_IN_SWITCH_MAJOR_VERSION,
     TableSwitch,
 };
-pub use mutf8::{JavaStr, encode_mutf8, encode_mutf8_utf16};
+pub use mutf8::{JavaStr, Validation, encode_mutf8, encode_mutf8_utf16};
 pub use opcode::{Opcode, OperandFormat};
 pub use signature::{
     ClassSignature, ClassTypeSignature, JavaTypeSignature, MethodSignature, ReferenceTypeSignature,

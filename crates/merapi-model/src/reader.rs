@@ -1,10 +1,12 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use merapi_classfile::{
     Annotations, Attribute, ClassFile, ClassSignature, ClassTypeSignature, Constant, ConstantPool,
     ElementValue, JavaStr, JavaTypeSignature, MethodSignature, ReferenceTypeSignature, TargetInfo,
-    ThrowsSignature, TypeAnnotations, TypeArgument, TypeParameter,
+    ThrowsSignature, TypeAnnotations, TypeArgument, TypeParameter, Validation,
 };
 use merapi_span::Symbol;
 
@@ -218,6 +220,150 @@ fn text_slow<'a>(s: JavaStr<'a>) -> std::result::Result<Cow<'a, str>, String> {
         .ok_or_else(|| format!("invalid modified UTF-8: {s:?}"))
 }
 
+fn utf8_failure(offset: usize) -> String {
+    format!("bad UTF-8 byte sequence at {offset}")
+}
+
+fn utf8_failure_offset(message: &str) -> Option<usize> {
+    message
+        .strip_prefix("bad UTF-8 byte sequence at ")?
+        .parse()
+        .ok()
+}
+
+#[derive(Clone)]
+struct Utf8 {
+    ecj: bool,
+    warn: bool,
+    raw_names: bool,
+    validation: Validation,
+    warnings: Rc<RefCell<Vec<usize>>>,
+}
+
+impl Utf8 {
+    fn new(
+        ecj: bool,
+        major: u16,
+        warn: bool,
+        raw_names: bool,
+        warnings: Rc<RefCell<Vec<usize>>>,
+    ) -> Self {
+        Self {
+            ecj,
+            warn,
+            raw_names,
+            validation: match major {
+                0..48 => Validation::PreJdk14,
+                _ => Validation::Strict,
+            },
+            warnings,
+        }
+    }
+
+    fn check<'a>(
+        &self,
+        cp: &'a ConstantPool<'_>,
+        index: u16,
+    ) -> std::result::Result<JavaStr<'a>, String> {
+        let s = cp.utf8(index).map_err(fmt_err)?;
+        if self.ecj || plain_ascii(s.as_bytes()) {
+            return Ok(s);
+        }
+        let base = cp.utf8_offset(index).unwrap_or(0);
+        if let Err(relative) = s.decode_utf16_with(self.validation) {
+            if self.warn {
+                self.warnings.borrow_mut().push(base + relative);
+            } else {
+                return Err(utf8_failure(base + relative));
+            }
+        }
+        Ok(s)
+    }
+
+    fn text<'a>(
+        &self,
+        cp: &'a ConstantPool<'_>,
+        index: u16,
+    ) -> std::result::Result<Cow<'a, str>, String> {
+        let s = cp.utf8(index).map_err(fmt_err)?;
+        if plain_ascii(s.as_bytes()) {
+            return Ok(Cow::Borrowed(unsafe {
+                std::str::from_utf8_unchecked(s.as_bytes())
+            }));
+        }
+        if self.ecj {
+            return text(s);
+        }
+        let base = cp.utf8_offset(index).unwrap_or(0);
+        let units = match s.decode_utf16_with(self.validation) {
+            Ok(units) => units,
+            Err(relative) => {
+                if self.warn {
+                    self.warnings.borrow_mut().push(base + relative);
+                    s.decode_utf16_with(Validation::None).unwrap()
+                } else {
+                    return Err(utf8_failure(base + relative));
+                }
+            }
+        };
+        String::from_utf16(&units)
+            .map(Cow::Owned)
+            .map_err(|_| format!("invalid modified UTF-8: {}", s.to_str_lossy()))
+    }
+
+    fn symbol(&self, cp: &ConstantPool<'_>, index: u16) -> std::result::Result<Symbol, String> {
+        let s = cp.utf8(index).map_err(fmt_err)?;
+        let bytes = s.as_bytes();
+        if plain_ascii(bytes) {
+            return Ok(Symbol::intern(unsafe {
+                std::str::from_utf8_unchecked(bytes)
+            }));
+        }
+        if self.ecj {
+            return sym(s);
+        }
+        let base = cp.utf8_offset(index).unwrap_or(0);
+        let units = match s.decode_utf16_with(self.validation) {
+            Ok(units) => units,
+            Err(relative) => {
+                if self.warn {
+                    self.warnings.borrow_mut().push(base + relative);
+                    s.decode_utf16_with(Validation::None).unwrap()
+                } else {
+                    return Err(utf8_failure(base + relative));
+                }
+            }
+        };
+        let text = String::from_utf16(&units)
+            .map_err(|_| format!("invalid modified UTF-8: {}", s.to_str_lossy()))?;
+        if self.raw_names && s != text.as_str() {
+            return Ok(Symbol::intern_unique(&text));
+        }
+        Ok(Symbol::intern(&text))
+    }
+
+    fn units(&self, cp: &ConstantPool<'_>, index: u16) -> std::result::Result<Vec<u16>, String> {
+        let s = cp.utf8(index).map_err(fmt_err)?;
+        if self.ecj {
+            return s
+                .to_utf16()
+                .ok_or_else(|| "invalid string constant".to_string());
+        }
+        let base = cp.utf8_offset(index).unwrap_or(0);
+        match s.decode_utf16_with(self.validation) {
+            Ok(units) => Ok(units),
+            Err(relative) => {
+                if self.warn {
+                    self.warnings.borrow_mut().push(base + relative);
+                    Ok(s.decode_utf16_with(Validation::None).unwrap())
+                } else {
+                    Err(utf8_failure(base + relative))
+                }
+            }
+        }
+    }
+}
+
 #[inline]
 fn sym(s: JavaStr<'_>) -> std::result::Result<Symbol, String> {
     let bytes = s.as_bytes();
@@ -320,12 +466,14 @@ fn truncated_detail(len: usize) -> BadClassDetail {
 
 struct SymbolCache {
     slots: Vec<Option<Symbol>>,
+    utf8: Utf8,
 }
 
 impl SymbolCache {
-    fn new(len: usize) -> Self {
+    fn new(len: usize, utf8: Utf8) -> Self {
         Self {
             slots: vec![None; len],
+            utf8,
         }
     }
 
@@ -348,7 +496,7 @@ impl SymbolCache {
         cp: &ConstantPool<'_>,
         index: u16,
     ) -> std::result::Result<Symbol, String> {
-        let symbol = sym(cp.utf8(index).map_err(fmt_err)?)?;
+        let symbol = self.utf8.symbol(cp, index)?;
         self.store(index, symbol);
         Ok(symbol)
     }
@@ -427,6 +575,7 @@ struct Reader<'m> {
     enclosing_method: Option<EnclosingMethodInfo>,
     enclosing_class: Option<ClassId>,
     symbols: SymbolCache,
+    utf8: Utf8,
 }
 
 impl<'m> Reader<'m> {
@@ -801,16 +950,17 @@ fn scan_annotations(
     cp: &ConstantPool<'_>,
     annotations: &Annotations<'_>,
     out: &mut AnnotationFlags,
+    utf8: &Utf8,
 ) -> std::result::Result<(), String> {
     for a in annotations.iter() {
         let a = a.map_err(fmt_err)?;
-        let ty = cp.utf8(a.type_index).map_err(fmt_err)?;
+        let ty = utf8.check(cp, a.type_index)?;
         match ty.as_bytes() {
             DEPRECATED => {
                 out.0 |= Flags::DEPRECATED;
                 for pair in a.elements.iter() {
                     let pair = pair.map_err(fmt_err)?;
-                    let name = cp.utf8(pair.name_index).map_err(fmt_err)?;
+                    let name = utf8.check(cp, pair.name_index)?;
                     if name.as_bytes() == b"forRemoval"
                         && let ElementValue::Const { tag: b'Z', index } = pair.value
                         && let Ok(Constant::Integer(v)) = cp.get(index)
@@ -824,7 +974,7 @@ fn scan_annotations(
                 let mut reflective = false;
                 for pair in a.elements.iter() {
                     let pair = pair.map_err(fmt_err)?;
-                    let name = cp.utf8(pair.name_index).map_err(fmt_err)?;
+                    let name = utf8.check(cp, pair.name_index)?;
                     if name.as_bytes() == b"reflective"
                         && let ElementValue::Const { tag: b'Z', index } = pair.value
                         && let Ok(Constant::Integer(v)) = cp.get(index)
@@ -855,19 +1005,17 @@ fn scan_meta(
 ) -> std::result::Result<(), String> {
     let enum_name = |v: &ElementValue<'_>| -> Option<Symbol> {
         match v {
-            ElementValue::Enum { const_name, .. } => {
-                cp.utf8(*const_name).ok().and_then(|n| sym(n).ok())
-            }
+            ElementValue::Enum { const_name, .. } => reader.utf8.symbol(cp, *const_name).ok(),
             _ => None,
         }
     };
     for a in annotations.iter() {
         let a = a.map_err(fmt_err)?;
-        let ty = cp.utf8(a.type_index).map_err(fmt_err)?;
+        let ty = reader.utf8.check(cp, a.type_index)?;
         let value = || -> std::result::Result<Option<ElementValue<'_>>, String> {
             for pair in a.elements.iter() {
                 let pair = pair.map_err(fmt_err)?;
-                if cp.utf8(pair.name_index).map_err(fmt_err)?.as_bytes() == b"value" {
+                if reader.utf8.check(cp, pair.name_index)?.as_bytes() == b"value" {
                     return Ok(Some(pair.value));
                 }
             }
@@ -897,7 +1045,7 @@ fn scan_meta(
             }
             b"Ljava/lang/annotation/Repeatable;" => {
                 if let Some(ElementValue::Class(index)) = value()? {
-                    let desc = text(cp.utf8(index).map_err(fmt_err)?)?;
+                    let desc = reader.utf8.text(cp, index)?;
                     if let Some(name) = desc.strip_prefix('L').and_then(|d| d.strip_suffix(';')) {
                         meta.repeatable = Some(reader.class_ref(name));
                     }
@@ -992,31 +1140,33 @@ fn member_flags(
     cp: &ConstantPool<'_>,
     attribute: &Attribute<'_>,
     flags: &mut AnnotationFlags,
+    utf8: &Utf8,
 ) -> std::result::Result<(), String> {
     match attribute {
         Attribute::Deprecated => flags.0 |= Flags::DEPRECATED,
         Attribute::RuntimeVisibleAnnotations(a) | Attribute::RuntimeInvisibleAnnotations(a) => {
-            scan_annotations(cp, a, flags)?
+            scan_annotations(cp, a, flags, utf8)?
         }
         _ => {}
     }
     Ok(())
 }
 
-fn constant(cp: &ConstantPool<'_>, index: u16) -> std::result::Result<ConstValue, String> {
+fn constant(
+    cp: &ConstantPool<'_>,
+    index: u16,
+    utf8: &Utf8,
+) -> std::result::Result<ConstValue, String> {
     Ok(match cp.get(index).map_err(fmt_err)? {
         Constant::Integer(v) => ConstValue::Int(v),
         Constant::Long(v) => ConstValue::Long(v),
         Constant::Float(v) => ConstValue::Float(v),
         Constant::Double(v) => ConstValue::Double(v),
         Constant::String { string } => {
-            let s = cp.utf8(string).map_err(fmt_err)?;
-            match s.to_str() {
-                Some(t) => ConstValue::String(Arc::from(&*t)),
-                None => ConstValue::StringUtf16(Arc::from(
-                    s.to_utf16()
-                        .ok_or_else(|| "invalid string constant".to_string())?,
-                )),
+            let units = utf8.units(cp, string)?;
+            match String::from_utf16(&units) {
+                Ok(t) => ConstValue::String(Arc::from(t)),
+                Err(_) => ConstValue::StringUtf16(Arc::from(units)),
             }
         }
         other => return Err(format!("bad constant value {other:?}")),
@@ -1065,7 +1215,19 @@ pub(crate) fn read_class_noting(
 ) -> Result<(ClassInfo, Option<ClassfileNotes>)> {
     let name = model.class_name(class);
     let mut detail = None;
-    read_class_inner(model, class, bytes, lint, strict, &mut detail).map_err(|m| {
+    let warnings = Rc::new(RefCell::new(Vec::new()));
+    let result = read_class_inner(model, class, bytes, lint, strict, &mut detail, &warnings);
+    for &at in warnings.borrow().iter() {
+        model.note_utf8_warning(class, at);
+    }
+    result.map_err(|m| {
+        if let Some(at) = utf8_failure_offset(&m) {
+            detail = Some(BadClassDetail {
+                text: m.clone(),
+                raw: format!("(compiler.misc.bad.utf8.byte.sequence.at: {at})"),
+                where_clause: String::new(),
+            });
+        }
         let mut error = Error::bad_class(name.as_str(), m);
         error.detail = detail.map(Box::new);
         error
@@ -1079,6 +1241,7 @@ fn read_class_inner(
     lint: Option<bool>,
     strict: bool,
     detail: &mut Option<BadClassDetail>,
+    warnings: &Rc<RefCell<Vec<usize>>>,
 ) -> std::result::Result<(ClassInfo, Option<ClassfileNotes>), String> {
     let name = model.class_name(class);
     let collect_annotations = model.collect_member_annotations();
@@ -1093,20 +1256,42 @@ fn read_class_inner(
         }
     };
     let cp = &cf.constant_pool;
+    let utf8 = Utf8::new(
+        ecj,
+        cf.major_version,
+        model.warn_on_illegal_utf8(),
+        model.raw_utf8_names(),
+        warnings.clone(),
+    );
     let mut collector =
         lint.map(|full| Collector::new(cf.major_version, cf.minor_version, cf.access_flags, full));
-    let this_name = cf.name().map_err(fmt_err)?;
-    if this_name != name.as_str() {
-        let wrong = this_name.to_str_lossy().replace('/', ".");
+    let wrong_name = if ecj {
+        let this_name = cf.name().map_err(fmt_err)?;
+        (this_name != name.as_str()).then(|| this_name.to_str_lossy().into_owned())
+    } else {
+        let index = match cp.get(cf.this_class).map_err(fmt_err)? {
+            Constant::Class { name } => name,
+            _ => {
+                return Err(fmt_err(merapi_classfile::Error::new(
+                    merapi_classfile::ErrorKind::WrongConstantType {
+                        index: cf.this_class,
+                        expected: "Class",
+                    },
+                    0,
+                )));
+            }
+        };
+        let this_name = utf8.text(cp, index)?;
+        (this_name != name.as_str()).then(|| this_name.into_owned())
+    };
+    if let Some(this_name) = wrong_name {
+        let wrong = this_name.replace('/', ".");
         *detail = Some(BadClassDetail {
             text: format!("class file contains wrong class: {wrong}"),
             raw: format!("(compiler.misc.class.file.wrong.class: {wrong})"),
             where_clause: String::new(),
         });
-        return Err(format!(
-            "class file contains wrong class: {}",
-            this_name.to_str_lossy()
-        ));
+        return Err(format!("class file contains wrong class: {this_name}"));
     }
     if strict && let Some(c) = collector.as_mut() {
         c.reject_param_annotations(name.as_str());
@@ -1146,7 +1331,7 @@ fn read_class_inner(
     let module = model.class_module(class);
     let mut flags = Flags::from_access(cf.access_flags);
     let mut extra = AnnotationFlags::default();
-    let mut signature = None;
+    let mut signature: Option<u16> = None;
     let mut nesting = Nesting::TopLevel;
     let mut simple_name = None;
     let mut member_classes = Vec::new();
@@ -1167,7 +1352,8 @@ fn read_class_inner(
         method_vars: None,
         enclosing_method: None,
         enclosing_class: None,
-        symbols: SymbolCache::new(cp.len()),
+        symbols: SymbolCache::new(cp.len(), utf8.clone()),
+        utf8: utf8.clone(),
     };
     let mut annotation_meta = AnnotationMeta::default();
     let mut class_annotation_types: Vec<Symbol> = Vec::new();
@@ -1182,6 +1368,9 @@ fn read_class_inner(
     let mut method_defaults: Vec<Option<Box<[Symbol]>>> = Vec::new();
     let mut class_identity = 0u64;
     for raw in cf.attributes.iter() {
+        if !ecj {
+            utf8.check(cp, raw.name_index)?;
+        }
         let attribute = match raw.decode(cp) {
             Ok(a) => a,
             Err(e) => {
@@ -1200,14 +1389,14 @@ fn read_class_inner(
         if collector.is_some() {
             rejected(&mut collector, detail)?;
         }
-        member_flags(cp, &attribute, &mut extra)?;
+        member_flags(cp, &attribute, &mut extra, &utf8)?;
         if let Attribute::RuntimeVisibleAnnotations(a) = &attribute
             && cf.access_flags & 0x2000 != 0
         {
             scan_meta(cp, a, &reader, &mut annotation_meta)?;
         }
         match attribute {
-            Attribute::Signature(index) => signature = Some(cp.utf8(index).map_err(fmt_err)?),
+            Attribute::Signature(index) => signature = Some(index),
             Attribute::SourceFile(index) => source_file = Some(reader.symbol(cp, index)?),
             Attribute::InnerClasses(table) => {
                 for entry in table.iter() {
@@ -1391,8 +1580,8 @@ fn read_class_inner(
     let mut type_params = Vec::new();
     let generic_signature = signature.is_some();
     let (superclass, interfaces) = match signature {
-        Some(sig) => {
-            let sig = text(sig)?;
+        Some(sig_index) => {
+            let sig = reader.utf8.text(cp, sig_index)?;
             let parsed = ClassSignature::parse(&sig).map_err(fmt_err)?;
             let (start, end) =
                 reader.declare_type_params(&parsed.type_parameters, TypeVarOwner::Class(class));
@@ -1434,12 +1623,15 @@ fn read_class_inner(
         let fdesc = reader.symbol(cp, f.descriptor_index)?;
         let mut fflags = Flags::from_access(f.access_flags);
         let mut extra = AnnotationFlags::default();
-        let mut fsig = None;
+        let mut fsig: Option<u16> = None;
         let mut const_index = None;
         let mut field_annotation_types: Vec<Symbol> = Vec::new();
         let mut field_annos: Vec<crate::symbols::TypeAnnoEntry> = Vec::new();
         let mut field_summaries: Vec<crate::symbols::AnnoSummary> = Vec::new();
         for raw in f.attributes.iter() {
+            if !ecj {
+                utf8.check(cp, raw.name_index)?;
+            }
             let attribute = match raw.decode(cp) {
                 Ok(a) => a,
                 Err(e) => {
@@ -1458,9 +1650,9 @@ fn read_class_inner(
             if collector.is_some() {
                 rejected(&mut collector, detail)?;
             }
-            member_flags(cp, &attribute, &mut extra)?;
+            member_flags(cp, &attribute, &mut extra, &utf8)?;
             match attribute {
-                Attribute::Signature(index) => fsig = Some(cp.utf8(index).map_err(fmt_err)?),
+                Attribute::Signature(index) => fsig = Some(index),
                 Attribute::ConstantValue(index) => const_index = Some(index),
                 Attribute::RuntimeVisibleAnnotations(a)
                 | Attribute::RuntimeInvisibleAnnotations(a)
@@ -1490,8 +1682,8 @@ fn read_class_inner(
         }
         fflags |= extra.0;
         let ty = match fsig {
-            Some(s) => {
-                let s = text(s)?;
+            Some(sig_index) => {
+                let s = reader.utf8.text(cp, sig_index)?;
                 reader.reference(&ReferenceTypeSignature::parse_field(&s).map_err(fmt_err)?)
             }
             None => reader.descriptor_field(fdesc.as_str())?,
@@ -1500,7 +1692,7 @@ fn read_class_inner(
         if let Some(index) = const_index
             && (!ecj || fflags.contains(Flags::FINAL))
         {
-            let value = constant(cp, index)?;
+            let value = constant(cp, index, &utf8)?;
             if ecj {
                 let erased = if fsig.is_some() {
                     reader.descriptor_field(fdesc.as_str())?
@@ -1647,7 +1839,7 @@ fn read_class_inner(
         let mdesc = reader.symbol(cp, m.descriptor_index)?;
         let mut mflags = Flags::from_access(m.access_flags);
         let mut extra = AnnotationFlags::default();
-        let mut msig = None;
+        let mut msig: Option<u16> = None;
         let mut exceptions = Vec::new();
         let mut parameters = Vec::new();
         let mut has_method_parameters = false;
@@ -1664,6 +1856,9 @@ fn read_class_inner(
             c.begin_method(mname, mdesc, m.access_flags);
         }
         for raw in m.attributes.iter() {
+            if !ecj {
+                utf8.check(cp, raw.name_index)?;
+            }
             let attribute = match raw.decode(cp) {
                 Ok(a) => a,
                 Err(e) => {
@@ -1682,9 +1877,9 @@ fn read_class_inner(
             if collector.is_some() {
                 rejected(&mut collector, detail)?;
             }
-            member_flags(cp, &attribute, &mut extra)?;
+            member_flags(cp, &attribute, &mut extra, &utf8)?;
             match attribute {
-                Attribute::Signature(i) => msig = Some(cp.utf8(i).map_err(fmt_err)?),
+                Attribute::Signature(i) => msig = Some(i),
                 Attribute::Exceptions(table) => {
                     for i in table.iter() {
                         exceptions.push(Type::class(reader.class_ref_index(cp, i)?));
@@ -1794,8 +1989,8 @@ fn read_class_inner(
         let mut mtype_params = Vec::new();
         let mut signature_throws = false;
         let (params, ret, throws) = match msig {
-            Some(s) => {
-                let s = text(s)?;
+            Some(sig_index) => {
+                let s = reader.utf8.text(cp, sig_index)?;
                 let parsed = MethodSignature::parse(&s).map_err(fmt_err)?;
                 let (start, end) = reader.declare_type_params(&parsed.type_parameters, owner);
                 reader.method_vars = Some((start, end));
@@ -1956,15 +2151,15 @@ fn read_class_inner(
             let c = c.map_err(fmt_err)?;
             let cname = reader.symbol(cp, c.name)?;
             let cdesc = reader.symbol(cp, c.descriptor)?;
-            let mut csig = None;
+            let mut csig: Option<u16> = None;
             for raw in c.attributes.iter() {
                 if let Attribute::Signature(i) = raw.decode(cp).map_err(fmt_err)? {
-                    csig = Some(cp.utf8(i).map_err(fmt_err)?);
+                    csig = Some(i);
                 }
             }
             let ty = match csig {
-                Some(s) => {
-                    let s = text(s)?;
+                Some(sig_index) => {
+                    let s = reader.utf8.text(cp, sig_index)?;
                     reader.reference(&ReferenceTypeSignature::parse_field(&s).map_err(fmt_err)?)
                 }
                 None => reader.descriptor_field(cdesc.as_str())?,
@@ -2038,7 +2233,14 @@ fn opt_sym(
 fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
     let cf = ClassFile::parse(bytes).map_err(fmt_err)?;
     let cp = &cf.constant_pool;
-    let mut symbols = SymbolCache::new(cp.len());
+    let utf8 = Utf8::new(
+        true,
+        cf.major_version,
+        false,
+        false,
+        Rc::new(RefCell::new(Vec::new())),
+    );
+    let mut symbols = SymbolCache::new(cp.len(), utf8.clone());
     let mut module = None;
     let mut packages = Vec::new();
     let mut main_class = None;
@@ -2059,7 +2261,9 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
                 }
             }
             Attribute::ModuleMainClass(i) => main_class = Some(symbols.class_symbol(cp, i)?),
-            Attribute::RuntimeVisibleAnnotations(all) => scan_annotations(cp, &all, &mut marks)?,
+            Attribute::RuntimeVisibleAnnotations(all) => {
+                scan_annotations(cp, &all, &mut marks, &utf8)?;
+            }
             _ => {}
         }
     }

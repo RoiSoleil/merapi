@@ -271,6 +271,22 @@ impl Interner {
         symbol
     }
 
+    #[cold]
+    #[inline(never)]
+    fn intern_unique(&self, text: &str) -> Symbol {
+        let index = self.next.fetch_add(1, Ordering::Relaxed) as usize;
+        if index >= MAX_SYMBOLS {
+            panic!("symbol table overflow");
+        }
+        let text: &'static str = Box::leak(text.to_owned().into_boxed_str());
+        let symbol = Symbol(NonZeroU32::new((index + 1) as u32).expect("symbol table overflow"));
+        let page = self.page(index >> PAGE_SHIFT);
+        let slot = unsafe { &(*page).slots[index & PAGE_MASK] };
+        slot.len.store(text.len(), Ordering::Relaxed);
+        slot.ptr.store(text.as_ptr() as *mut u8, Ordering::Release);
+        symbol
+    }
+
     #[inline]
     fn resolve(&self, symbol: Symbol) -> &'static str {
         let index = (symbol.0.get() - 1) as usize;
@@ -289,6 +305,11 @@ impl Symbol {
     #[inline]
     pub fn intern(text: &str) -> Symbol {
         INTERNER.intern(text)
+    }
+
+    #[inline]
+    pub fn intern_unique(text: &str) -> Symbol {
+        INTERNER.intern_unique(text)
     }
 
     #[inline]

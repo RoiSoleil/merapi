@@ -825,6 +825,18 @@ fn preview_classfiles(
         .collect()
 }
 
+fn invalid_utf8_warnings(model: &Model) -> Vec<Diagnostic> {
+    model
+        .take_utf8_warnings()
+        .into_iter()
+        .map(|(path, at)| {
+            Diagnostic::warning(messages::INVALID_UTF8_IN_CLASSFILE)
+                .arg(merapi_diag::display_path(&path))
+                .arg(at.to_string())
+        })
+        .collect()
+}
+
 fn enter_diag_key(sources_db: &merapi_check::Sources, d: &Diagnostic) -> u64 {
     let (file_id, pos) = match &d.primary {
         Some(label) => (label.span.file, label.span.range.start()),
@@ -1200,6 +1212,7 @@ fn attempt(
     let mut host_warnings: Vec<(String, String)> = Vec::new();
     let mut implicit_rewritten: FxHashMap<PathBuf, FileId> = FxHashMap::default();
     let source_level = levels.source;
+    let warn_on_illegal_utf8 = options.ecj.is_none() && source_level <= 21;
     let mut lang = merapi_check::features::Lang::new(
         source_level,
         jdk,
@@ -1827,6 +1840,8 @@ fn attempt(
             }),
             unnamed_reads_module_path: options.ecj.is_some() && source_level >= 9,
             ecj_class_reader: options.ecj.is_some(),
+            warn_on_illegal_utf8,
+            raw_utf8_names: jdk < 25,
             search_path,
         }) {
             Ok(m) => m,
@@ -2310,6 +2325,7 @@ fn attempt(
             reporter.emit(&merapi_check::import_deprecations(&model, &sources_db));
         }
         reporter.emit(&preview_classfiles(&model, options, &reporter));
+        reporter.emit(&invalid_utf8_warnings(&model));
         reporter.emit(&merge_enter_newer(&sources_db, &header_diags, enter_newer));
         reporter.times.mark("complete");
         if enter_only {
@@ -3648,6 +3664,7 @@ fn attempt(
             .collect();
         reporter.emit(&late_newer);
         reporter.emit(&preview_classfiles(&model, options, &reporter));
+        reporter.emit(&invalid_utf8_warnings(&model));
         if classfile_notes {
             let late: Vec<Diagnostic> = early_classfile
                 .into_iter()

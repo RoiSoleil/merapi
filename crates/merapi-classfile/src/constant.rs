@@ -257,6 +257,26 @@ impl<'a> ConstantPool<'a> {
         Error::new(ErrorKind::WrongConstantType { index, expected }, 0)
     }
 
+    pub fn utf8_offset(&self, index: u16) -> Option<usize> {
+        let at = self.offset(index).ok()?;
+        (self.data.get(at) == Some(&tag::UTF8)).then_some(at + 3)
+    }
+
+    pub fn invalid_utf8_offset(&self) -> Option<usize> {
+        for i in 1..self.offsets.len() {
+            let at = self.offsets[i] as usize;
+            if at == 0 || self.data[at] != tag::UTF8 {
+                continue;
+            }
+            let len = be16(self.data, at + 1) as usize;
+            let bytes = &self.data[at + 3..at + 3 + len];
+            if let Some(relative) = JavaStr::from_bytes(bytes).invalid_utf8_offset() {
+                return Some(at + 3 + relative);
+            }
+        }
+        None
+    }
+
     pub fn utf8(&self, index: u16) -> Result<JavaStr<'a>> {
         match self.get(index)? {
             Constant::Utf8(s) => Ok(s),

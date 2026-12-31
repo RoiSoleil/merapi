@@ -98,6 +98,8 @@ pub struct ModelOptions {
     pub type_annotations: bool,
     pub unnamed_reads_module_path: bool,
     pub ecj_class_reader: bool,
+    pub warn_on_illegal_utf8: bool,
+    pub raw_utf8_names: bool,
     pub search_path: Vec<SearchEntry>,
 }
 
@@ -354,10 +356,13 @@ pub struct Model {
     type_annotations: bool,
     unnamed_reads_module_path: bool,
     ecj_class_reader: bool,
+    warn_on_illegal_utf8: bool,
+    raw_utf8_names: bool,
     pub(crate) classfile_notes: parking_lot::Mutex<Vec<crate::classfile_lint::Record>>,
     pub(crate) cited_classes: parking_lot::Mutex<crate::classfile_lint::CitedClasses>,
     pub(crate) cited_enums: parking_lot::Mutex<Vec<crate::classfile_lint::CitedEnums>>,
     preview_classfiles: parking_lot::Mutex<Vec<(ClassId, PathBuf, u16)>>,
+    utf8_warnings: parking_lot::Mutex<Vec<(PathBuf, usize)>>,
     recovered_modules: parking_lot::Mutex<FxHashSet<ModuleId>>,
 }
 
@@ -741,10 +746,13 @@ impl Model {
             type_annotations: options.type_annotations,
             unnamed_reads_module_path: options.unnamed_reads_module_path,
             ecj_class_reader: options.ecj_class_reader,
+            warn_on_illegal_utf8: options.warn_on_illegal_utf8,
+            raw_utf8_names: options.raw_utf8_names,
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
             cited_classes: Default::default(),
             cited_enums: Default::default(),
             preview_classfiles: parking_lot::Mutex::new(Vec::new()),
+            utf8_warnings: parking_lot::Mutex::new(Vec::new()),
             recovered_modules: parking_lot::Mutex::new(FxHashSet::default()),
         })
     }
@@ -1026,6 +1034,36 @@ impl Model {
 
     pub(crate) fn ecj_class_reader(&self) -> bool {
         self.ecj_class_reader
+    }
+
+    pub(crate) fn warn_on_illegal_utf8(&self) -> bool {
+        self.warn_on_illegal_utf8
+    }
+
+    pub(crate) fn raw_utf8_names(&self) -> bool {
+        self.raw_utf8_names
+    }
+
+    pub(crate) fn note_utf8_warning(&self, class: ClassId, at: usize) {
+        let name = self.class_name(class);
+        let path = self.class_file_path(class).unwrap_or_else(|| {
+            PathBuf::from(format!(
+                "{}.class",
+                name.as_str().rsplit('/').next().unwrap_or(name.as_str())
+            ))
+        });
+        self.note_utf8_path_warning(path, at);
+    }
+
+    pub(crate) fn note_utf8_path_warning(&self, path: PathBuf, at: usize) {
+        let mut warnings = self.utf8_warnings.lock();
+        if !warnings.iter().any(|(p, a)| *p == path && *a == at) {
+            warnings.push((path, at));
+        }
+    }
+
+    pub fn take_utf8_warnings(&self) -> Vec<(PathBuf, usize)> {
+        std::mem::take(&mut *self.utf8_warnings.lock())
     }
 
     pub(crate) fn collect_type_annotations(&self) -> bool {

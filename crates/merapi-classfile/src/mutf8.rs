@@ -4,6 +4,13 @@ use std::fmt;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct JavaStr<'a>(&'a [u8]);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Validation {
+    None,
+    PreJdk14,
+    Strict,
+}
+
 impl<'a> JavaStr<'a> {
     #[inline]
     pub fn from_bytes(bytes: &'a [u8]) -> JavaStr<'a> {
@@ -25,46 +32,138 @@ impl<'a> JavaStr<'a> {
         self.0.is_empty()
     }
 
-    pub fn to_utf16(&self) -> Option<Vec<u16>> {
+    fn decode_utf16_strict(&self) -> Result<Vec<u16>, usize> {
         let b = self.0;
         let mut out = Vec::with_capacity(b.len());
         let mut i = 0;
         while i < b.len() {
+            let start = i;
             let c = b[i];
             if c == 0 {
-                return None;
+                return Err(start);
             } else if c & 0x80 == 0 {
                 out.push(c as u16);
                 i += 1;
             } else if c & 0xE0 == 0xC0 {
-                let c2 = *b.get(i + 1)?;
+                let c2 = *b.get(i + 1).ok_or(start)?;
                 if c2 & 0xC0 != 0x80 {
-                    return None;
+                    return Err(start);
                 }
                 let u = (((c & 0x1F) as u16) << 6) | (c2 & 0x3F) as u16;
                 if u != 0 && u < 0x80 {
-                    return None;
+                    return Err(start);
                 }
                 out.push(u);
                 i += 2;
             } else if c & 0xF0 == 0xE0 {
-                let c2 = *b.get(i + 1)?;
-                let c3 = *b.get(i + 2)?;
+                let c2 = *b.get(i + 1).ok_or(start)?;
+                let c3 = *b.get(i + 2).ok_or(start)?;
                 if c2 & 0xC0 != 0x80 || c3 & 0xC0 != 0x80 {
-                    return None;
+                    return Err(start);
                 }
                 let u =
                     (((c & 0x0F) as u16) << 12) | (((c2 & 0x3F) as u16) << 6) | (c3 & 0x3F) as u16;
                 if u < 0x800 {
-                    return None;
+                    return Err(start);
                 }
                 out.push(u);
                 i += 3;
             } else {
-                return None;
+                return Err(start);
             }
         }
-        Some(out)
+        Ok(out)
+    }
+
+    fn decode_utf16_prejdk14(&self) -> Result<Vec<u16>, usize> {
+        let b = self.0;
+        let mut out = Vec::with_capacity(b.len());
+        let mut i = 0;
+        while i < b.len() {
+            let start = i;
+            let c = b[i];
+            if c == 0 {
+                out.push(0);
+                i += 1;
+            } else if c & 0x80 == 0 {
+                out.push(c as u16);
+                i += 1;
+            } else if c & 0xE0 == 0xC0 {
+                let c2 = *b.get(i + 1).ok_or(start)?;
+                if c2 & 0xC0 != 0x80 {
+                    return Err(start);
+                }
+                out.push((((c & 0x1F) as u16) << 6) | (c2 & 0x3F) as u16);
+                i += 2;
+            } else if c & 0xF0 == 0xE0 {
+                let c2 = *b.get(i + 1).ok_or(start)?;
+                let c3 = *b.get(i + 2).ok_or(start)?;
+                if c2 & 0xC0 != 0x80 || c3 & 0xC0 != 0x80 {
+                    return Err(start);
+                }
+                out.push(
+                    (((c & 0x0F) as u16) << 12) | (((c2 & 0x3F) as u16) << 6) | (c3 & 0x3F) as u16,
+                );
+                i += 3;
+            } else {
+                return Err(start);
+            }
+        }
+        Ok(out)
+    }
+
+    fn decode_utf16_none(&self) -> Vec<u16> {
+        let b = self.0;
+        let mut out = Vec::with_capacity(b.len());
+        let mut i = 0;
+        while i < b.len() {
+            let mut value = b[i] as i8 as i32;
+            i += 1;
+            if value < 0 {
+                if value & 0xE0 == 0xC0 {
+                    let value2 = if i < b.len() {
+                        let v = b[i] as i8 as i32;
+                        i += 1;
+                        v
+                    } else {
+                        0
+                    };
+                    value = ((value & 0x1F) << 6) | (value2 & 0x3F);
+                } else if value & 0xF0 == 0xE0 {
+                    if i + 1 < b.len() {
+                        let value2 = b[i] as i8 as i32;
+                        let value3 = b[i + 1] as i8 as i32;
+                        i += 2;
+                        value = ((value & 0x0F) << 12) | ((value2 & 0x3F) << 6) | (value3 & 0x3F);
+                    } else {
+                        value = (value & 0x0F) << 12;
+                    }
+                } else {
+                    value &= 0xFF;
+                }
+            }
+            out.push(value as u16);
+        }
+        out
+    }
+
+    pub fn decode_utf16_with(&self, validation: Validation) -> Result<Vec<u16>, usize> {
+        match validation {
+            Validation::None => Ok(self.decode_utf16_none()),
+            Validation::PreJdk14 => self.decode_utf16_prejdk14(),
+            Validation::Strict => self.decode_utf16_strict(),
+        }
+    }
+
+    pub fn invalid_utf8_offset(&self) -> Option<usize> {
+        if self.fast_str().is_some() {
+            return None;
+        }
+        self.decode_utf16_strict().err()
+    }
+
+    pub fn to_utf16(&self) -> Option<Vec<u16>> {
+        self.decode_utf16_strict().ok()
     }
 
     fn fast_str(&self) -> Option<&'a str> {
@@ -198,6 +297,28 @@ mod tests {
         assert!(JavaStr::from_bytes(&enc) == s);
         assert!(JavaStr::from_bytes(s.as_bytes()) != s);
         assert!(JavaStr::from_bytes(b"java/lang/Object") == "java/lang/Object");
+    }
+
+    #[test]
+    fn validates_like_javac_convert() {
+        let lax = JavaStr::from_bytes(&[b'A', b'B', 0xC3, 0xE8]);
+        assert_eq!(
+            lax.decode_utf16_with(Validation::None).unwrap(),
+            vec![0x41, 0x42, 0xE8]
+        );
+        assert_eq!(lax.decode_utf16_with(Validation::Strict), Err(2));
+        assert_eq!(
+            JavaStr::from_bytes(&[0xC3])
+                .decode_utf16_with(Validation::None)
+                .unwrap(),
+            vec![0xC0]
+        );
+        let pre = JavaStr::from_bytes(&[0, 0xC1, 0x81]);
+        assert_eq!(
+            pre.decode_utf16_with(Validation::PreJdk14).unwrap(),
+            vec![0, 0x41]
+        );
+        assert!(pre.decode_utf16_with(Validation::Strict).is_err());
     }
 
     #[test]

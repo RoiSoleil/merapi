@@ -152,6 +152,14 @@ pub const PREVIEW_FEATURE_USE_CLASSFILE: MessageKey = MessageKey {
     raw: "compiler.warn.preview.feature.use.classfile: {0:file}, {1}",
 };
 
+pub const INVALID_UTF8_IN_CLASSFILE: MessageKey = MessageKey {
+    code: "M0026",
+    merapi: "{0}: classfile contains invalid UTF-8: bad UTF-8 byte sequence at {1}",
+    javac: "{0}: classfile contains invalid UTF-8: bad UTF-8 byte sequence at {1}",
+    ecj: "{0}: classfile contains invalid UTF-8: bad UTF-8 byte sequence at {1}",
+    raw: "compiler.warn.invalid.utf8.in.classfile: {0:file}, (compiler.misc.bad.utf8.byte.sequence.at: {1})",
+};
+
 pub const BAD_SOURCE_NO_MODULE: MessageKey = MessageKey {
     code: "M0020",
     merapi: "cannot access `{0}`: bad source file `{1}` does not contain a module declaration",
