@@ -328,6 +328,7 @@ pub struct FileData {
     pub package: Symbol,
     pub classes: Vec<usize>,
     pub(crate) deferred_classes: bool,
+    has_local_classes: bool,
     scope: OnceLock<FileScope>,
     implicit_class: OnceLock<bool>,
 }
@@ -2955,6 +2956,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         for (idx, next) in anon_local {
             anon_next.insert(idx + base, next);
         }
+        let has_local_classes = classes_local.iter().any(|c| c.kind == NestKind::Local);
         classes.append(&mut classes_local);
         pending.append(&mut pending_local);
         files.push(FileData {
@@ -2965,6 +2967,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             package: Symbol::intern(&package),
             classes: file_classes,
             deferred_classes: deferred,
+            has_local_classes,
             scope: OnceLock::new(),
             implicit_class: OnceLock::new(),
         });
@@ -11419,6 +11422,8 @@ impl TypeScope<'_> {
                 {
                     return found;
                 }
+                BLOCK | SWITCH_GROUP | SWITCH_RULE
+                    if !sources.files[self.file_index].has_local_classes => {}
                 BLOCK | SWITCH_GROUP | SWITCH_RULE => {
                     let before = prev.text_range();
                     let mut offset = anc.text_range().start();
