@@ -65,16 +65,38 @@ pub(crate) fn raw_file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
+const RAW_FRAGMENT_TAG: char = '\u{1f}';
+
+pub fn raw_fragment_ref(key: &str, text: impl Into<String>) -> String {
+    format!("{RAW_FRAGMENT_TAG}{key}{RAW_FRAGMENT_TAG}{}", text.into())
+}
+
+fn fragment_text(arg: &str) -> &str {
+    if let Some(rest) = arg.strip_prefix(RAW_FRAGMENT_TAG)
+        && let Some((_, text)) = rest.split_once(RAW_FRAGMENT_TAG)
+    {
+        return text;
+    }
+    arg
+}
+
+fn fragment_key(arg: &str) -> Option<&str> {
+    let rest = arg.strip_prefix(RAW_FRAGMENT_TAG)?;
+    let (key, _) = rest.split_once(RAW_FRAGMENT_TAG)?;
+    Some(key)
+}
+
 fn raw_argument(out: &mut String, arg: &str, conversion: &str) {
+    let value = fragment_text(arg);
     match conversion {
-        "kind" => out.push_str(raw_kind_name(arg).unwrap_or(arg)),
-        "ks" => match split_kind(arg) {
+        "kind" => out.push_str(raw_kind_name(value).unwrap_or(value)),
+        "ks" => match split_kind(value) {
             Some((kind, rest)) => {
                 out.push_str(kind);
                 out.push_str(", ");
                 out.push_str(rest);
             }
-            None => out.push_str(arg),
+            None => out.push_str(value),
         },
         "frag" => match raw_fragment(arg, 0) {
             Some(fragment) => {
@@ -82,14 +104,14 @@ fn raw_argument(out: &mut String, arg: &str, conversion: &str) {
                 out.push_str(&fragment);
                 out.push(')');
             }
-            None => out.push_str(arg),
+            None => out.push_str(value),
         },
-        "args" if arg == "no arguments" => out.push_str("compiler.misc.no.args"),
-        _ if arg == "unnamed package" => out.push_str("compiler.misc.unnamed.package"),
-        "file" if arg.ends_with(".sig") => out.push_str(arg),
-        "file" => out.push_str(raw_file_name(arg)),
-        _ if arg == "<null>" => out.push_str("compiler.misc.type.null"),
-        "tok" => out.push_str(match arg {
+        "args" if value == "no arguments" => out.push_str("compiler.misc.no.args"),
+        _ if value == "unnamed package" => out.push_str("compiler.misc.unnamed.package"),
+        "file" if value.ends_with(".sig") => out.push_str(value),
+        "file" => out.push_str(raw_file_name(value)),
+        _ if value == "<null>" => out.push_str("compiler.misc.type.null"),
+        "tok" => out.push_str(match value {
             "<identifier>" => "token.identifier",
             "<character>" => "token.character",
             "<string>" => "token.string",
@@ -99,10 +121,10 @@ fn raw_argument(out: &mut String, arg: &str, conversion: &str) {
             "<double>" => "token.double",
             "<bad symbol>" => "token.bad-symbol",
             "<end of input>" => "token.end-of-input",
-            _ => arg,
+            _ => value,
         }),
-        "loc" => match split_kind(arg) {
-            Some((kind, rest)) if !arg.starts_with('(') => match rest.split_once(" of type ") {
+        "loc" => match split_kind(value) {
+            Some((kind, rest)) if !value.starts_with('(') => match rest.split_once(" of type ") {
                 Some((name, ty)) => {
                     let _ = write!(out, "(compiler.misc.location.1: {kind}, {name}, {ty})");
                 }
@@ -110,9 +132,9 @@ fn raw_argument(out: &mut String, arg: &str, conversion: &str) {
                     let _ = write!(out, "(compiler.misc.location: {kind}, {rest}, null)");
                 }
             },
-            _ => out.push_str(arg),
+            _ => out.push_str(value),
         },
-        _ => out.push_str(arg),
+        _ => out.push_str(value),
     }
 }
 
@@ -230,15 +252,23 @@ fn match_template<'a>(template: &str, text: &'a str, captures: &mut Vec<(usize, 
 }
 
 fn raw_fragment(text: &str, depth: usize) -> Option<String> {
+    raw_fragment_with(text, depth, fragment_key(text))
+}
+
+fn raw_fragment_with(text: &str, depth: usize, preferred: Option<&str>) -> Option<String> {
     if depth > 4 {
         return None;
     }
+    let text = fragment_text(text);
     let normalized = normalize_fragment(text);
     let unwrapped = normalized
         .strip_prefix('(')
         .and_then(|t| t.strip_suffix(')'));
     let mut captures = Vec::new();
     for (key, template, conversions) in crate::misc::FRAGMENTS {
+        if preferred.is_some() && preferred != Some(*key) {
+            continue;
+        }
         captures.clear();
         if !match_template(template, &normalized, &mut captures)
             && !unwrapped.is_some_and(|t| {
@@ -319,7 +349,7 @@ pub fn format_message(template: &str, args: &[String]) -> String {
         {
             Some((end, index)) => {
                 if let Some(arg) = args.get(index) {
-                    out.push_str(arg);
+                    out.push_str(fragment_text(arg));
                 }
                 rest = &after[end + 1..];
             }

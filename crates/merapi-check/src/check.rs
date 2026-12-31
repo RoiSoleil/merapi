@@ -879,15 +879,25 @@ impl<'a> ClassCx<'a> {
             where_types.extend(signature(other));
             where_types.push(mres.clone());
             where_types.push(ores.clone());
+            let raw_key = if !self.is_interface_class(other.owner) {
+                "compiler.misc.unchecked.override"
+            } else if !self.is_interface_class(m.owner) {
+                "compiler.misc.unchecked.implement"
+            } else {
+                "compiler.misc.unchecked.clash.with"
+            };
             let (frag, shown_mres, shown_ores, where_clause) =
                 self.types.with_distinct_type_vars(&where_types, || {
                     (
-                        format!(
-                            "{} in {} {verb} {} in {}",
-                            self.method_desc(m),
-                            self.owner_name(m.owner),
-                            self.method_desc(other),
-                            self.owner_name(other.owner)
+                        merapi_diag::raw_fragment_ref(
+                            raw_key,
+                            format!(
+                                "{} in {} {verb} {} in {}",
+                                self.method_desc(m),
+                                self.owner_name(m.owner),
+                                self.method_desc(other),
+                                self.owner_name(other.owner)
+                            ),
                         ),
                         self.types.display(&mres),
                         self.types.display(&ores),
@@ -1021,12 +1031,22 @@ impl<'a> ClassCx<'a> {
             } else {
                 "overrides"
             };
-            let frag = format!(
-                "{} in {} {verb} {} in {}",
-                desc(m),
-                self.owner_name(m.owner),
-                desc(other),
-                self.owner_name(other.owner)
+            let raw_key = if !self.is_interface_class(other.owner) {
+                "compiler.misc.varargs.override"
+            } else if !self.is_interface_class(m.owner) {
+                "compiler.misc.varargs.implement"
+            } else {
+                "compiler.misc.varargs.clash.with"
+            };
+            let frag = merapi_diag::raw_fragment_ref(
+                raw_key,
+                format!(
+                    "{} in {} {verb} {} in {}",
+                    desc(m),
+                    self.owner_name(m.owner),
+                    desc(other),
+                    self.owner_name(other.owner)
+                ),
             );
             let key = if mf.contains(Flags::VARARGS) {
                 crate::lint_messages::OVERRIDE_VARARGS_MISSING
