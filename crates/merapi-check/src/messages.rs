@@ -3462,7 +3462,7 @@ pub const SERVICE_IMPLEMENTATION_NOT_IN_MODULE: MessageKey = MessageKey {
     merapi: "the service implementation must be defined in the same module as the `provides` directive",
     javac: "service implementation must be defined in the same module as the provides directive",
     ecj: "Service implementation {0} is not defined in the module with the provides directive",
-    raw: "compiler.err.service.implementation.not.in.right.module",
+    raw: "compiler.err.service.implementation.not.in.right.module: {0}",
 };
 
 pub const PACKAGE_EMPTY_OR_NOT_FOUND: MessageKey = MessageKey {

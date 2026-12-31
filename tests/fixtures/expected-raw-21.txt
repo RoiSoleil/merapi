@@ -1635,6 +1635,7 @@ modules/requires-java-base
 modules/requires-java-base-release9
 modules/requires-java-base-transitive
 modules/requires-unobservable
+modules/service-implementation-not-in-right-module
 modules/services-not-used
 modules/services-provides
 modules/services-uses

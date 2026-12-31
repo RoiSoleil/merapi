@@ -1094,8 +1094,15 @@ fn unused_services(
     let model = cx.model;
     for &(service, implementation, at) in provided {
         if model.class_module(implementation) != module {
-            diagnostics
-                .push(Diagnostic::error(messages::SERVICE_IMPLEMENTATION_NOT_IN_MODULE).at(at));
+            diagnostics.push(
+                Diagnostic::error(messages::SERVICE_IMPLEMENTATION_NOT_IN_MODULE)
+                    .arg(
+                        model
+                            .module_name(model.class_module(implementation))
+                            .to_string(),
+                    )
+                    .at(at),
+            );
         }
         if model.class_module(service) != module || directives.uses.contains(&service) {
             continue;
