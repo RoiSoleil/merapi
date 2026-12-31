@@ -1310,10 +1310,19 @@ pub fn structure_diagnostics(
     whole_graph: bool,
     cut: &mut Vec<(ModuleId, ModuleId)>,
 ) -> Vec<Diagnostic> {
-    let (mut out, clashes) =
-        structure_diagnostics_parts(model, module, file, root, lang, whole_graph, cut);
-    out.extend(clashes);
+    let parts = structure_diagnostics_parts(model, module, file, root, lang, whole_graph, cut);
+    let mut out = parts.directives;
+    out.extend(parts.unobservable);
+    out.extend(parts.cycles);
+    out.extend(parts.clashes);
     out
+}
+
+pub struct StructureParts {
+    pub directives: Vec<Diagnostic>,
+    pub unobservable: Vec<Diagnostic>,
+    pub cycles: Vec<Diagnostic>,
+    pub clashes: Vec<Diagnostic>,
 }
 
 pub fn structure_diagnostics_parts(
@@ -1324,12 +1333,17 @@ pub fn structure_diagnostics_parts(
     lang: Lang,
     whole_graph: bool,
     cut: &mut Vec<(ModuleId, ModuleId)>,
-) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+) -> StructureParts {
     let ecj = lang.ecj;
     let mut out = Vec::new();
     let mut clashes = Vec::new();
     let Some(md) = root.module() else {
-        return (out, clashes);
+        return StructureParts {
+            directives: out,
+            unobservable: Vec::new(),
+            cycles: Vec::new(),
+            clashes,
+        };
     };
     let mut requires: Vec<Symbol> = Vec::new();
     let mut exports: Vec<(Symbol, Vec<Symbol>)> = Vec::new();
@@ -1423,19 +1437,19 @@ pub fn structure_diagnostics_parts(
             _ => {}
         }
     }
+    let mut unobservable_diagnostics = Vec::new();
     if let Some(keyword) = md
         .syntax()
         .children_with_tokens()
         .find(|e| e.kind() == MODULE_KW)
     {
         let at = Span::new(file, TextRange::empty(keyword.text_range().start()));
-        out.extend(unobservable.iter().map(|name| {
+        unobservable_diagnostics.extend(unobservable.iter().map(|name| {
             Diagnostic::error(messages::REQUIRED_MODULE_NOT_FOUND)
                 .arg(name.as_str())
                 .at(at)
         }));
     }
-    out.append(&mut cycles);
     if ecj {
         let sets = model.visible_package_clash_sets(module);
         if !sets.is_empty() {
@@ -1493,11 +1507,18 @@ pub fn structure_diagnostics_parts(
     }
     let resolved = out
         .iter()
+        .chain(&unobservable_diagnostics)
+        .chain(&cycles)
         .all(|d| d.severity == merapi_diag::Severity::Warning);
     if whole_graph && !ecj && !resolved {
         out.retain(|d| d.key != messages::TARGET_MODULE_NOT_FOUND);
     }
-    (out, clashes)
+    StructureParts {
+        directives: out,
+        unobservable: unobservable_diagnostics,
+        cycles,
+        clashes,
+    }
 }
 
 fn class_type_segments(ct: &ast::ClassType, out: &mut Vec<merapi_syntax::SyntaxToken>) {

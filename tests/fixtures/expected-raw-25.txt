@@ -1649,6 +1649,12 @@ modules/bad-jar-on-module-path
 modules/bad-module-info-on-path
 modules/class-after-module
 modules/conflicting-directives
+modules/cyclic-requires-order
+modules/cyclic-requires-order-duplicate
+modules/cyclic-requires-order-duplicate-missing
+modules/cyclic-requires-order-exports-opens
+modules/cyclic-requires-order-extra-root
+modules/cyclic-requires-order-missing
 modules/descriptor-owner-visible-unnamed
 modules/directive-errors
 modules/duplicate-module-on-path
