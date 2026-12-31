@@ -1027,7 +1027,9 @@ impl Attr<'_, '_> {
                     &[shown, missing.join(",")],
                 );
             }
-            ok = false;
+            if self.syms().ecj {
+                ok = false;
+            }
         }
         if self.model().class_name(ty).as_str() == "java/lang/annotation/Target"
             && let Some((_, value, _)) = assigned.first()
@@ -1993,19 +1995,37 @@ impl Attr<'_, '_> {
                 }
                 is_decl = true;
             } else if !is_decl && !is_type {
-                let (at, args) = self.not_applicable_at(&a, pos, compound.ty);
-                if self.syms().ecj
-                    && matches!(kind, DeclKind::Method { void: true })
-                    && names.any(|t| t == "TYPE_USE")
-                {
-                    self.validation_error(
-                        crate::ecj_messages::ILLEGAL_TYPE_ANNOTATION_FOR_VOID_METHOD,
-                        at,
-                        &[],
-                    );
-                } else {
-                    self.validation_error(messages::ANNOTATION_TYPE_NOT_APPLICABLE, at, &args);
+                if self.syms().ecj {
+                    let (at, args) = self.not_applicable_at(&a, pos, compound.ty);
+                    if matches!(kind, DeclKind::Method { void: true })
+                        && names.any(|t| t == "TYPE_USE")
+                    {
+                        self.validation_error(
+                            crate::ecj_messages::ILLEGAL_TYPE_ANNOTATION_FOR_VOID_METHOD,
+                            at,
+                            &[],
+                        );
+                    } else {
+                        self.validation_error(messages::ANNOTATION_TYPE_NOT_APPLICABLE, at, &args);
+                    }
+                    continue;
                 }
+                if !type_use_applicable(kind, self.var_rules(), self.source_rules())
+                    && !names.any(|t| decl_applicable(t, place))
+                {
+                    occurrences.push(Occurrence {
+                        compound,
+                        pos,
+                        node: a.syntax().clone(),
+                        is_type: false,
+                        is_decl: false,
+                        on_result,
+                        applicable: false,
+                    });
+                    continue;
+                }
+                let (at, args) = self.not_applicable_at(&a, pos, compound.ty);
+                self.validation_error(messages::ANNOTATION_TYPE_NOT_APPLICABLE, at, &args);
                 continue;
             }
             let functional =
@@ -2050,6 +2070,14 @@ impl Attr<'_, '_> {
             });
         }
         if let [o] = occurrences.as_slice() {
+            if !o.is_decl && !o.is_type {
+                self.validation_error(
+                    messages::ANNOTATION_TYPE_NOT_APPLICABLE,
+                    self.span_at(o.pos, &o.node),
+                    &[],
+                );
+                return out;
+            }
             if o.is_decl {
                 out.decl.push(o.compound.clone());
             }
@@ -2072,6 +2100,14 @@ impl Attr<'_, '_> {
                 .collect();
             if group.len() == 1 {
                 let o = group[0];
+                if !o.is_decl && !o.is_type {
+                    self.validation_error(
+                        messages::ANNOTATION_TYPE_NOT_APPLICABLE,
+                        self.span_at(o.pos, &o.node),
+                        &[],
+                    );
+                    continue;
+                }
                 if o.is_decl {
                     out.decl.push(o.compound.clone());
                 }
@@ -2083,7 +2119,36 @@ impl Attr<'_, '_> {
             if self.syms().ecj {
                 self.ecj_repeatable_with_container_warning(ty, &occurrences);
             }
-            if let Some(container) = self.repeated_container(&group, kind, element, None) {
+            let skipped = !self.syms().ecj && group.iter().all(|o| !o.is_decl && !o.is_type);
+            let container = self.repeated_container(&group, kind, element, None);
+            if skipped {
+                let meta = self
+                    .model()
+                    .complete(ty)
+                    .map(|i| i.annotation_meta.clone())
+                    .unwrap_or_default();
+                let targets: &[&Occurrence] = if container.is_some() {
+                    &group[1..]
+                } else if meta.repeatable.is_none() && !meta.repeatable_present {
+                    &group[..1]
+                } else if meta.repeatable == Some(ty) {
+                    &group[..]
+                } else {
+                    &[]
+                };
+                let spans: Vec<_> = targets.iter().map(|o| (o.pos, o.node.clone())).collect();
+                for (pos, node) in spans {
+                    self.validation_error(
+                        messages::ANNOTATION_TYPE_NOT_APPLICABLE,
+                        self.span_at(pos, &node),
+                        &[],
+                    );
+                }
+            }
+            if let Some(container) = container {
+                if skipped {
+                    continue;
+                }
                 let first = group[0];
                 containers.push((container.ty, ty, first.pos, first.node.clone()));
                 let names = target_set(self.cx, container.ty);
@@ -2187,25 +2252,43 @@ impl Attr<'_, '_> {
             .complete(ty)
             .map(|i| i.annotation_meta.clone())
             .unwrap_or_default();
-        let Some(container) = meta.repeatable.filter(|&c| c != ty) else {
-            let items: &[&Occurrence] = if self.syms().ecj { group } else { &group[1..] };
-            for o in items {
-                let at = self.annotation_name_span(o.pos, &o.node);
-                if self.syms().ecj {
-                    self.validation_error(
-                        messages::DUPLICATE_ANNOTATION_MISSING_CONTAINER,
-                        at,
-                        std::slice::from_ref(&shown),
-                    );
-                } else {
-                    self.error(
-                        messages::DUPLICATE_ANNOTATION_MISSING_CONTAINER,
-                        at,
-                        std::slice::from_ref(&shown),
-                    );
-                }
+        if !self.syms().ecj && meta.repeatable_present && meta.repeatable.is_none() {
+            for o in group {
+                let at = self.span_at(o.pos, &o.node);
+                self.error(
+                    messages::INVALID_REPEATABLE_ANNOTATION,
+                    at,
+                    std::slice::from_ref(&shown),
+                );
             }
+            self.suppress_missing_defaults(group);
             return None;
+        }
+        let container = match meta.repeatable {
+            Some(container) if container == ty && !self.syms().ecj => {
+                return None;
+            }
+            Some(container) if container != ty => container,
+            _ => {
+                let items: &[&Occurrence] = if self.syms().ecj { group } else { &group[1..] };
+                for o in items {
+                    let at = self.annotation_name_span(o.pos, &o.node);
+                    if self.syms().ecj {
+                        self.validation_error(
+                            messages::DUPLICATE_ANNOTATION_MISSING_CONTAINER,
+                            at,
+                            std::slice::from_ref(&shown),
+                        );
+                    } else {
+                        self.error(
+                            messages::DUPLICATE_ANNOTATION_MISSING_CONTAINER,
+                            at,
+                            std::slice::from_ref(&shown),
+                        );
+                    }
+                }
+                return None;
+            }
         };
         let container_result = self.model().complete(container);
         if !self.syms().ecj
@@ -2226,6 +2309,9 @@ impl Attr<'_, '_> {
                     std::slice::from_ref(&container_shown),
                 );
             }
+            return None;
+        }
+        if container == ty {
             return None;
         }
         let value = container_result.ok().and_then(|info| {
@@ -2266,6 +2352,9 @@ impl Attr<'_, '_> {
             }
         }
         if !valid {
+            if !self.syms().ecj {
+                self.suppress_missing_defaults(group);
+            }
             return None;
         }
         let compound = Compound {
@@ -2349,6 +2438,24 @@ impl Attr<'_, '_> {
             );
         }
         Some(compound)
+    }
+
+    fn suppress_missing_defaults(&self, group: &[&Occurrence]) {
+        let positions: Vec<TextSize> = group.iter().map(|o| o.pos).collect();
+        VALIDATION.with(|v| {
+            v.borrow_mut().retain(|d| {
+                let key = d.key;
+                let missing = key == messages::ANNOTATION_MISSING_DEFAULT_VALUE
+                    || key == messages::ANNOTATION_MISSING_DEFAULT_VALUE_1;
+                if !missing {
+                    return true;
+                }
+                let at = d.primary.as_ref().map(|l| l.span);
+                !at.is_some_and(|span| {
+                    span.file == self.cx.file && positions.contains(&span.range.start())
+                })
+            });
+        });
     }
 }
 
@@ -4923,6 +5030,7 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
         }
     }
     let members = cx.members();
+    let mut cyclic_pending = Vec::new();
     for m in members {
         let ast::Member::MethodDecl(md) = m else {
             continue;
@@ -5078,32 +5186,34 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
                     .any(|c| cx.sources.class_index(*c).is_some_and(|i| i < cx.index))
             {
                 let shown = cx.types.display(&Type::class(cx.class));
-                attr.error(messages::CYCLIC_ANNOTATION_ELEMENT, name_at, &[shown]);
+                cyclic_pending.push((name_at, shown));
             }
         }
     }
     let meta = &cx.info.annotation_meta;
     if let Some(container) = meta.repeatable {
         let mods = d.modifiers();
-        let Some(repeatable) = mods.as_ref().and_then(|m| {
+        if let Some(repeatable) = mods.as_ref().and_then(|m| {
             m.annotations()
                 .find(|a| a.name().is_some_and(|n| n.text().ends_with("Repeatable")))
-        }) else {
-            return;
-        };
-        let value = repeatable
-            .args()
-            .filter(|_| attr.syms().ecj)
-            .and_then(|args| args.syntax().children().last())
-            .map(|v| match child_token_kind(&v, EQ) {
-                true => v.children().last().unwrap_or(v),
-                false => v,
-            });
-        let at = match value {
-            Some(v) => merapi_span::Span::new(file, crate::unused::trimmed_range(&v)),
-            None => node_span(file, start(repeatable.syntax()), repeatable.syntax()),
-        };
-        validate_repeatable(cx, attr, container, at);
+        }) {
+            let value = repeatable
+                .args()
+                .filter(|_| attr.syms().ecj)
+                .and_then(|args| args.syntax().children().last())
+                .map(|v| match child_token_kind(&v, EQ) {
+                    true => v.children().last().unwrap_or(v),
+                    false => v,
+                });
+            let at = match value {
+                Some(v) => merapi_span::Span::new(file, crate::unused::trimmed_range(&v)),
+                None => node_span(file, start(repeatable.syntax()), repeatable.syntax()),
+            };
+            validate_repeatable(cx, attr, container, at);
+        }
+    }
+    for (at, shown) in cyclic_pending {
+        attr.error(messages::CYCLIC_ANNOTATION_ELEMENT, at, &[shown]);
     }
 }
 

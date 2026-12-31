@@ -11176,6 +11176,7 @@ impl Sources {
                     );
                 }
                 "java/lang/annotation/Repeatable" => {
+                    meta.repeatable_present = true;
                     meta.repeatable = values("value").first().and_then(|v| {
                         let lit = ast::ClassLiteral::cast(v.clone())?;
                         let ty = lit

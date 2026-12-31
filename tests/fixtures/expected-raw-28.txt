@@ -6,6 +6,7 @@ basic/access-numbering-release8
 basic/accessible-receiver-sites
 basic/annotated-qualified-method-references
 basic/annotated-static-member-of-parameterized
+basic/annotation-var-lambda-repeatable
 basic/annotations
 basic/anon-chain-args-first
 basic/anon-ctor-return-line

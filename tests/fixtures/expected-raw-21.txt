@@ -6,6 +6,7 @@ basic/access-numbering-release8
 basic/accessible-receiver-sites
 basic/annotated-reference-qualifiers
 basic/annotated-static-member-of-parameterized
+basic/annotation-var-lambda-repeatable
 basic/annotations
 basic/anon-ctor-return-line
 basic/anon-in-inner-ctor-captures
@@ -1284,6 +1285,9 @@ errors/release-target8-modules
 errors/release10-api
 errors/release8-api
 errors/release8-bootclasspath-append-conflict
+errors/repeatable-invalid-container
+errors/repeatable-missing-container
+errors/repeatable-self-container
 errors/repeatable-value-return
 errors/repeated-interface
 errors/resource-variable-below-9

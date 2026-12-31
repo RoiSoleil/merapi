@@ -793,3 +793,16 @@ fn invalid_utf8_member_name_resolution_matches_javac() {
         }
     }
 }
+
+#[test]
+fn invalid_repeatable_container_on_void_return_like_javac() {
+    compare_since(
+        21,
+        r#"import java.lang.annotation.*;
+@Repeatable(Cont.class) @Target(ElementType.TYPE_USE) @interface Foo { int a(); }
+@interface Cont { Foo value(); }
+class Main { @Foo @Foo void m() {} }
+"#,
+        &["-proc:none"],
+    );
+}

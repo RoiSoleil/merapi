@@ -1044,6 +1044,7 @@ fn scan_meta(
                 meta.targets = Some(targets.into_boxed_slice());
             }
             b"Ljava/lang/annotation/Repeatable;" => {
+                meta.repeatable_present = true;
                 if let Some(ElementValue::Class(index)) = value()? {
                     let desc = reader.utf8.text(cp, index)?;
                     if let Some(name) = desc.strip_prefix('L').and_then(|d| d.strip_suffix(';')) {

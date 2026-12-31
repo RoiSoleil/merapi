@@ -121,6 +121,7 @@ pub struct AnnotationMeta {
     pub retention: Option<Retention>,
     pub targets: Option<Box<[Symbol]>>,
     pub repeatable: Option<ClassId>,
+    pub repeatable_present: bool,
     pub inherited: bool,
     pub documented: bool,
 }
