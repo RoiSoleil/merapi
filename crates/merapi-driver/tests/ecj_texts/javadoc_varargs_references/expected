@@ -1,0 +1,43 @@
+true
+----------
+1. WARNING in Invalid.java (at line 2)
+	* @see Test#foo(int)
+	            ^^^
+Javadoc: The method foo(int, int...) in the type Test is not applicable for the arguments (int)
+----------
+2. WARNING in Invalid.java (at line 3)
+	* @see Test#foo(int, int, int)
+	            ^^^
+Javadoc: The method foo(int, int...) in the type Test is not applicable for the arguments (int, int, int)
+----------
+3. WARNING in Invalid.java (at line 4)
+	* @see Test#foo()
+	            ^^^
+Javadoc: The method foo(String...) in the type Test is not applicable for the arguments ()
+----------
+4. WARNING in Invalid.java (at line 5)
+	* @see Test#foo(String)
+	            ^^^
+Javadoc: The method foo(String...) in the type Test is not applicable for the arguments (String)
+----------
+5. WARNING in Invalid.java (at line 6)
+	* @see Test#foo(String, String)
+	            ^^^
+Javadoc: The method foo(String...) in the type Test is not applicable for the arguments (String, String)
+----------
+6. WARNING in Invalid.java (at line 7)
+	* @see Test#foo(Exception)
+	            ^^^
+Javadoc: The method foo(Exception, boolean...) in the type Test is not applicable for the arguments (Exception)
+----------
+7. WARNING in Invalid.java (at line 8)
+	* @see Test#foo(Exception, boolean)
+	            ^^^
+Javadoc: The method foo(Exception, boolean...) in the type Test is not applicable for the arguments (Exception, boolean)
+----------
+8. WARNING in Invalid.java (at line 9)
+	* @see Test#foo(Exception, boolean, boolean)
+	            ^^^
+Javadoc: The method foo(Exception, boolean...) in the type Test is not applicable for the arguments (Exception, boolean, boolean)
+----------
+8 problems (8 warnings)

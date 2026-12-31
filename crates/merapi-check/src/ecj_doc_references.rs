@@ -1277,6 +1277,53 @@ impl Attr<'_, '_> {
         if let Some(found) = methods.iter().position(applicable) {
             return found;
         }
+        let applicable_varargs = |m: &Method| {
+            if !m.varargs || arguments.len() + 1 < m.params.len() {
+                return false;
+            }
+            let fixed = m.params.len().saturating_sub(1);
+            if arguments.len() < fixed
+                || !std::iter::zip(&arguments[..fixed], &m.params[..fixed])
+                    .all(|(a, p)| self.doc_accepts(a, p))
+            {
+                return false;
+            }
+            let Some(last) = m.params.last() else {
+                return false;
+            };
+            if arguments.len() == m.params.len()
+                && self.doc_accepts(&arguments[arguments.len() - 1], last)
+            {
+                return true;
+            }
+            if let Type::Array(element) = last {
+                arguments[fixed..]
+                    .iter()
+                    .all(|a| self.doc_accepts(a, element))
+            } else {
+                false
+            }
+        };
+        let mut best_varargs = None;
+        for (i, m) in methods.iter().enumerate() {
+            if !applicable_varargs(m) {
+                continue;
+            }
+            best_varargs = match best_varargs {
+                None => Some(i),
+                Some(best) => {
+                    let more = self.doc_more_specific(m, &methods[best], arguments);
+                    let reverse = self.doc_more_specific(&methods[best], m, arguments);
+                    match more && !reverse {
+                        true => Some(i),
+                        false => Some(best),
+                    }
+                }
+            };
+        }
+        if let Some(found) = best_varargs {
+            return found;
+        }
         let mut best = 0;
         let mut best_matches = -1i32;
         for (i, m) in methods.iter().enumerate() {
@@ -1302,6 +1349,53 @@ impl Attr<'_, '_> {
             best = i;
         }
         best
+    }
+
+    fn doc_effective_param<'a>(&self, m: &'a Method, i: usize) -> Option<&'a Type> {
+        if m.varargs {
+            let last = m.declared.len().checked_sub(1)?;
+            if i >= last {
+                return match m.declared.get(last)? {
+                    Type::Array(element) => Some(element),
+                    other => Some(other),
+                };
+            }
+        }
+        m.declared.get(i)
+    }
+
+    fn doc_vararg_element<'a>(&self, m: &'a Method) -> Option<&'a Type> {
+        match m.declared.last()? {
+            Type::Array(element) => Some(element),
+            _ => None,
+        }
+    }
+
+    fn doc_more_specific(&self, a: &Method, b: &Method, arguments: &[Type]) -> bool {
+        for (i, _) in arguments.iter().enumerate() {
+            match (
+                self.doc_effective_param(a, i),
+                self.doc_effective_param(b, i),
+            ) {
+                (Some(s), Some(t)) if s != t => {
+                    if !self.types().is_subtype(s, t) {
+                        return false;
+                    }
+                }
+                (Some(_), None) => {}
+                (None, Some(_)) => return false,
+                _ => {}
+            }
+        }
+        if a.varargs
+            && b.varargs
+            && let (Some(ea), Some(eb)) = (self.doc_vararg_element(a), self.doc_vararg_element(b))
+            && ea != eb
+            && self.types().is_subtype(eb, ea)
+        {
+            return false;
+        }
+        true
     }
 
     fn doc_params_shown(&self, params: &[Type], varargs: bool) -> String {

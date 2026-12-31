@@ -1,0 +1,23 @@
+true
+----------
+1. WARNING in Test.java (at line 14)
+	* @see First#foo(String)
+	             ^^^
+Javadoc: The method foo(String...) in the type First is not applicable for the arguments (String)
+----------
+2. WARNING in Test.java (at line 15)
+	* @see Second#foo(String)
+	              ^^^
+Javadoc: The method foo(String...) in the type Second is not applicable for the arguments (String)
+----------
+3. WARNING in Test.java (at line 16)
+	* @see First#foo()
+	             ^^^
+Javadoc: The method foo(String...) in the type First is not applicable for the arguments ()
+----------
+4. WARNING in Test.java (at line 17)
+	* @see Second#foo()
+	              ^^^
+Javadoc: The method foo(String...) in the type Second is not applicable for the arguments ()
+----------
+4 problems (4 warnings)
