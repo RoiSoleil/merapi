@@ -85,9 +85,19 @@ final class CachingJavacFileManager extends JavacFileManager {
     private final Map<Path, Path> canonicalRoots = new HashMap<>();
     private final DirectoryNames directories = new DirectoryNames();
 
-    private CachingJavacFileManager(Context context, boolean register, Charset charset) {
+    private final SharedFSInfo shared;
+
+    private CachingJavacFileManager(Context context, boolean register, Charset charset,
+            SharedFSInfo shared) {
         super(context, register, charset);
         this.ownContext = context;
+        this.shared = shared;
+    }
+
+    void installFSInfo(Context context) {
+        if (context.get(FSInfo.class) == null) {
+            context.put(FSInfo.class, shared);
+        }
     }
 
     private static final ThreadLocal<ByteArrayOutputStream> INTERCEPTED = new ThreadLocal<>();
@@ -188,8 +198,8 @@ final class CachingJavacFileManager extends JavacFileManager {
             context.put(DiagnosticListener.class, listener);
         }
         context.put(Log.errKey, new PrintWriter(System.err, true));
-        SharedFSInfo.register(context);
-        return new CachingJavacFileManager(context, true, null);
+        SharedFSInfo shared = SharedFSInfo.register(context);
+        return new CachingJavacFileManager(context, true, null, shared);
     }
 
     static final class SharedFSInfo extends CacheFSInfo {
@@ -201,8 +211,10 @@ final class CachingJavacFileManager extends JavacFileManager {
 
         private record Shared(Object stamp, List<Path> paths) {}
 
-        static void register(Context context) {
-            context.put(FSInfo.class, new SharedFSInfo());
+        static SharedFSInfo register(Context context) {
+            SharedFSInfo info = new SharedFSInfo();
+            context.put(FSInfo.class, info);
+            return info;
         }
 
         @Override

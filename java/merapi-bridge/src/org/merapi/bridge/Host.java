@@ -1647,6 +1647,7 @@ public final class Host {
                 collector.context = basic.getContext();
                 collector.discovered = Arrays.asList(options).contains(OptionalLombok.OPTION);
                 if (standard instanceof CachingJavacFileManager cached) {
+                    cached.installFSInfo(basic.getContext());
                     cached.configure(basic.getContext(), ProcessorLoaders.mode(!capture));
                     collector.files = cached;
                 }
