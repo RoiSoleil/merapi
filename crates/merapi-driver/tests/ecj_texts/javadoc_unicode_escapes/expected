@@ -1,0 +1,18 @@
+true
+----------
+1. WARNING in A.java (at line 17)
+	int a = A.i0009;
+	          ^^^^^
+The field A.i0009 is deprecated
+----------
+2. WARNING in A.java (at line 18)
+	int b = A.i000a;
+	          ^^^^^
+The field A.i000a is deprecated
+----------
+3. WARNING in A.java (at line 20)
+	int d = A.i000c;
+	          ^^^^^
+The field A.i000c is deprecated
+----------
+3 problems (3 warnings)

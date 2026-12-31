@@ -1,0 +1,18 @@
+true
+----------
+1. WARNING in A.java (at line 3)
+	* @param \u0073tr ok
+	         ^^^^^^^^
+Javadoc: Parameter str is not declared
+----------
+2. WARNING in A.java (at line 4)
+	* @see Nope
+	       ^^^^
+Javadoc: Nope cannot be resolved to a type
+----------
+3. WARNING in A.java (at line 8)
+	/** \u0020 * @see Nope */
+	                  ^^^^
+Javadoc: Nope cannot be resolved to a type
+----------
+3 problems (3 warnings)

@@ -10554,7 +10554,8 @@ fn doc_deprecated_javac(text: &str) -> bool {
 }
 
 fn doc_deprecated_ecj(text: &str) -> bool {
-    let Some(body) = text.strip_prefix("/**") else {
+    let decoded = merapi_syntax::unicode::decode_unicode_escapes(text);
+    let Some(body) = decoded.strip_prefix("/**") else {
         return false;
     };
     let body = body.strip_suffix("*/").unwrap_or(body);

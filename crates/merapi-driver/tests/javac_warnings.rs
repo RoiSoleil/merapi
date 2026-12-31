@@ -347,6 +347,41 @@ class B {
 }
 
 #[test]
+fn javadoc_unicode_escape_only_deprecates_in_ecj_mode() {
+    let source = "class A {
+    /** \\u0040deprecated */
+    void old() { }
+}
+
+class B {
+    void use() {
+        new A().old();
+    }
+}
+";
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        let file = work.path().join("Main.java");
+        std::fs::write(&file, source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args([
+                "--mode=javac",
+                "-Xlint:deprecation",
+                "-d",
+                "out",
+                "Main.java",
+            ])
+            .output()
+            .unwrap();
+        let (success, text) = shown(&output);
+        assert!(success, "{} {text}", jdk.feature);
+        assert!(!text.contains("deprecat"), "{} {:?}", jdk.feature, text);
+    }
+}
+
+#[test]
 fn deprecated_packages_only_report_the_annotations_before() {
     let annotations = [
         "@Deprecated @p.D",

@@ -375,7 +375,11 @@ struct Parser<'a> {
 }
 
 pub fn parse(text: &str, implicit: &str, source_level: u8) -> Doc {
-    let mut source = text.as_bytes().to_vec();
+    let translated = text
+        .contains("\\u")
+        .then(|| merapi_syntax::unicode::translate(text));
+    let decoded = translated.as_ref().map_or(text, |t| t.text());
+    let mut source = decoded.as_bytes().to_vec();
     let Some(first) = source.iter().position(|c| *c == b'@') else {
         return Doc::default();
     };
@@ -420,7 +424,95 @@ pub fn parse(text: &str, implicit: &str, source_level: u8) -> Doc {
         doc: Doc::default(),
     };
     parser.comment();
-    parser.doc
+    let mut doc = parser.doc;
+    if let Some(translated) = &translated {
+        let map = |i: usize| translated.raw_offset(i as u32) as usize;
+        remap_doc(&mut doc, &map);
+    }
+    doc
+}
+
+fn remap_range<F: Fn(usize) -> usize>(range: Range, map: &F) -> Range {
+    let start = map(range.0);
+    let end = match range.1 >= range.0 {
+        true => map(range.1 + 1).saturating_sub(1).max(start),
+        false => start,
+    };
+    (start, end)
+}
+
+fn remap_name<F: Fn(usize) -> usize>(name: &mut Name, map: &F) {
+    name.range = remap_range(name.range, map);
+}
+
+fn remap_type_name<F: Fn(usize) -> usize>(name: &mut TypeName, map: &F) {
+    for part in &mut name.module {
+        remap_name(part, map);
+    }
+    for part in &mut name.names {
+        remap_name(part, map);
+    }
+    name.tag = remap_range(name.tag, map);
+}
+
+fn remap_arguments<F: Fn(usize) -> usize>(arguments: &mut [Argument], map: &F) {
+    for argument in arguments {
+        remap_type_name(&mut argument.ty, map);
+    }
+}
+
+fn remap_doc<F: Fn(usize) -> usize>(doc: &mut Doc, map: &F) {
+    for (_, range) in &mut doc.problems {
+        *range = remap_range(*range, map);
+    }
+    for param in &mut doc.params {
+        remap_name(&mut param.name, map);
+        param.tag = remap_range(param.tag, map);
+    }
+    for param in &mut doc.late_params {
+        remap_name(&mut param.name, map);
+        param.tag = remap_range(param.tag, map);
+    }
+    for param in &mut doc.type_params {
+        remap_name(&mut param.name, map);
+        param.tag = remap_range(param.tag, map);
+    }
+    for name in &mut doc.throws {
+        remap_type_name(name, map);
+    }
+    for reference in &mut doc.references {
+        if let Some(receiver) = &mut reference.receiver {
+            remap_type_name(receiver, map);
+        }
+        match &mut reference.target {
+            Target::Type => {}
+            Target::Field(name) => remap_name(name, map),
+            Target::Method(name, arguments) => {
+                remap_name(name, map);
+                remap_arguments(arguments, map);
+            }
+            Target::Constructor(names, arguments) => {
+                for name in names {
+                    remap_name(name, map);
+                }
+                remap_arguments(arguments, map);
+            }
+        }
+        reference.range = remap_range(reference.range, map);
+        reference.member = map(reference.member);
+    }
+    for name in &mut doc.uses {
+        remap_type_name(name, map);
+    }
+    for name in &mut doc.provides {
+        remap_type_name(name, map);
+    }
+    if let Some((range, _)) = &mut doc.returns {
+        *range = remap_range(*range, map);
+    }
+    for range in &mut doc.inherited {
+        *range = remap_range(*range, map);
+    }
 }
 
 impl Parser<'_> {

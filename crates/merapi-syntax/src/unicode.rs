@@ -65,14 +65,18 @@ pub fn is_java_whitespace(unit: u16) -> bool {
 }
 
 #[derive(Debug)]
-pub(crate) struct Translated {
+pub struct Translated {
     pub(crate) text: String,
     pub(crate) anchors: Vec<(u32, u32)>,
     pub(crate) errors: Vec<(u32, u32)>,
 }
 
 impl Translated {
-    pub(crate) fn raw_offset(&self, decoded: u32) -> u32 {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn raw_offset(&self, decoded: u32) -> u32 {
         let idx = self.anchors.partition_point(|&(d, _)| d <= decoded);
         if idx == 0 {
             decoded
@@ -192,7 +196,7 @@ impl TranslationOut {
     }
 }
 
-pub(crate) fn translate(text: &str) -> Translated {
+pub fn translate(text: &str) -> Translated {
     let mut reader = EscapeReader {
         bytes: text.as_bytes(),
         text,
