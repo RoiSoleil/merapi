@@ -830,3 +830,18 @@ fn enclosing_generic_local_classes_add_where_clauses_like_javac() {
         &["-proc:none"],
     );
 }
+
+#[test]
+fn annotation_targets_on_type_parameters_follow_javac_order() {
+    compare_since(
+        21,
+        r#"import java.lang.annotation.*;
+@Target(ElementType.FIELD) @interface DA {}
+@Target(ElementType.FIELD) @interface DB {}
+class Order<@DA T extends @DB Object> {
+    <@DA U extends @DB Object> void m() {}
+}
+"#,
+        &["-proc:none"],
+    );
+}

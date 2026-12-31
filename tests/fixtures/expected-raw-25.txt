@@ -548,6 +548,7 @@ errors/annotated-class-literal
 errors/annotated-qualified-method-references
 errors/annotated-twice-method-references
 errors/annotated-type-qualifier
+errors/annotation-bound-scope
 errors/annotation-decl-modifier-position
 errors/annotation-element-modifiers
 errors/annotation-generic-location

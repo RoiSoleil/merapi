@@ -694,12 +694,19 @@ impl Attr<'_, '_> {
             return None;
         }
         let parent = a.syntax().parent()?;
+        let bound_param = || {
+            a.syntax()
+                .ancestors()
+                .skip(1)
+                .find_map(ast::TypeParameter::cast)
+                .and_then(|tp| tp.syntax().parent()?.parent())
+        };
         let decl = if parent.kind() == MODIFIERS {
             parent.parent()?
         } else if ast::TypeParameter::cast(parent.clone()).is_some() {
             parent.parent()?.parent()?
         } else {
-            parent
+            bound_param().unwrap_or(parent)
         };
         ast::TypeDecl::cast(decl.clone())?;
         let sources = self.cx.sources;
@@ -3854,17 +3861,8 @@ impl ClassCx<'_> {
             } else {
                 TypeTarget::MethodTypeParameter(i as u8)
             };
-            let annos: Vec<ast::Annotation> = tp.annotations().collect();
-            if !annos.is_empty() {
-                let shown = element.get_or_insert_with(|| (make_element.take().unwrap())());
-                for c in attr.type_use_list(annos, true, shown.as_str()) {
-                    out.push(TypeCompound {
-                        anno: c,
-                        target,
-                        path: Vec::new(),
-                    });
-                }
-            }
+            let bound_validation_start = VALIDATION.with(|v| v.borrow().len());
+            let mut bound_types = Vec::new();
             let info = vars
                 .get(i)
                 .and_then(|v| self.model.type_var_info(*v).cloned());
@@ -3881,8 +3879,26 @@ impl ClassCx<'_> {
                     TypeTarget::MethodTypeParameterBound(i as u8, index)
                 };
                 let bt = bounds.get(b).cloned().unwrap_or(Type::Error);
-                out.extend(self.inner(attr, Some(bound), &bt, 0, target));
+                bound_types.extend(self.inner(attr, Some(bound), &bt, 0, target));
             }
+            let bound_validation = VALIDATION.with(|v| {
+                let mut queue = v.borrow_mut();
+                let at = bound_validation_start.min(queue.len());
+                queue.split_off(at)
+            });
+            let annos: Vec<ast::Annotation> = tp.annotations().collect();
+            if !annos.is_empty() {
+                let shown = element.get_or_insert_with(|| (make_element.take().unwrap())());
+                for c in attr.type_use_list(annos, true, shown.as_str()) {
+                    out.push(TypeCompound {
+                        anno: c,
+                        target,
+                        path: Vec::new(),
+                    });
+                }
+            }
+            out.extend(bound_types);
+            VALIDATION.with(|v| v.borrow_mut().extend(bound_validation));
         }
         out
     }
