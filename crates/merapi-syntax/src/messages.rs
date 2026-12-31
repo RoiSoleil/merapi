@@ -456,6 +456,14 @@ pub const EXTRANEOUS_SEMICOLON: MessageKey = MessageKey {
     raw: "compiler.err.extraneous.semicolon",
 };
 
+pub const WARN_EXTRANEOUS_SEMICOLON: MessageKey = MessageKey {
+    code: "M1194",
+    merapi: "extra semicolon between import declarations",
+    javac: "extraneous semicolon",
+    ecj: "Syntax error on token \";\", delete this token",
+    raw: "compiler.warn.extraneous.semicolon",
+};
+
 pub const VARIABLE_NOT_ALLOWED: MessageKey = MessageKey {
     code: "M1132",
     merapi: "variable declaration not allowed here",
@@ -994,6 +1002,7 @@ pub const ALL: &[MessageKey] = &[
     SWITCH_CASE_UNEXPECTED_STATEMENT,
     GUARD_NOT_ALLOWED,
     EXTRANEOUS_SEMICOLON,
+    WARN_EXTRANEOUS_SEMICOLON,
     VARIABLE_NOT_ALLOWED,
     CLASS_NOT_ALLOWED,
     BAD_INITIALIZER,

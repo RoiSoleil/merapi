@@ -426,6 +426,9 @@ fn parse_file(
         for d in &mut diagnostics {
             if d.key.code == merapi_syntax::messages::EXTRANEOUS_SEMICOLON.code {
                 d.severity = merapi_diag::Severity::Warning;
+                if !lang.ecj {
+                    d.key = merapi_syntax::messages::WARN_EXTRANEOUS_SEMICOLON;
+                }
             }
         }
     }
