@@ -188,6 +188,11 @@ impl Directory {
             .is_some_and(|listing| !listing.files.is_empty())
     }
 
+    pub(crate) fn has_resources(&self, package: &str) -> bool {
+        self.package(package)
+            .is_some_and(|listing| listing.files.iter().any(|name| !name.ends_with(".java")))
+    }
+
     pub(crate) fn has_package(&self, package: &str) -> bool {
         self.package(package).is_some()
     }
@@ -1176,6 +1181,13 @@ impl Entry {
     pub(crate) fn has_files(&self, package: &str) -> bool {
         match self {
             Entry::Directory(dir) => dir.has_files(package),
+            Entry::Jar(_) => !self.sources(package).is_empty() || self.has_classes(package),
+        }
+    }
+
+    pub(crate) fn has_resources(&self, package: &str) -> bool {
+        match self {
+            Entry::Directory(dir) => dir.has_resources(package),
             Entry::Jar(_) => !self.sources(package).is_empty() || self.has_classes(package),
         }
     }

@@ -2293,6 +2293,19 @@ impl Model {
         entry
             .source_dirs
             .iter()
+            .any(|root| root.has_resources(&package))
+            || entry
+                .output
+                .as_ref()
+                .is_some_and(|dir| dir.has_resources(&package))
+    }
+
+    pub fn package_has_files(&self, module: ModuleId, package: &str) -> bool {
+        let entry = self.module_entry(module);
+        let package = package.replace('.', "/");
+        entry
+            .source_dirs
+            .iter()
             .any(|root| root.has_files(&package))
             || entry
                 .output

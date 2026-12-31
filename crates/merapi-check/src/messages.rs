@@ -3473,6 +3473,14 @@ pub const PACKAGE_EMPTY_OR_NOT_FOUND: MessageKey = MessageKey {
     raw: "compiler.err.package.empty.or.not.found: {0}",
 };
 
+pub const WARN_PACKAGE_EMPTY_OR_NOT_FOUND: MessageKey = MessageKey {
+    code: "M3051",
+    merapi: "package `{0}` is empty or does not exist",
+    javac: "package is empty or does not exist: {0}",
+    ecj: "The package {0} does not exist or is empty",
+    raw: "compiler.warn.package.empty.or.not.found: {0}",
+};
+
 pub const CYCLIC_REQUIRES: MessageKey = MessageKey {
     code: "M3024",
     merapi: "cyclic dependence involving `{0}`",

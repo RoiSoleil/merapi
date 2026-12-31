@@ -528,14 +528,29 @@ fn resolve_name(
     None
 }
 
-fn package_in_module(cx: &ClassCx<'_>, module: ModuleId, package: &str) -> bool {
+fn package_in_module(
+    cx: &ClassCx<'_>,
+    module: ModuleId,
+    package: &str,
+    resources: bool,
+    ecj: bool,
+) -> bool {
     let model = cx.model;
-    cx.sources
-        .files
-        .iter()
-        .any(|f| f.module == module && f.package.as_str() == package && !f.classes.is_empty())
-        || model.package_exists(model.package(module, package))
-        || model.package_has_resources(module, package)
+    cx.sources.files.iter().any(|f| {
+        f.module == module
+            && f.package.as_str() == package
+            && !f.classes.is_empty()
+            && (ecj
+                || f.path
+                    .file_name()
+                    .is_none_or(|name| name != "package-info.java"))
+    }) || model.package_exists(model.package(module, package))
+        || resources
+            && if ecj {
+                model.package_has_files(module, package)
+            } else {
+                model.package_has_resources(module, package)
+            }
 }
 
 fn dotted_name(model: &Model, class: ClassId) -> String {
@@ -1232,7 +1247,13 @@ fn package_directive(
     if previous.iter().any(|(p, _, _)| *p == package) {
         return None;
     }
-    if !package_in_module(cx, module, package.as_str()) {
+    if !package_in_module(
+        cx,
+        module,
+        package.as_str(),
+        opens || cx.sources.options.ecj.active,
+        cx.sources.options.ecj.active,
+    ) {
         let d = if opens {
             let enabled = {
                 let module = package_name
@@ -1249,7 +1270,12 @@ fn package_directive(
             if !ecj && !tagged && !enabled {
                 None
             } else {
-                let d = Diagnostic::warning(messages::PACKAGE_EMPTY_OR_NOT_FOUND);
+                let key = if ecj {
+                    messages::PACKAGE_EMPTY_OR_NOT_FOUND
+                } else {
+                    messages::WARN_PACKAGE_EMPTY_OR_NOT_FOUND
+                };
+                let d = Diagnostic::warning(key);
                 Some(if tagged { d.lint("opens") } else { d })
             }
         } else {
