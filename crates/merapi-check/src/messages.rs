@@ -1987,6 +1987,22 @@ pub const SAME_BINARY_NAME: MessageKey = MessageKey {
     raw: "compiler.err.same.binary.name: {0}, {1}",
 };
 
+pub const ALREADY_ANNOTATED: MessageKey = MessageKey {
+    code: "M4774",
+    merapi: "{0} `{1}` has already been annotated",
+    javac: "{0} {1} has already been annotated",
+    ecj: "The package {1} is already annotated",
+    raw: "compiler.err.already.annotated: {0:kind}, {1}",
+};
+
+pub const WARN_PKG_INFO_ALREADY_SEEN: MessageKey = MessageKey {
+    code: "M4775",
+    merapi: "a `package-info.java` file has already been seen for package `{0}`",
+    javac: "a package-info.java file has already been seen for package {0}",
+    ecj: "The package-info.java file has already been found for package {0}",
+    raw: "compiler.warn.pkg-info.already.seen: {0}",
+};
+
 pub const INVALID_SUPERTYPE_RECORD: MessageKey = MessageKey {
     code: "M4150",
     merapi: "classes cannot directly extend `{0}`",

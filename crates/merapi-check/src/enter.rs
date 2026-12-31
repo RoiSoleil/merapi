@@ -1440,6 +1440,19 @@ struct SeenClass {
 }
 
 #[derive(Clone, Copy)]
+struct PackageInfoMeta {
+    annotated: bool,
+    warning: Span,
+    annotation: Option<Span>,
+}
+
+#[derive(Clone, Copy)]
+struct PackageInfoState {
+    annotated: bool,
+    index: usize,
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct Place {
     encl: usize,
     encl_name: Symbol,
@@ -1748,6 +1761,11 @@ impl Discover<'_> {
                     None
                 }
             }
+        };
+        let existing = if !self.ecj && node.kind() == PACKAGE_DECL {
+            None
+        } else {
+            existing
         };
         let duplicate = reserved || existing.is_some();
         self.classes.push(SourceClass {
@@ -2628,6 +2646,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         file_classes: Vec<usize>,
         package: String,
         deferred: bool,
+        package_info: Option<PackageInfoMeta>,
     }
     let discover_file = |file_index: usize,
                          unit: &ParsedFile,
@@ -2665,6 +2684,27 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             .path
             .file_name()
             .is_some_and(|n| n == "package-info.java");
+        let package_info = if is_package_info {
+            root.package().map(|pd| {
+                let warning = pd
+                    .name()
+                    .map(|n| node_span(unit.file, n.syntax().text_range().start(), n.syntax()))
+                    .unwrap_or_else(|| {
+                        node_span(unit.file, pd.syntax().text_range().start(), pd.syntax())
+                    });
+                let annotation = pd
+                    .modifiers()
+                    .and_then(|m| m.annotations().next())
+                    .map(|a| node_span(unit.file, a.syntax().text_range().start(), a.syntax()));
+                PackageInfoMeta {
+                    annotated: annotation.is_some(),
+                    warning,
+                    annotation,
+                }
+            })
+        } else {
+            None
+        };
         if let Some(pd) = root.package() {
             if is_package_info {
                 let internal = format!("{package}/package-info");
@@ -2898,6 +2938,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             file_classes,
             package,
             deferred,
+            package_info,
         }
     };
     let no_reserved = FxHashSet::default();
@@ -2931,12 +2972,20 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             }
         }
     }
+    let mut package_info_seen: FxHashMap<(ModuleId, Symbol), PackageInfoState> =
+        FxHashMap::default();
     for ((file_index, unit), mut result) in units.into_iter().enumerate().zip(results) {
-        if result.pending.iter().enumerate().any(|(i, p)| {
-            let key = (unit.module, Symbol::intern(&p.internal));
-            seen_global.contains_key(&key)
-                || (explicit.contains(&key) && local_derived(&result.classes, i))
-        }) {
+        if result
+            .pending
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| options.ecj.active || result.classes[*i].node.kind != PACKAGE_DECL)
+            .any(|(i, p)| {
+                let key = (unit.module, Symbol::intern(&p.internal));
+                seen_global.contains_key(&key)
+                    || (explicit.contains(&key) && local_derived(&result.classes, i))
+            })
+        {
             let seen = seen_global.clone();
             result = discover_file(file_index, &unit, seen, &explicit);
         }
@@ -2948,6 +2997,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             mut file_classes,
             package,
             deferred,
+            package_info,
         } = result;
         let base = classes.len();
         let diag_base = diagnostics.len();
@@ -2960,24 +3010,88 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 unit.module,
                 Symbol::intern(&pending_local[local_i].internal),
             );
-            if !seen_global.contains_key(&key) {
-                let class = &classes_local[local_i];
-                let member_owner = if class.kind == NestKind::Member {
-                    class
-                        .outer
-                        .and_then(|o| pending_local.get(o))
-                        .map(|p| Symbol::intern(&p.internal))
+            let package_decl =
+                !options.ecj.active && classes_local[local_i].node.kind == PACKAGE_DECL;
+            let class = &classes_local[local_i];
+            let member_owner = if class.kind == NestKind::Member {
+                class
+                    .outer
+                    .and_then(|o| pending_local.get(o))
+                    .map(|p| Symbol::intern(&p.internal))
+            } else {
+                None
+            };
+            let new_class = SeenClass {
+                kind_name: type_kind_name(class.node.kind),
+                simple: class.simple_name,
+                member_owner,
+            };
+            if let std::collections::hash_map::Entry::Vacant(entry) = seen_global.entry(key) {
+                entry.insert(new_class);
+                if package_decl {
+                    package_info_seen.insert(
+                        key,
+                        PackageInfoState {
+                            annotated: package_info.is_some_and(|m| m.annotated),
+                            index: base + local_i,
+                        },
+                    );
+                }
+                continue;
+            }
+            if package_decl {
+                let meta = package_info;
+                let shown = pending_local[local_i]
+                    .internal
+                    .strip_suffix("/package-info")
+                    .unwrap_or("")
+                    .replace('/', ".");
+                let diag_at = pending_local[local_i].diag_at;
+                let current_index = base + local_i;
+                let previous = package_info_seen.get(&key).copied();
+                let prev_annotated = previous.is_some_and(|p| p.annotated);
+                let current_annotated = meta.is_some_and(|m| m.annotated);
+                if let Some(meta) = meta {
+                    dup_diags.push((
+                        diag_at,
+                        Diagnostic::warning(messages::WARN_PKG_INFO_ALREADY_SEEN)
+                            .arg(shown.clone())
+                            .at(meta.warning),
+                    ));
+                }
+                if prev_annotated && current_annotated && let Some(meta) = meta {
+                    if let Some(at) = meta.annotation {
+                        dup_diags.push((
+                            diag_at,
+                            Diagnostic::error(messages::ALREADY_ANNOTATED)
+                                .arg("package")
+                                .arg(shown)
+                                .at(at),
+                        ));
+                    }
+                    pending_local[local_i].duplicate = true;
+                    classes_local[local_i].supported = false;
+                } else if !prev_annotated && current_annotated {
+                    if let Some(prev) = previous {
+                        pending[prev.index].duplicate = true;
+                        classes[prev.index].supported = false;
+                    }
+                    package_info_seen.insert(
+                        key,
+                        PackageInfoState {
+                            annotated: true,
+                            index: current_index,
+                        },
+                    );
                 } else {
-                    None
-                };
-                seen_global.insert(
-                    key,
-                    SeenClass {
-                        kind_name: type_kind_name(class.node.kind),
-                        simple: class.simple_name,
-                        member_owner,
-                    },
-                );
+                    pending_local[local_i].duplicate = true;
+                    classes_local[local_i].supported = false;
+                    let state = package_info_seen.entry(key).or_insert(PackageInfoState {
+                        annotated: current_annotated,
+                        index: current_index,
+                    });
+                    state.annotated |= current_annotated;
+                }
                 continue;
             }
             let p = &mut pending_local[local_i];
@@ -3132,7 +3246,12 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         } else {
             Symbol::intern(&format!("{}/{}", file.package, c.simple_name))
         };
-        by_name.entry((file.module, full)).or_insert(c.id);
+        let key = (file.module, full);
+        if options.ecj.active || !c.supported {
+            by_name.entry(key).or_insert(c.id);
+        } else {
+            by_name.insert(key, c.id);
+        }
     }
     let _ = sources.by_name.set(by_name);
     let _ = sources.cycles.set(sources.compute_cycles(model));

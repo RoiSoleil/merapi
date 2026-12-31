@@ -935,6 +935,8 @@ errors/duplicate-local-classes
 errors/duplicate-method-arguments
 errors/duplicate-nested-types
 errors/duplicate-nested-types-local
+errors/duplicate-package-info
+errors/duplicate-package-info-merge
 errors/duplicate-type-parameters
 errors/duplicate-type-variable-owner
 errors/eager-capture-lambda-return
