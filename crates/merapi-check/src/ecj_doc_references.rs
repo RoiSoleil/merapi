@@ -1069,6 +1069,58 @@ impl Attr<'_, '_> {
             .is_ok_and(|i| i.simple_name.as_str() == name)
     }
 
+    fn doc_raw_class(&self, class: ClassId) -> Type {
+        fn strip(t: &Type) -> Type {
+            match t {
+                Type::Class(c) => {
+                    Type::parameterized(c.class, Vec::new(), c.outer.as_ref().map(strip))
+                }
+                _ => t.clone(),
+            }
+        }
+        strip(&self.model().declared_type(class))
+    }
+
+    fn doc_erase_class_vars(&self, t: &Type) -> Type {
+        self.doc_erase_vars(t, false)
+    }
+
+    fn doc_erase_raw_vars(&self, t: &Type) -> Type {
+        self.doc_erase_vars(t, true)
+    }
+
+    fn doc_erase_vars(&self, t: &Type, methods: bool) -> Type {
+        match t {
+            Type::TypeVar(v)
+                if methods
+                    || self.model().type_var_info(*v).is_some_and(|i| {
+                        matches!(i.owner, merapi_model::TypeVarOwner::Class(_))
+                    }) =>
+            {
+                self.types().erasure(t)
+            }
+            Type::Array(e) => Type::array(self.doc_erase_vars(e, methods)),
+            Type::Wildcard(w) => Type::Wildcard(std::sync::Arc::new(match &**w {
+                merapi_model::Wildcard::Unbounded => merapi_model::Wildcard::Unbounded,
+                merapi_model::Wildcard::Extends(b) => {
+                    merapi_model::Wildcard::Extends(self.doc_erase_vars(b, methods))
+                }
+                merapi_model::Wildcard::Super(b) => {
+                    merapi_model::Wildcard::Super(self.doc_erase_vars(b, methods))
+                }
+            })),
+            Type::Class(c) => Type::parameterized(
+                c.class,
+                c.args
+                    .iter()
+                    .map(|a| self.doc_erase_vars(a, methods))
+                    .collect(),
+                c.outer.as_ref().map(|o| self.doc_erase_vars(o, methods)),
+            ),
+            _ => t.clone(),
+        }
+    }
+
     fn doc_methods(&self, class: ClassId, name: &str) -> Vec<Method> {
         let mut out: Vec<Method> = Vec::new();
         let Some(mt) = self.types().mt else {
@@ -1076,11 +1128,8 @@ impl Attr<'_, '_> {
         };
         let constructors = name == "<init>";
         let declared = mt.declared_type(class);
-        let generic = !self.types().type_params(class).is_empty();
-        let site = match generic {
-            true => Type::class(class),
-            false => declared.clone(),
-        };
+        let site = declared.clone();
+        let raw = self.types().is_generic(class);
         let mut supers: Vec<ClassId> = match constructors {
             true => vec![class],
             false => mt
@@ -1106,20 +1155,24 @@ impl Attr<'_, '_> {
                     class: sup,
                     index: i as u32,
                 };
-                let shown: Vec<Type> = match constructors || generic {
+                let params_raw: Vec<Type> = match constructors {
                     true => m.params.to_vec(),
                     false => mt.method_type(&site, id).params.to_vec(),
                 };
+                let shown: Vec<Type> = params_raw
+                    .iter()
+                    .map(|p| match raw {
+                        true => self.doc_erase_raw_vars(p),
+                        false => self.doc_erase_class_vars(p),
+                    })
+                    .collect();
                 let params: Vec<Type> = shown.iter().map(|p| self.types().erasure(p)).collect();
                 if out.iter().any(|o| o.params == params) {
                     continue;
                 }
                 out.push(Method {
                     id,
-                    declared: match generic {
-                        true => params.clone(),
-                        false => shown,
-                    },
+                    declared: shown,
                     params,
                     varargs: m.is_varargs(),
                     flags: m.flags,
@@ -1351,14 +1404,7 @@ impl Attr<'_, '_> {
                 methods = self.doc_methods(class, selector);
             }
         }
-        let owner = |this: &Self, c: ClassId| {
-            let generic = !this.types().type_params(c).is_empty();
-            let ty = match generic {
-                true => Type::class(c),
-                false => this.types().this_type(c),
-            };
-            this.ecj_short_type(&ty)
-        };
+        let owner = |this: &Self, c: ClassId| this.ecj_short_type(&this.doc_raw_class(c));
         let Some(index) = found.filter(|_| !variable) else {
             let range = reference.range;
             if constructor.is_some() {

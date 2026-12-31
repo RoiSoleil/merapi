@@ -1,0 +1,19 @@
+true
+----------
+1. WARNING in B.java (at line 7)
+	* @see p.A.A1.A2#foo(R)
+	                 ^^^
+Javadoc: The method foo(Object) in the type A.A1.A2 is not applicable for the arguments (R)
+----------
+----------
+2. WARNING in C.java (at line 4)
+	* @see Sub#add(T)
+	           ^^^
+Javadoc: The method add(Number) in the type Sub is not applicable for the arguments (T)
+----------
+3. WARNING in C.java (at line 5)
+	* @see Sub#Sub(T)
+	           ^^^^^^
+Javadoc: The constructor Sub(T) is undefined
+----------
+3 problems (3 warnings)

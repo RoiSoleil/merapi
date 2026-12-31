@@ -1,0 +1,18 @@
+true
+----------
+1. WARNING in A.java (at line 3)
+	* @see A#foo(int,int)
+	         ^^^
+Javadoc: The method foo(U) in the type A is not applicable for the arguments (int, int)
+----------
+2. WARNING in A.java (at line 10)
+	* @see G#foo(int,int)
+	         ^^^
+Javadoc: The method foo(Object) in the type G is not applicable for the arguments (int, int)
+----------
+3. WARNING in A.java (at line 18)
+	* @see Outer.Inner#foo(int,int)
+	                   ^^^
+Javadoc: The method foo(Object) in the type Outer.Inner is not applicable for the arguments (int, int)
+----------
+3 problems (3 warnings)
