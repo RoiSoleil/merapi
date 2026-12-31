@@ -556,7 +556,6 @@ impl CodeBuilder {
         let mut item_pos = std::mem::take(&mut scratch.item_pos);
         let mut label_pos = std::mem::take(&mut scratch.label_pos);
         wide.clear();
-        wide.resize(n, 0);
         item_pos.clear();
         item_pos.resize(n, 0);
         label_pos.clear();
@@ -585,7 +584,7 @@ impl CodeBuilder {
                         {
                             simple = false;
                         }
-                        pos += insn_size(i, item_pos[k], wide[k] != 0) as u64;
+                        pos += insn_size(i, item_pos[k], !wide.is_empty() && wide[k] != 0) as u64;
                         if pos > 0xFFFF {
                             return Err(WriteError::CodeTooLarge);
                         }
@@ -604,7 +603,7 @@ impl CodeBuilder {
             let mut changed = false;
             for (k, item) in self.items.iter().enumerate() {
                 if let Item::Insn(Insn::Branch { opcode, target }) = item
-                    && wide[k] == 0
+                    && (wide.is_empty() || wide[k] == 0)
                     && opcode.format() == OperandFormat::Branch2
                 {
                     let t = label_pos
@@ -614,6 +613,9 @@ impl CodeBuilder {
                         .ok_or(WriteError::UnboundLabel(target.0))?;
                     let off = t as i64 - item_pos[k] as i64;
                     if i16::try_from(off).is_err() {
+                        if wide.is_empty() {
+                            wide.resize(n, 0);
+                        }
                         wide[k] = 1;
                         changed = true;
                     }
@@ -733,7 +735,7 @@ impl CodeBuilder {
                     if opcode.format() == OperandFormat::Branch4 {
                         out.u1(opcode.code());
                         out.u4(off as u32);
-                    } else if lay.wide[k] == 0 {
+                    } else if lay.wide.is_empty() || lay.wide[k] == 0 {
                         out.u1(opcode.code());
                         out.u2(off as i16 as u16);
                     } else if *opcode == Opcode::Goto || *opcode == Opcode::Jsr {
@@ -1091,7 +1093,7 @@ impl CodeBuilder {
         out[header + 2..header + 4].copy_from_slice(&max_locals.to_be_bytes());
         out[header + 4..header + 8].copy_from_slice(&(code_len as u32).to_be_bytes());
         scratch.widened.clear();
-        if lay.wide.iter().any(|&w| w != 0) {
+        if !lay.wide.is_empty() {
             for (k, item) in self.items.iter().enumerate() {
                 if lay.wide[k] != 0
                     && matches!(item, Item::Insn(Insn::Branch { opcode, .. }) if opcode.is_conditional_branch())
