@@ -5098,9 +5098,7 @@ impl Sources {
         {
             return self.location(model, class);
         }
-        let Some(t) = self.generic_location_type(i) else {
-            return self.location(model, class);
-        };
+        let types = Types::new(model, &self.syms);
         let kind = if c.node.kind == ANNOTATION_TYPE_DECL {
             "@interface"
         } else if c.is_interface {
@@ -5108,10 +5106,37 @@ impl Sources {
         } else {
             "class"
         };
-        if self.syms.raw {
-            return format!("{kind} {}", self.raw_generic_location(i));
+        let mut out = match self.generic_location_type(i) {
+            Some(_) if self.syms.raw => format!("{kind} {}", self.raw_generic_location(i)),
+            Some(t) => format!("{kind} {}", types.display(&t)),
+            None => self.location(model, class),
+        };
+        if self.syms.names
+            && !self.syms.raw
+            && !self.options.ecj.active
+            && c.kind == NestKind::Local
+            && c.has_outer_this
+        {
+            let mut outer = c.outer;
+            let mut vars: Vec<TypeVarId> = Vec::new();
+            while let Some(o) = outer {
+                let enclosing = &self.classes()[o];
+                vars.extend(self.class_vars(o).iter().map(|(_, v)| *v));
+                outer = enclosing
+                    .has_outer_this
+                    .then_some(enclosing.outer)
+                    .flatten();
+            }
+            if !vars.is_empty() {
+                merapi_diag::names::open_hidden(&mut out);
+                for v in vars {
+                    merapi_diag::names::mark_part(&mut out);
+                    out.push_str(&types.display(&Type::TypeVar(v)));
+                }
+                merapi_diag::names::close_group(&mut out);
+            }
         }
-        format!("{kind} {}", Types::new(model, &self.syms).display(&t))
+        out
     }
 
     fn anonymous_prefix(&self, types: &Types<'_>, outer: Option<usize>) -> Option<String> {

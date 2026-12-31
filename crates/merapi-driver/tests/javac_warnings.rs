@@ -806,3 +806,27 @@ class Main { @Foo @Foo void m() {} }
         &["-proc:none"],
     );
 }
+
+#[test]
+fn enclosing_generic_local_classes_add_where_clauses_like_javac() {
+    compare_since(
+        21,
+        r#"class Main<T> {
+    void m() {
+        class Local { Missing x; }
+        class LocalGeneric<U> { Missing y; }
+    }
+    static void s() {
+        class StaticLocal { Missing z; }
+    }
+    static class Nested<U> {
+        void n() { class InnerLocal<V> { Missing q; } }
+    }
+    class Inner<U> {
+        void n() { class MemberLocal<V> { Missing r; } }
+    }
+}
+"#,
+        &["-proc:none"],
+    );
+}

@@ -551,6 +551,7 @@ errors/annotated-twice-method-references
 errors/annotated-type-qualifier
 errors/annotation-decl-modifier-position
 errors/annotation-element-modifiers
+errors/annotation-generic-location
 errors/annotation-header-location
 errors/annotation-locals
 errors/annotation-not-annotation-type

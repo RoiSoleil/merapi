@@ -677,7 +677,10 @@ impl Attr<'_, '_> {
             ),
             Some(Some(outer)) => (
                 messages::CANT_RESOLVE_TYPE,
-                vec![simple.to_string(), self.types().location(outer)],
+                vec![
+                    simple.to_string(),
+                    self.cx.sources.site_location(self.cx.model, outer),
+                ],
             ),
             None => (
                 messages::CANT_RESOLVE_TYPE,

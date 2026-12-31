@@ -581,6 +581,7 @@ errors/annotated-type-qualifier
 errors/annotation-decl-modifier-position
 errors/annotation-decls
 errors/annotation-element-modifiers
+errors/annotation-generic-location
 errors/annotation-header-location
 errors/annotation-locals
 errors/annotation-not-annotation-type
