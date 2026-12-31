@@ -4616,6 +4616,9 @@ impl Sources {
             };
             let simple = (!import.is_static()).then(|| texts[class_segments - 1].as_str());
             self.complete_import(model, &mut scope, class, simple);
+            if !self.options.ecj.active && !import.is_static() && !import.is_on_demand() {
+                let _ = model.complete(class);
+            }
             let restricted = match texts[class_segments - 1].as_str() {
                 "yield" => self.options.source >= 14,
                 "var" => self.options.source >= 10,

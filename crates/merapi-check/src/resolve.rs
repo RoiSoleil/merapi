@@ -2120,6 +2120,25 @@ impl Attr<'_, '_> {
                     && self.ecj_mref_qualified_error(module, site)
                 {
                     return Resolved::Error;
+                } else if !self.syms().ecj && {
+                    let flat = format!("{}${name}", p.replace('.', "/"));
+                    model.class_entered(module, &flat) && !model.class_available(module, &flat)
+                } {
+                    let flat = format!("{}${name}", p.replace('.', "/"));
+                    let file_name = flat.replace('/', ".");
+                    let shown = file_name.replace('$', ".");
+                    let detail = format!("(compiler.misc.class.file.not.found: {file_name})");
+                    let simple = shown.rsplit('.').next().unwrap_or(&shown).to_string();
+                    let d = merapi_diag::Diagnostic::error(messages::CANT_ACCESS_MISSING_OUTER)
+                        .arg(simple)
+                        .arg("")
+                        .arg(format!("class file for {file_name} not found"))
+                        .arg(shown)
+                        .arg(detail)
+                        .arg(flat.clone())
+                        .arg(flat)
+                        .at(at);
+                    self.diags.push(d);
                 } else if !model.package_exists(pid)
                     && !has_sources
                     && !self.cx.sources.encloses_package(&package)

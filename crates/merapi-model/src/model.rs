@@ -3686,6 +3686,12 @@ impl Model {
         .then_some(id)
     }
 
+    pub fn class_entered(&self, module: ModuleId, internal_name: &str) -> bool {
+        let name = Symbol::intern(internal_name);
+        self.class_refs.read().contains_key(&(module, name))
+            || self.class_ids.read().contains_key(&(module, name))
+    }
+
     pub fn enter_class(&self, from: ModuleId, internal_name: &str) -> ClassId {
         self.enter_class_sym(from, Symbol::intern(internal_name))
     }
