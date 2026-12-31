@@ -421,6 +421,29 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
         return (ExitCode::Ok, mode);
     }
     if options.class_names_refused() && options.plugins.is_empty() {
+        if mode == Mode::Javac && !options.modules.module_source_path.is_empty() {
+            let home = pipeline::find_java_home();
+            let task = pipeline::JAVAX_TOOLS_TASK.with(|slot| slot.get());
+            let (validation, outcome) =
+                crate::release::validate(&options, pipeline::host_javac(), home.as_deref(), task);
+            if !matches!(outcome, crate::release::Outcome::Ok(_)) {
+                let format = select_format(
+                    mode,
+                    options.diagnostics,
+                    early.out.stderr_is_terminal,
+                    early.raw,
+                );
+                let mut emitter = Emitter::new(mode, format);
+                for diagnostic in &validation {
+                    let _ = write!(
+                        early.out.stderr,
+                        "{}",
+                        emitter.emit(diagnostic, &early.sources)
+                    );
+                }
+                return (ExitCode::CommandLine, mode);
+            }
+        }
         let diagnostic = processing::class_names_refused(&options);
         return early.fail(
             mode,

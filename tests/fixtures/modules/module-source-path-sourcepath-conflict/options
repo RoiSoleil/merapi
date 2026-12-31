@@ -1,0 +1,1 @@
+--source-path src --module-source-path msp dummyClass

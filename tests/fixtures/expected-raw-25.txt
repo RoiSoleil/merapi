@@ -1656,6 +1656,7 @@ modules/module-name-digits
 modules/module-name-digits-suppressed
 modules/module-package
 modules/module-release8
+modules/module-source-path-sourcepath-conflict
 modules/msp-illegal
 modules/multi
 modules/multi-braces
