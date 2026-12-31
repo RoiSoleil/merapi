@@ -11261,22 +11261,31 @@ impl Sources {
                 .zip(info.member_names.iter())
                 .find(|(_, n)| **n == Some(name))
                 .map(|(c, _)| *c);
-            if let Some(c) = found
-                && let Err(e) = model.complete(c)
-                && e.detail.is_some()
-            {
-                return Some(c);
-            }
-            if let Some(c) = found
-                && let Ok(ci) = model.complete(c)
-                && matches!(ci.nesting, Nesting::Member { outer } if outer == owner)
-            {
-                let f = ci.flags;
-                let accessible = visited.len() == 1
-                    || f.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
-                    || (!f.contains(Flags::PRIVATE)
-                        && self.package_member_inherited(model, visited.first(), owner));
-                return accessible.then_some(c);
+            if let Some(c) = found {
+                match model.complete(c) {
+                    Ok(ci) => {
+                        if matches!(ci.nesting, Nesting::Member { outer } if outer == owner) {
+                            let f = ci.flags;
+                            let accessible = visited.len() == 1
+                                || f.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
+                                || (!f.contains(Flags::PRIVATE)
+                                    && self.package_member_inherited(
+                                        model,
+                                        visited.first(),
+                                        owner,
+                                    ));
+                            return accessible.then_some(c);
+                        }
+                    }
+                    Err(e) => {
+                        if e.detail.is_some()
+                            || (!self.options.ecj.active
+                                && matches!(model.source(c), ClassSource::Missing))
+                        {
+                            return Some(c);
+                        }
+                    }
+                }
             }
         }
         info.supertype_ids()
@@ -14151,6 +14160,30 @@ impl TypeScope<'_> {
             ResolvePosGuard::new(self.file_index, u32::from(ct.syntax().text_range().start()));
         let token = green_name_tok(ct.syntax());
         let resolved = self.resolve_generic_class_inner(ct, token.as_ref(), diagnostics, denied);
+        if !self.sources.options.ecj.active
+            && let Some(class) = resolved.0.class_id()
+            && is_unresolved_class(self.model, class)
+            && member_owner(self.model, class).is_some()
+        {
+            let file = self.file_id();
+            let at = match (ct.qualifier(), first_token(ct.syntax(), DOT)) {
+                (Some(_), Some(dot)) => token_span(file, &dot),
+                _ => {
+                    let name = ct.name().or_else(|| {
+                        ct.syntax()
+                            .children()
+                            .find_map(ast::NameExpr::cast)
+                            .and_then(|n| n.name())
+                    });
+                    name.map_or_else(
+                        || Span::new(file, without_arguments(ct.syntax())),
+                        |name| token_span(file, &name),
+                    )
+                }
+            };
+            diagnostics.push(self.missing_member_class_file(class, at));
+            return (Type::Error, false);
+        }
         self.report_indirect_missing(ct, &resolved.0);
         let name = token.as_ref().map(|t| t.as_str());
         let restricted = match name {
@@ -14975,6 +15008,98 @@ impl TypeScope<'_> {
         }
     }
 
+    fn missing_member_class_file(&self, class: ClassId, at: Span) -> Diagnostic {
+        let mut d = missing_class_file(self.model, class, at);
+        if let Some(outer) = member_owner(self.model, class) {
+            let (simple, _) = class_file_names(self.model, class);
+            d.fallback.push(
+                Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                    .arg(simple)
+                    .arg(self.sources.location(self.model, outer))
+                    .at(at),
+            );
+        }
+        d
+    }
+
+    fn flat_qualified_class(&self, ct: &ast::ClassType) -> Option<ClassId> {
+        if self.sources.options.ecj.active
+            || ct.qualifier().is_none()
+            || ct.type_arguments().is_some()
+        {
+            return None;
+        }
+        let full = Self::qualified_type_name(ct);
+        let segments: Vec<&str> = full.split('.').filter(|s| !s.is_empty()).collect();
+        if segments.len() < 2 {
+            return None;
+        }
+        let module = self.sources.files[self.file_index].module;
+        let mut pkg_len = 0;
+        for i in 1..segments.len() {
+            let prefix = segments[..i].join("/");
+            if self
+                .model
+                .package_exists(self.model.lookup_package(module, &prefix))
+            {
+                pkg_len = i;
+            } else {
+                break;
+            }
+        }
+        if pkg_len == 0 || pkg_len >= segments.len() {
+            return None;
+        }
+        let pkg_internal = segments[..pkg_len].join("/");
+        let mut all_available = true;
+        for k in pkg_len + 1..segments.len() {
+            let prefix = format!("{}/{}", pkg_internal, segments[pkg_len..k].join("$"));
+            if self
+                .sources
+                .find(self.model, self.file_index, &prefix)
+                .is_none()
+            {
+                let id = self.model.enter_class(module, &prefix);
+                if k > pkg_len + 1 {
+                    let parent_name =
+                        format!("{}/{}", pkg_internal, segments[pkg_len..k - 1].join("$"));
+                    if let Some(parent) =
+                        self.sources.find(self.model, self.file_index, &parent_name)
+                        && self
+                            .model
+                            .complete(parent)
+                            .is_ok_and(|info| info.member_classes.contains(&id))
+                    {
+                        return None;
+                    }
+                }
+                all_available = false;
+                break;
+            }
+        }
+        if all_available {
+            return None;
+        }
+        let flat = format!("{}/{}", pkg_internal, segments[pkg_len..].join("$"));
+        let class = self.sources.find(self.model, self.file_index, &flat)?;
+        let mut current = class;
+        for _ in 0..64 {
+            let Ok(info) = self.model.complete(current) else {
+                return None;
+            };
+            match info.nesting {
+                Nesting::Member { outer } => {
+                    if matches!(self.model.source(outer), ClassSource::Missing) {
+                        return Some(class);
+                    }
+                    current = outer;
+                }
+                _ => break,
+            }
+        }
+        None
+    }
+
     fn resolve_generic_class_inner(
         &self,
         ct: &ast::ClassType,
@@ -14990,6 +15115,28 @@ impl TypeScope<'_> {
                 start == u32::from(range.start()) && end == u32::from(range.end())
             })
         });
+        if !self.sources.options.ecj.active
+            && !strip_args
+            && qualifier.is_some()
+            && let Some(class) = self.flat_qualified_class(ct)
+            && let Ok(info) = self.model.complete(class)
+            && let Nesting::Member { outer } = info.nesting
+        {
+            let types = Types::new(self.model, &self.sources.syms);
+            let shown = types.class_display(class);
+            let location = types.class_symbol(outer);
+            let file = self.file_id();
+            let at = first_token(ct.syntax(), DOT)
+                .map(|dot| token_span(file, &dot))
+                .unwrap_or_else(|| Span::new(file, without_arguments(ct.syntax())));
+            diagnostics.push(
+                Diagnostic::error(messages::NOT_DEF_ACCESS_CLASS_INTF)
+                    .arg(shown)
+                    .arg(location)
+                    .at(at),
+            );
+            return (Type::Error, false);
+        }
         if self.sources.options.ecj.active
             && qualifier.clone().is_some()
             && !ct.syntax().ancestors().any(|a| a.kind() == PERMITS_CLAUSE)
@@ -16051,6 +16198,13 @@ impl TypeScope<'_> {
                         }
                         match found.filter(|&c| !self.erroneous_applies(c)) {
                             Some(c) => {
+                                if !self.sources.options.ecj.active
+                                    && is_unresolved_class(self.model, c)
+                                    && member_owner(self.model, c).is_some()
+                                {
+                                    diagnostics.push(self.missing_member_class_file(c, at));
+                                    return TypeOrPackage::Missing;
+                                }
                                 if let Some(d) =
                                     self.member_type_access_error(ct, owner, c, at, false)
                                 {
@@ -16546,6 +16700,16 @@ pub fn javac_method_lookup_missing(model: &Model, site: ClassId) -> Vec<ClassId>
         let Ok(info) = model.complete(c) else {
             break;
         };
+        if matches!(info.nesting, Nesting::Member { .. }) {
+            let owners = model.missing_owners(c);
+            if !owners.is_empty() {
+                let module = model.class_module(c);
+                for owner in owners {
+                    out.push(model.enter_class(module, owner.flat.as_str()));
+                }
+                break;
+            }
+        }
         for i in info.interfaces.iter().filter_map(Type::class_id) {
             interface_closure_missing(model, i, &mut out, &mut closed);
         }
@@ -16734,7 +16898,7 @@ pub fn missing_lookup_access(model: &Model, missing: &[ClassId], at: Span) -> Op
         .iter()
         .map(|&c| {
             let flat = model.class_name(c);
-            let full = flat.as_str().replace('/', ".");
+            let full = flat.as_str().replace(['/', '$'], ".");
             let simple = full.rsplit('.').next().unwrap_or(&full).to_string();
             merapi_model::MissingOwner {
                 flat,
