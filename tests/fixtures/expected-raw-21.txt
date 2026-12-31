@@ -1043,6 +1043,7 @@ errors/interface-field-type-variable
 errors/interface-rules
 errors/interface-super-field-access
 errors/interface-super-static-call
+errors/interleaved-erasure-clashes
 errors/intersection-bound-captured-returns
 errors/intersection-bound-incompatible-return
 errors/intersection-bound-member-access
