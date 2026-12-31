@@ -41,7 +41,6 @@ pub enum NullField {
 pub struct NullFields {
     pub fields: Vec<Option<NullField>>,
     pub anno: String,
-    pub missing_default_ignored: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -194,6 +193,7 @@ struct Assign<'u> {
     resource_scans: Vec<TextSize>,
     ecj: bool,
     null_fields: Option<&'u NullFields>,
+    missing_default_ignored: bool,
     missing_default: bool,
 }
 
@@ -530,7 +530,13 @@ impl<'u> Assign<'u> {
         }
         if (adr >= self.firstadr || is_local) && self.trackable(adr) && !self.inits.is_member(adr) {
             let key = if is_local {
-                messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+                if self.ecj && self.missing_default {
+                    messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT
+                } else {
+                    messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+                }
+            } else if self.ecj && self.missing_default {
+                messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT
             } else {
                 messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
             };
@@ -599,6 +605,19 @@ impl<'u> Assign<'u> {
             return;
         }
         if adr >= self.firstadr && self.trackable(adr) && !self.inits.is_member(adr) {
+            let key = if self.ecj && self.missing_default {
+                match key {
+                    messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED => {
+                        messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT
+                    }
+                    messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED => {
+                        messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT
+                    }
+                    _ => key,
+                }
+            } else {
+                key
+            };
             let name = self.vars[adr].name;
             self.error(key, pos, name);
             if !self.ecj {
@@ -971,6 +990,9 @@ impl<'u> Assign<'u> {
         let prev_pending = std::mem::take(&mut self.pending);
         self.uninits.exclude_from(self.firstadr);
         self.returnadr = self.nextadr;
+        let missing_default = self.missing_default;
+        self.missing_default =
+            self.ecj && crate::flow::missing_default_in(&l.body, self.missing_default_ignored);
         self.lambda_ranges.push(l.locals);
         for &p in &l.params {
             let adr = self.new_local(p);
@@ -978,6 +1000,7 @@ impl<'u> Assign<'u> {
         }
         self.stats(&l.body.stmts);
         self.lambda_ranges.pop();
+        self.missing_default = missing_default;
         self.returnadr = returnadr;
         self.uninits = prev_uninits;
         self.uninits_try = prev_uninits_try;
@@ -1040,9 +1063,13 @@ impl<'u> Assign<'u> {
                 self.tables.pop();
             }
             Initializer::Block { locals, body, .. } => {
+                let missing_default = self.missing_default;
+                self.missing_default =
+                    self.ecj && crate::flow::missing_default_in(body, self.missing_default_ignored);
                 self.tables.push((locals, vec![None; locals.len()]));
                 self.block(body);
                 self.tables.pop();
+                self.missing_default = missing_default;
             }
         }
     }
@@ -1430,14 +1457,6 @@ impl<'u> Assign<'u> {
     }
 
     fn switch(&mut self, sw: &SwitchStmt, expression: bool, cond: bool) {
-        if let Some(nf) = self.null_fields
-            && self.lambda_ranges.is_empty()
-            && sw.info.enum_selector
-            && (expression || nf.missing_default_ignored)
-            && !sw.cases.iter().any(|c| c.is_default)
-        {
-            self.missing_default = true;
-        }
         let saved = std::mem::take(&mut self.pending);
         let nextadr_prev = self.nextadr;
         self.scan_expr(&sw.selector);
@@ -1625,7 +1644,8 @@ impl<'u> Assign<'u> {
         {
             self.instance_initializers(true);
         }
-        self.missing_default = false;
+        self.missing_default =
+            self.ecj && crate::flow::missing_default_in(body, self.missing_default_ignored);
         self.block(body);
         let ecj_fields = self.ecj && ctor && !generated;
         if ecj_fields {
@@ -1645,8 +1665,13 @@ impl<'u> Assign<'u> {
             let hint = self.missing_default;
             for adr in missing {
                 if self.vars[adr].is_final {
+                    let key = if hint {
+                        messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT
+                    } else {
+                        messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+                    };
                     self.diagnostics.push(
-                        Diagnostic::error(messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED)
+                        Diagnostic::error(key)
                             .arg(self.vars[adr].name.to_string())
                             .at(Span::new(self.file, range)),
                     );
@@ -1728,6 +1753,7 @@ pub fn assign(
     facts: &FlowFacts,
     anon_reads: &AnonReads<'_>,
     ecj: bool,
+    missing_default_ignored: bool,
     null_fields: Option<&NullFields>,
 ) -> AssignResult {
     let mut a = Assign {
@@ -1767,6 +1793,7 @@ pub fn assign(
         resource_scans: Vec::new(),
         ecj,
         null_fields,
+        missing_default_ignored,
         missing_default: false,
     };
     let blank = |f: &FieldUnit| f.flags.contains(Flags::FINAL) && !f.has_init;

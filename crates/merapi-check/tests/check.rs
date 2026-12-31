@@ -66,6 +66,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
                     None,
                     |_| None,
                     db.options.javac,
+                    false,
                 ));
             }
             units.extend(a.units);

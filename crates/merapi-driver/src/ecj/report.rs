@@ -738,6 +738,8 @@ impl EcjReport {
                 {
                     2u8
                 } else if d.key == merapi_check::messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+                    || d.key
+                        == merapi_check::messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT
                     || d.key == merapi_check::messages::VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR
                     || d.key == merapi_check::ecj_messages::UNINITIALIZED_NON_NULL_FIELD
                     || d.key

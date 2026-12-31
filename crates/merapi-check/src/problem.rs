@@ -103,7 +103,9 @@ fn context(root: &SyntaxNode, problem: &Problem) -> Ctx {
             None => Ctx::File,
         };
     }
-    if problem.key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED {
+    if problem.key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+        || problem.key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT
+    {
         return match innermost_class_at(root, pos) {
             Some(class) => Ctx::Ctor {
                 class,

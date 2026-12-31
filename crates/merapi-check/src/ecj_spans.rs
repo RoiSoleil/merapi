@@ -112,7 +112,12 @@ pub fn skip_unreachable(sources: &crate::Sources, found: &mut Vec<Diagnostic>) {
 }
 
 pub fn missing_return(sources: &crate::Sources, d: &mut Diagnostic) {
-    if d.key != crate::messages::MISSING_RETURN || d.args.first().is_none_or(|a| !a.is_empty()) {
+    if d.key != crate::messages::MISSING_RETURN
+        && d.key != crate::messages::MISSING_RETURN_HINT_MISSING_DEFAULT
+    {
+        return;
+    }
+    if d.args.first().is_none_or(|a| !a.is_empty()) {
         return;
     }
     let Some(span) = d.primary.as_ref().map(|l| l.span) else {
@@ -514,7 +519,9 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
         let implicit = trimmed_range(&call).start() == name.start();
         return (implicit && range.contains_range(name)).then_some(name);
     }
-    if key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED {
+    if key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+        || key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT
+    {
         let dot = root.token_at_offset(range.start()).right_biased();
         let dot = dot.filter(|t| t.kind() == DOT)?;
         return std::iter::successors(dot.next_token(), |t| t.next_token())
@@ -916,6 +923,8 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
                     .map(|n| trimmed_range(&n))
             } else if key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
                 || key == messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+                || key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT
+                || key == messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT
                 || key == messages::VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR
                 || key == messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR
                 || key == messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL

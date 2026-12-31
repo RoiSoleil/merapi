@@ -2908,6 +2908,9 @@ fn attempt(
             );
             (merapi_check::unused::UseIndex::new(&sources_db), tainted)
         });
+        let missing_default_ignored = options.ecj.as_ref().is_some_and(|c| {
+            c.get("org.eclipse.jdt.core.compiler.problem.missingDefaultCase") == "ignore"
+        });
         let null_env = options
             .ecj
             .as_ref()
@@ -2965,6 +2968,7 @@ fn attempt(
                                 .flatten()
                         },
                         sources_db.options.javac,
+                        missing_default_ignored,
                     );
                     if options.ecj.is_some() {
                         merapi_check::ecj_spans::skip_unreachable(&sources_db, &mut flow);

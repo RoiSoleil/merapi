@@ -633,7 +633,77 @@ pub(crate) fn block_facts(file: FileId, block: &Block) -> FlowFacts {
     flow.facts
 }
 
-pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts) {
+pub(crate) fn missing_default_in(body: &Block, missing_default_ignored: bool) -> bool {
+    fn switch_missing(sw: &SwitchStmt, expression: bool, ignored: bool) -> bool {
+        sw.info.enum_selector && (expression || ignored) && !sw.cases.iter().any(|c| c.is_default)
+    }
+    fn expr(e: &Expr, ignored: bool) -> bool {
+        match &e.kind {
+            ExprKind::Switch(sw) => {
+                if switch_missing(sw, true, ignored) {
+                    return true;
+                }
+                if expr(&sw.selector, ignored) {
+                    return true;
+                }
+                for c in &sw.cases {
+                    if c.label_exprs.iter().any(|le| expr(le, ignored)) {
+                        return true;
+                    }
+                    if let Some(guard) = &c.guard
+                        && expr(guard, ignored)
+                    {
+                        return true;
+                    }
+                    if c.stmts.iter().any(|st| stmt(st, ignored)) {
+                        return true;
+                    }
+                }
+                false
+            }
+            ExprKind::Let { stmts, expr: tail } => {
+                stmts.iter().any(|st| stmt(st, ignored)) || expr(tail, ignored)
+            }
+            _ => {
+                let mut found = false;
+                e.for_each_child(&mut |child| {
+                    if !found && expr(child, ignored) {
+                        found = true;
+                    }
+                });
+                found
+            }
+        }
+    }
+    fn stmt(s: &Stmt, ignored: bool) -> bool {
+        if let StmtKind::Switch(sw) = &s.kind
+            && switch_missing(sw, false, ignored)
+        {
+            return true;
+        }
+        let found = std::cell::Cell::new(false);
+        s.for_each_part(
+            &mut |e| {
+                if !found.get() && expr(e, ignored) {
+                    found.set(true);
+                }
+            },
+            &mut |child| {
+                if !found.get() && stmt(child, ignored) {
+                    found.set(true);
+                }
+            },
+        );
+        found.get()
+    }
+    body.stmts.iter().any(|s| stmt(s, missing_default_ignored))
+}
+
+pub fn alive(
+    unit: &ClassUnit,
+    types: &Types<'_>,
+    missing_default_ignored: bool,
+) -> (Vec<Diagnostic>, FlowFacts) {
     let mut flow = Alive {
         names: Vec::new(),
         unnamed: Vec::new(),
@@ -709,8 +779,13 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
             } else {
                 TextRange::empty(body.end)
             };
+            let key = if types.syms.ecj && missing_default_in(body, missing_default_ignored) {
+                messages::MISSING_RETURN_HINT_MISSING_DEFAULT
+            } else {
+                messages::MISSING_RETURN
+            };
             flow.diagnostics.push(
-                Diagnostic::error(messages::MISSING_RETURN)
+                Diagnostic::error(key)
                     .arg(match unknown {
                         true => String::new(),
                         false => types.display(&m.ret),
@@ -729,12 +804,13 @@ pub fn flow_nest(
     null: Option<(&crate::enter::Sources, &crate::ecjflow::nulls::NullEnv<'_>)>,
     root: impl Fn(&[Diagnostic]) -> Option<merapi_syntax::SyntaxNode>,
     javac: u32,
+    missing_default_ignored: bool,
 ) -> Vec<Diagnostic> {
     crate::types::clear_captures();
     let mut diagnostics = Vec::new();
     let mut facts = Vec::with_capacity(units.len());
     for unit in units {
-        let (d, f) = alive(unit, types);
+        let (d, f) = alive(unit, types, missing_default_ignored);
         diagnostics.extend(d);
         facts.push(f);
     }
@@ -772,11 +848,16 @@ pub fn flow_nest(
                 })
                 .collect(),
             anno: n.nonnull_name.clone(),
-            missing_default_ignored: null
-                .is_some_and(|(_, env)| env.options.missing_default_ignored),
         });
         let (assign, not_effectively_final, clear_events, capture_events, resource_scans) =
-            crate::assign::assign(unit, f, &anon_reads, types.syms.ecj, null_fields.as_ref());
+            crate::assign::assign(
+                unit,
+                f,
+                &anon_reads,
+                types.syms.ecj,
+                missing_default_ignored,
+                null_fields.as_ref(),
+            );
         if !types.syms.ecj {
             repeat_unused_resources(&mut diagnostics, &resource_scans);
         }

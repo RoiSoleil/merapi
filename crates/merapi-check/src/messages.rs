@@ -147,6 +147,14 @@ pub const MISSING_RETURN: MessageKey = MessageKey {
     raw: "compiler.err.missing.ret.stmt",
 };
 
+pub const MISSING_RETURN_HINT_MISSING_DEFAULT: MessageKey = MessageKey {
+    code: "M4763",
+    merapi: "missing return statement in a method returning `{0}`",
+    javac: "missing return statement",
+    ecj: "This method must return a result of type {0}. Note that a problem regarding missing 'default:' on 'switch' has been suppressed, which is perhaps related to this problem",
+    raw: "compiler.err.missing.ret.stmt",
+};
+
 pub const UNREACHABLE: MessageKey = MessageKey {
     code: "M2009",
     merapi: "unreachable statement",
@@ -464,6 +472,22 @@ pub const FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED: MessageKey = MessageKey {
     merapi: "final field `{0}` might not have been initialized",
     javac: "variable {0} might not have been initialized",
     ecj: "The blank final field {0} may not have been initialized",
+    raw: "compiler.err.var.might.not.have.been.initialized: {0}",
+};
+
+pub const VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT: MessageKey = MessageKey {
+    code: "M4764",
+    merapi: "variable `{0}` might not have been initialized",
+    javac: "variable {0} might not have been initialized",
+    ecj: "The local variable {0} may not have been initialized. Note that a problem regarding missing 'default:' on 'switch' has been suppressed, which is perhaps related to this problem",
+    raw: "compiler.err.var.might.not.have.been.initialized: {0}",
+};
+
+pub const FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT: MessageKey = MessageKey {
+    code: "M4765",
+    merapi: "final field `{0}` might not have been initialized",
+    javac: "variable {0} might not have been initialized",
+    ecj: "The blank final field {0} may not have been initialized. Note that a problem regarding missing 'default:' on 'switch' has been suppressed, which is perhaps related to this problem",
     raw: "compiler.err.var.might.not.have.been.initialized: {0}",
 };
 

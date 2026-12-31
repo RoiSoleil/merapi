@@ -837,10 +837,13 @@ impl Tainted {
         const KEYS: &[MessageKey] = &[
             messages::UNREACHABLE,
             messages::MISSING_RETURN,
+            messages::MISSING_RETURN_HINT_MISSING_DEFAULT,
             messages::INITIALIZER_MUST_COMPLETE,
             messages::RULE_COMPLETES_NORMALLY,
             messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED,
             messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED,
+            messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT,
+            messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED_HINT_MISSING_DEFAULT,
             messages::VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR,
             crate::ecj_messages::UNINITIALIZED_NON_NULL_FIELD,
             crate::ecj_messages::UNINITIALIZED_NON_NULL_FIELD_HINT_MISSING_DEFAULT,
