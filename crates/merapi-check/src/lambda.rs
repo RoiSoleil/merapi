@@ -1264,10 +1264,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                 && !(self.syms().ecj && block_has_bare_return(&block))
             {
                 let at = self.lambda_target_span(l, self.span_at(lambda_pos, node));
-                let missing = "bad return type in lambda expression\n  missing return value";
+                let missing = if self.types().syms.raw && !self.syms().ecj {
+                    format!(
+                        "bad return type in lambda expression\n  (compiler.misc.missing.ret.val: {})",
+                        self.display(ret)
+                    )
+                } else {
+                    "bad return type in lambda expression\n  missing return value".to_string()
+                };
                 self.functional_error(
                     at,
-                    &self.in_context(node, missing),
+                    &self.in_context(node, &missing),
                     &format!(
                         "This lambda expression must return a result of type {}",
                         self.display(ret)
@@ -1637,10 +1644,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if !broken {
                     let shown = self.display(ty);
                     let owner = r.syntax().ancestors().find(|a| a.kind() == LAMBDA_EXPR);
-                    let missing = "bad return type in lambda expression\n  missing return value";
+                    let missing = if self.types().syms.raw && !self.syms().ecj {
+                        format!(
+                            "bad return type in lambda expression\n  (compiler.misc.missing.ret.val: {})",
+                            self.display(ty)
+                        )
+                    } else {
+                        "bad return type in lambda expression\n  missing return value".to_string()
+                    };
                     let missing = match owner {
-                        Some(l) => self.in_context(&l, missing),
-                        None => missing.to_string(),
+                        Some(l) => self.in_context(&l, &missing),
+                        None => missing,
                     };
                     self.functional_error(
                         at,
@@ -3280,14 +3294,6 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                         pos,
                         MethodCheckDetail::functional(pos, "unexpected return value"),
                     ));
-                }
-                (None, false)
-                    if self.explicit.is_some()
-                        && self.env.types().syms.raw
-                        && !self.env.syms().ecj =>
-                {
-                    let missing = MethodCheckDetail::functional(pos, "missing return value");
-                    return Err(self.wrap_return(pos, missing));
                 }
                 (None, false) => {
                     return Err(self.wrap_return(pos, self.env.missing_return(cx, pos, ret, false)));
