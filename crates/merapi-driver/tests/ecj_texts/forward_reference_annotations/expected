@@ -1,0 +1,23 @@
+false
+----------
+1. ERROR in A.java (at line 3)
+	@Ann(m=foo)
+	       ^^^
+Cannot reference a field before it is defined
+----------
+2. ERROR in A.java (at line 3)
+	@Ann(m=foo)
+	       ^^^
+Missing cannot be resolved to a type
+----------
+3. ERROR in A.java (at line 4)
+	Missing foo;
+	^^^^^^^
+Missing cannot be resolved to a type
+----------
+4. ERROR in A.java (at line 5)
+	@Ann(m=zzz)
+	       ^^^
+Cannot reference a field before it is defined
+----------
+4 problems (4 errors)
