@@ -957,7 +957,7 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                     } else if cx.info.is_interface() {
                         format!(
                             "{} {} must extend sealed interface",
-                            cx.types.kind_name(sub),
+                            cx.types.javac_kind_name(sub),
                             cx.types.class_display(sub)
                         )
                     } else {
