@@ -5147,7 +5147,8 @@ pub fn attribute_with<'a>(
         let mut attr = Attr::new(&cx, false);
         let at = attr.span_at(decl_pos, &class_node);
         attr.lint_dep_ann(
-            (ecj || deprecation != Flags(0))
+            (ecj || (deprecation != Flags(0)
+                && class_node.kind() != merapi_syntax::SyntaxKind::PACKAGE_DECL))
                 && crate::enter::javadoc_deprecated(&class_node)
                 && crate::enter::deprecation_flags(decl_mods.as_ref()) == 0,
             decl_mods.as_ref(),
