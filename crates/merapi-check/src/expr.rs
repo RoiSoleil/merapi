@@ -8224,6 +8224,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         pos: TextSize,
     ) {
         let sources = self.cx.sources;
+        if !self.syms().ecj
+            && sources.options.javac >= 25
+            && let Some(node) = sources.class_node(self.cx.index)
+            && self.local_class_from_static(site, &node, at.range.start())
+        {
+            *call = Expr::error(pos);
+            return;
+        }
         if !sources.has_outer_instance(self.model(), site) {
             if qualifier.is_some() {
                 let (at, shown) = if self.syms().ecj {

@@ -1145,6 +1145,7 @@ errors/local-annotation-targets
 errors/local-class-annotation-scope
 errors/local-class-member-type-scope
 errors/local-class-names-skip-explicit-classes
+errors/local-class-static-extension
 errors/local-class-static-instantiation
 errors/local-cyclic-duplicate
 errors/local-enum-permitted-order
