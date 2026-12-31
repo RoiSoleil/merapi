@@ -1342,6 +1342,7 @@ errors/return-outside-method
 errors/returns
 errors/rewritten-argument-mismatches
 errors/safe-varargs-placement
+errors/same-binary-name
 errors/same-erasure-methods
 errors/sealed-casts-disjoint
 errors/sealed-errors

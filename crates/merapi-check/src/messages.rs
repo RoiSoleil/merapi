@@ -1979,6 +1979,14 @@ pub const ENUM_NO_FINALIZE: MessageKey = MessageKey {
     raw: "compiler.err.enum.no.finalize",
 };
 
+pub const SAME_BINARY_NAME: MessageKey = MessageKey {
+    code: "M4773",
+    merapi: "classes `{0}` and `{1}` have the same binary name",
+    javac: "classes: {0} and {1} have the same binary name",
+    ecj: "The nested type {1} cannot hide an enclosing type",
+    raw: "compiler.err.same.binary.name: {0}, {1}",
+};
+
 pub const INVALID_SUPERTYPE_RECORD: MessageKey = MessageKey {
     code: "M4150",
     merapi: "classes cannot directly extend `{0}`",

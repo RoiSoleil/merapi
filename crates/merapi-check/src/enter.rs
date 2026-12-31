@@ -1433,6 +1433,13 @@ struct Pending {
 }
 
 #[derive(Clone, Copy)]
+struct SeenClass {
+    kind_name: &'static str,
+    simple: Symbol,
+    member_owner: Option<Symbol>,
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct Place {
     encl: usize,
     encl_name: Symbol,
@@ -1447,7 +1454,7 @@ struct Discover<'a> {
     classes: Vec<SourceClass>,
     pending: Vec<Pending>,
     base: usize,
-    seen: FxHashMap<(ModuleId, Symbol), &'static str>,
+    seen: FxHashMap<(ModuleId, Symbol), SeenClass>,
     reserved: &'a FxHashSet<(ModuleId, Symbol)>,
     module: ModuleId,
     counters: FxHashMap<(Symbol, Symbol), u32>,
@@ -1714,6 +1721,15 @@ impl Discover<'_> {
         let index = self.base + self.classes.len();
         let key = Symbol::intern(&internal);
         let kind_name = type_kind_name(node.kind());
+        let simple_symbol = Symbol::intern(&simple);
+        let member_owner = if kind == NestKind::Member {
+            outer
+                .and_then(|o| o.checked_sub(self.base))
+                .and_then(|o| self.pending.get(o))
+                .map(|p| Symbol::intern(&p.internal))
+        } else {
+            None
+        };
         let reserved = !self.ecj
             && !self.reserved.is_empty()
             && self.reserved.contains(&(self.module, key))
@@ -1724,7 +1740,11 @@ impl Discover<'_> {
             match self.seen.entry((self.module, key)) {
                 std::collections::hash_map::Entry::Occupied(e) => Some(*e.get()),
                 std::collections::hash_map::Entry::Vacant(e) => {
-                    e.insert(kind_name);
+                    e.insert(SeenClass {
+                        kind_name,
+                        simple: simple_symbol,
+                        member_owner,
+                    });
                     None
                 }
             }
@@ -1734,7 +1754,7 @@ impl Discover<'_> {
             id: self.object,
             file: self.file_index,
             node: NodeRef::of(node),
-            simple_name: Symbol::intern(&simple),
+            simple_name: simple_symbol,
             is_interface,
             supported: supported && !duplicate,
             kind,
@@ -1774,31 +1794,40 @@ impl Discover<'_> {
                 .filter(|_| kind == NestKind::Member)
                 .and_then(|o| o.checked_sub(self.base))
                 .filter(|&o| o < self.classes.len() && o < self.pending.len());
-            let d = match outer {
-                Some(o) => {
-                    let current = self.classes.len() - 1;
-                    Diagnostic::error(messages::DUPLICATE_NESTED_TYPE)
-                        .arg(existing)
-                        .arg(if self.ecj {
-                            simple.clone()
-                        } else {
-                            let name = self.classes[current].simple_name;
-                            let same = |c: &SourceClass| {
-                                c.kind == NestKind::Member
-                                    && c.simple_name == name
-                                    && c.outer == self.classes[current].outer
-                            };
-                            let first = self.classes.iter().position(same);
-                            self.javac_inner_name(first.unwrap_or(current))
-                        })
-                        .arg(type_kind_name(self.classes[o].node.kind))
-                        .arg(self.javac_inner_name(o))
+            let same_binary = !self.ecj
+                && kind == NestKind::Member
+                && (existing.simple != simple_symbol || existing.member_owner != member_owner);
+            let d = if same_binary {
+                Diagnostic::error(messages::SAME_BINARY_NAME)
+                    .arg(existing.simple.as_str())
+                    .arg(simple.as_str())
+            } else {
+                match outer {
+                    Some(o) => {
+                        let current = self.classes.len() - 1;
+                        Diagnostic::error(messages::DUPLICATE_NESTED_TYPE)
+                            .arg(existing.kind_name)
+                            .arg(if self.ecj {
+                                simple.clone()
+                            } else {
+                                let name = self.classes[current].simple_name;
+                                let same = |c: &SourceClass| {
+                                    c.kind == NestKind::Member
+                                        && c.simple_name == name
+                                        && c.outer == self.classes[current].outer
+                                };
+                                let first = self.classes.iter().position(same);
+                                self.javac_inner_name(first.unwrap_or(current))
+                            })
+                            .arg(type_kind_name(self.classes[o].node.kind))
+                            .arg(self.javac_inner_name(o))
+                    }
+                    None => Diagnostic::error(messages::DUPLICATE_CLASS).arg(if self.ecj {
+                        simple.clone()
+                    } else {
+                        internal.replace(['/', '$'], ".")
+                    }),
                 }
-                None => Diagnostic::error(messages::DUPLICATE_CLASS).arg(if self.ecj {
-                    simple.clone()
-                } else {
-                    internal.replace(['/', '$'], ".")
-                }),
             };
             self.diagnostics.push(d.at(name_span));
         } else if reserved {
@@ -2588,7 +2617,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     let mut diagnostics = Vec::new();
     let mut files = Vec::new();
     let mut classes: Vec<SourceClass> = Vec::new();
-    let mut seen_global: FxHashSet<(ModuleId, Symbol)> = FxHashSet::default();
+    let mut seen_global: FxHashMap<(ModuleId, Symbol), SeenClass> = FxHashMap::default();
     let mut pending: Vec<Pending> = Vec::new();
     let mut anon_next: FxHashMap<usize, u32> = FxHashMap::default();
     struct FileEnter {
@@ -2602,7 +2631,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     }
     let discover_file = |file_index: usize,
                          unit: &ParsedFile,
-                         seen: FxHashMap<(ModuleId, Symbol), &'static str>,
+                         seen: FxHashMap<(ModuleId, Symbol), SeenClass>,
                          reserved: &FxHashSet<(ModuleId, Symbol)>|
      -> FileEnter {
         let root = ast::CompilationUnit::cast_root(SyntaxNode::new_root(unit.green.clone()));
@@ -2905,10 +2934,10 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     for ((file_index, unit), mut result) in units.into_iter().enumerate().zip(results) {
         if result.pending.iter().enumerate().any(|(i, p)| {
             let key = (unit.module, Symbol::intern(&p.internal));
-            seen_global.contains(&key)
+            seen_global.contains_key(&key)
                 || (explicit.contains(&key) && local_derived(&result.classes, i))
         }) {
-            let seen = seen_global.iter().map(|&key| (key, "class")).collect();
+            let seen = seen_global.clone();
             result = discover_file(file_index, &unit, seen, &explicit);
         }
         let FileEnter {
@@ -2923,11 +2952,35 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         let base = classes.len();
         let diag_base = diagnostics.len();
         let mut dup_diags: Vec<(usize, Diagnostic)> = Vec::new();
-        for (local_i, p) in pending_local.iter_mut().enumerate() {
-            let key = (unit.module, Symbol::intern(&p.internal));
-            if p.duplicate || seen_global.insert(key) {
+        for local_i in 0..pending_local.len() {
+            if pending_local[local_i].duplicate {
                 continue;
             }
+            let key = (
+                unit.module,
+                Symbol::intern(&pending_local[local_i].internal),
+            );
+            if !seen_global.contains_key(&key) {
+                let class = &classes_local[local_i];
+                let member_owner = if class.kind == NestKind::Member {
+                    class
+                        .outer
+                        .and_then(|o| pending_local.get(o))
+                        .map(|p| Symbol::intern(&p.internal))
+                } else {
+                    None
+                };
+                seen_global.insert(
+                    key,
+                    SeenClass {
+                        kind_name: type_kind_name(class.node.kind),
+                        simple: class.simple_name,
+                        member_owner,
+                    },
+                );
+                continue;
+            }
+            let p = &mut pending_local[local_i];
             p.duplicate = true;
             classes_local[local_i].supported = false;
             dup_diags.push((

@@ -1370,6 +1370,7 @@ errors/restricted-type-names
 errors/return-outside-method
 errors/rewritten-argument-mismatches
 errors/safe-varargs-placement
+errors/same-binary-name
 errors/same-erasure-methods
 errors/sealed-casts-disjoint
 errors/sealed-casts-since-24
