@@ -873,6 +873,7 @@ impl Attr<'_, '_> {
         let elided = args.len() == 1 && args[0].kind() != ANNOTATION_PAIR;
         let mut values = Vec::new();
         let mut assigned: Vec<(Symbol, SyntaxNode, merapi_span::Span)> = Vec::new();
+        let mut assigned_methods: Vec<Symbol> = Vec::new();
         let mut ok = true;
         for arg in &args {
             let (name, name_pos, value) = if elided {
@@ -919,13 +920,20 @@ impl Attr<'_, '_> {
             } else {
                 self.span_at(name_pos, arg)
             };
-            let Some((element_ty, deprecated)) = self.annotation_element(ty, name, name_at) else {
+            let Some((element_ty, deprecated, descriptor)) =
+                self.annotation_element(ty, name, name_at)
+            else {
                 ok = false;
                 if !self.syms().ecj {
                     let _ = self.element_value(&Type::Error, &value);
                 }
                 continue;
             };
+            if !self.syms().ecj
+                && let Some(descriptor) = descriptor
+            {
+                assigned_methods.push(descriptor);
+            }
             if self.syms().ecj {
                 self.ecj_deprecated_element(ty, name, deprecated, name_pos);
             } else if self.cx.sources.options.javac >= 21
@@ -982,11 +990,15 @@ impl Attr<'_, '_> {
                     .iter()
                     .filter(|m| {
                         !m.flags.contains(Flags::STATIC)
-                            && m.params.is_empty()
                             && !m.flags.contains(Flags::ANNOTATION_DEFAULT)
                             && !m.is_constructor()
                             && !m.is_static_init()
-                            && !assigned.iter().any(|(n, _, _)| *n == m.name)
+                            && if self.syms().ecj {
+                                m.params.is_empty()
+                                    && !assigned.iter().any(|(n, _, _)| *n == m.name)
+                            } else {
+                                !assigned_methods.contains(&m.descriptor)
+                            }
                     })
                     .map(|m| m.name.as_str().to_string())
                     .collect()
@@ -1099,15 +1111,25 @@ impl Attr<'_, '_> {
         ty: ClassId,
         name: Symbol,
         at: merapi_span::Span,
-    ) -> Option<(Type, Flags)> {
+    ) -> Option<(Type, Flags, Option<Symbol>)> {
         let model = self.model();
         if let Ok(info) = model.complete(ty)
             && let Some(m) = info
                 .methods
                 .iter()
-                .find(|m| m.name == name && m.params.is_empty() && !m.flags.contains(Flags::STATIC))
+                .find(|m| m.name == name && !m.flags.contains(Flags::STATIC) && m.params.is_empty())
+                .or_else(|| {
+                    (!self.syms().ecj).then(|| {
+                        info.methods.iter().find(|m| {
+                            m.name == name
+                                && !m.flags.contains(Flags::STATIC)
+                                && m.params.len() == 1
+                                && m.flags.contains(Flags::VARARGS)
+                        })
+                    })?
+                })
         {
-            return Some((m.ret.clone(), m.flags));
+            return Some((m.ret.clone(), m.flags, Some(m.descriptor)));
         }
         let inherited = self
             .model()

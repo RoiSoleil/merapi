@@ -14135,3 +14135,21 @@ fn default_and_abstract_methods_are_not_ambiguous_like_ecj() {
         verdict("21", &source, accepted);
     }
 }
+
+#[test]
+fn varargs_annotation_elements_are_not_members_like_ecj() {
+    check(
+        r#"@BadAnnotation(1)
+@interface BadAnnotation {
+    int value(int... illegal);
+}
+"#,
+        &[
+            (
+                1,
+                r#"The attribute value is undefined for the annotation type BadAnnotation"#,
+            ),
+            (3, r#"Annotation attributes cannot have parameters"#),
+        ],
+    );
+}

@@ -557,6 +557,7 @@ errors/annotation-of-unresolved-import
 errors/annotation-places
 errors/annotation-targets
 errors/annotation-values
+errors/annotation-varargs-element
 errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
