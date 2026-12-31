@@ -8496,7 +8496,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 if let [cand] = h.cands.as_slice() {
                     let (_, params) = self.declared_method_text(cand);
-                    let desc = format!("{name}({params})");
+                    let mut desc = format!("{name}({params})");
+                    if !self.cx.sources.options.ecj.active
+                        && let Some(info) = cand.method.and_then(|m| self.model().method(m))
+                    {
+                        let mut tvars: Vec<merapi_model::TypeVarId> = self
+                            .model()
+                            .complete(cand.owner)
+                            .map(|c| c.type_params.to_vec())
+                            .unwrap_or_default();
+                        tvars.extend(info.type_params.iter().copied());
+                        let tvars = crate::check::type_params_prefix(self.types(), &tvars);
+                        desc = format!("{tvars}{desc}");
+                    }
                     self.error(Self::access_error_key(cand.flags), at, &[desc, name]);
                     let created = site_ty.clone();
                     return (Expr::new(ExprKind::Error, created.clone(), pos), created);
@@ -8504,7 +8516,26 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             match hidden.as_ref().map(|h| h.flags) {
                 Some(flags) => {
-                    let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
+                    let mut desc = format!("{name}({})", self.arg_list(&cargs.exprs));
+                    if !self.cx.sources.options.ecj.active
+                        && let Some(h) = &hidden
+                        && let [cand] = h.cands.as_slice()
+                        && let Some(info) = cand.method.and_then(|m| self.model().method(m))
+                    {
+                        let params = self.types().method_params(
+                            cand.method,
+                            &info.params,
+                            info.is_varargs(),
+                        );
+                        let mut tvars: Vec<merapi_model::TypeVarId> = self
+                            .model()
+                            .complete(cand.owner)
+                            .map(|c| c.type_params.to_vec())
+                            .unwrap_or_default();
+                        tvars.extend(info.type_params.iter().copied());
+                        let tvars = crate::check::type_params_prefix(self.types(), &tvars);
+                        desc = format!("{tvars}{name}({params})");
+                    }
                     self.error(Self::access_error_key(flags), at, &[desc, name]);
                 }
                 None if self.model().complete(site).is_ok_and(|i| {
