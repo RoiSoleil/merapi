@@ -582,6 +582,7 @@ errors/annotation-decls
 errors/annotation-element-modifiers
 errors/annotation-header-location
 errors/annotation-locals
+errors/annotation-not-annotation-type
 errors/annotation-of-unresolved-import
 errors/annotation-places
 errors/annotation-targets

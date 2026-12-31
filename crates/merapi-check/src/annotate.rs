@@ -434,9 +434,17 @@ impl Attr<'_, '_> {
                 self.error(messages::NOT_ANNOTATION_TYPE, at, &[shown]);
             } else {
                 let annotation = self.model().find("java/lang/annotation/Annotation");
-                let named = annotation.map(|a| self.display(&Type::class(a)));
-                let args = [shown, named.unwrap_or_else(|| "Annotation".to_string())];
-                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+                let subtype = annotation.is_some_and(|a| {
+                    self.types()
+                        .is_subtype(&Type::TypeVar(var), &Type::class(a))
+                });
+                if subtype {
+                    self.error(messages::NOT_ANNOTATION_TYPE, at, &[shown]);
+                } else {
+                    let named = annotation.map(|a| self.display(&Type::class(a)));
+                    let args = [shown, named.unwrap_or_else(|| "Annotation".to_string())];
+                    self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+                }
             }
             return None;
         }
@@ -820,11 +828,13 @@ impl Attr<'_, '_> {
         if let Some(e) = expected
             && e != ty
         {
-            let args = [
-                self.display(&Type::class(ty)),
-                self.display(&Type::class(e)),
-            ];
-            self.error(messages::INCOMPATIBLE_TYPES, name_at, &args);
+            let shown = self.display(&Type::class(ty));
+            if !self.syms().ecj && self.types().is_subclass(ty, e) && !self.is_annotation_type(ty) {
+                self.error(messages::NOT_ANNOTATION_TYPE, name_at, &[shown]);
+            } else {
+                let args = [shown, self.display(&Type::class(e))];
+                self.error(messages::INCOMPATIBLE_TYPES, name_at, &args);
+            }
             if !self.syms().ecj {
                 self.values_of_missing_annotation(a);
             }
