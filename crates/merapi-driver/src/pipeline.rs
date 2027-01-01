@@ -3472,13 +3472,108 @@ fn attempt(
         let file_classes = std::cell::OnceCell::<Vec<Vec<usize>>>::new();
         let mut generated_units: Vec<(usize, Vec<merapi_check::ir::ClassUnit>)> = Vec::new();
         let mut paused: FxHashMap<usize, Vec<(usize, Vec<Diagnostic>)>> = FxHashMap::default();
-        while let Some((k, attr_part)) = schedule.next(|| {
-            silent
-                || stop(
-                    CompileState::TransTypes,
-                    reporter.error_count() + pending_bad,
-                )
-        }) {
+        let verbose_policy = options.ecj.is_none()
+            && options.flags.iter().any(|f| {
+                f == "-XDverboseCompilePolicy" || f.starts_with("-XDverboseCompilePolicy=")
+            });
+        let mut policy = schedule.policy_steps(options, verbose_policy);
+        loop {
+            let (k, attr_part) = if let Some(steps) = &mut policy {
+                let Some((k, state, boundary)) = steps.next() else {
+                    break;
+                };
+                let errors = reporter.error_count() + pending_bad;
+                if boundary && stop(CompileState::Attr, errors) {
+                    break;
+                }
+                let Some((((i, a), flow), _)) = results[k].as_mut() else {
+                    continue;
+                };
+                let class = &sources_db.classes()[*i];
+                if state != CompileState::Attr && stop(state, errors) {
+                    continue;
+                }
+                if verbose_policy
+                    && state != CompileState::Generate
+                    && (state != CompileState::Warn || jdk >= 25)
+                {
+                    let phase = match state {
+                        CompileState::Attr => "attribute",
+                        CompileState::Flow => "flow",
+                        CompileState::Warn => "warn",
+                        CompileState::TransTypes => "desugar",
+                        _ => unreachable!(),
+                    };
+                    let _ = writeln!(
+                        reporter.out.stderr,
+                        "[{phase} {}]",
+                        sources_db.canonical_name(&model, class.id)
+                    );
+                }
+                match state {
+                    CompileState::Attr => (k, true),
+                    CompileState::Flow => {
+                        if let Some((flow, _)) = flow {
+                            reporter.emit(flow);
+                            if !stop(CompileState::Flow, reporter.error_count() + pending_bad) {
+                                reporter.emit(&a.find);
+                            }
+                        }
+                        continue;
+                    }
+                    CompileState::Warn => {
+                        if let Some((_, warn)) = flow {
+                            reporter.emit(warn);
+                        }
+                        continue;
+                    }
+                    CompileState::TransTypes => {
+                        reporter.emit(&std::mem::take(&mut lowered[k]));
+                        continue;
+                    }
+                    CompileState::Generate => {
+                        *flow = None;
+                        if verbose_policy {
+                            let mut emitted: Vec<_> = a.units.iter().collect();
+                            emitted.sort_by_key(|u| {
+                                sources_db
+                                    .class_index(u.class)
+                                    .map(|index| sources_db.classes()[index].node.range.end())
+                            });
+                            for unit in emitted {
+                                let name = match sources_db
+                                    .class_index(unit.class)
+                                    .map(|i| &sources_db.classes()[i])
+                                {
+                                    Some(c) if c.kind == merapi_check::NestKind::Anonymous => {
+                                        format!(
+                                            "<anonymous {}>",
+                                            unit.name.as_str().replace('/', ".")
+                                        )
+                                    }
+                                    Some(c) if c.kind == merapi_check::NestKind::Local => {
+                                        c.simple_name.to_string()
+                                    }
+                                    _ => sources_db.canonical_name(&model, unit.class),
+                                };
+                                let _ = writeln!(reporter.out.stderr, "[generate code {name}]");
+                            }
+                        }
+                        (k, false)
+                    }
+                    _ => unreachable!(),
+                }
+            } else if let Some(step) = schedule.next(|| {
+                silent
+                    || stop(
+                        CompileState::TransTypes,
+                        reporter.error_count() + pending_bad,
+                    )
+            }) {
+                step
+            } else {
+                break;
+            };
             if !attr_part {
                 let Some((((i, a), flow), ecj)) = results[k].take() else {
                     continue;
@@ -3615,7 +3710,8 @@ fn attempt(
                     schedule.pause(k, *superclass);
                     paused.insert(k, parts);
                 }
-            } else if options.ecj.is_none()
+            } else if policy.is_none()
+                && options.ecj.is_none()
                 && !silent
                 && (schedule.awaits_superclass(k)
                     || shows_several(&sources_db, &attributed_diagnostics))
@@ -3701,6 +3797,11 @@ fn attempt(
                 attributed_files.insert(sources_db.files[sources_db.classes()[i].file].file);
             }
         }
+        let scheduled_errors = if policy.is_some() && !generated_units.is_empty() {
+            reporter.error_count()
+        } else {
+            0
+        };
         drop(results);
         drop(schedule);
         drop(lowered);
@@ -3834,7 +3935,9 @@ fn attempt(
                 fatal_optional,
             );
         }
-        if (reporter.error_count() > 0 && options.ecj.is_none()) || reporter.late_failed() {
+        if (reporter.error_count() > scheduled_errors && options.ecj.is_none())
+            || reporter.late_failed()
+        {
             reporter.times.mark("report");
             reporter.emit(&drain_newer(&model, options));
             return reporter.finish();
@@ -3856,7 +3959,7 @@ fn attempt(
             for u in todo.iter().filter(|u| u.preview) {
                 reporter.uses_preview(u.file);
             }
-            if reporter.error_count() > 0 {
+            if reporter.error_count() > scheduled_errors {
                 reporter.emit(&drain_newer(&model, options));
                 return reporter.finish();
             }
@@ -4863,6 +4966,76 @@ struct Schedule<'a> {
 }
 
 impl<'a> Schedule<'a> {
+    fn policy_steps(
+        &mut self,
+        options: &Options,
+        verbose: bool,
+    ) -> Option<std::vec::IntoIter<(usize, CompileState, bool)>> {
+        if options.ecj.is_some() {
+            return None;
+        }
+        let policy = options
+            .flags
+            .iter()
+            .rev()
+            .find_map(|s| s.strip_prefix("-XDcompilePolicy="));
+        let by_file = policy == Some("byfile");
+        let simple = policy == Some("simple");
+        if !verbose && !by_file && !simple && policy != Some("bytodo") {
+            return None;
+        }
+        let mut groups = Vec::<Vec<usize>>::new();
+        let mut files = FxHashMap::default();
+        for &k in &self.envs {
+            let group = if simple {
+                0
+            } else if by_file {
+                let file = self.sources.classes()[self.classes[k]].file;
+                *files.entry(file).or_insert(groups.len())
+            } else {
+                groups.len()
+            };
+            if group == groups.len() {
+                groups.push(Vec::new());
+            }
+            groups[group].push(k);
+        }
+        let mut steps = Vec::new();
+        let mut scheduled = FxHashSet::default();
+        for mut group in groups {
+            group.retain(|&k| scheduled.insert(k));
+            for state in [CompileState::Attr, CompileState::Flow, CompileState::Warn] {
+                for (i, &k) in group.iter().enumerate() {
+                    steps.push((k, state, by_file && i == 0 && state == CompileState::Attr));
+                }
+            }
+            let mut lowered = FxHashSet::default();
+            let mut generated = group.clone();
+            for k in group {
+                for dep in self.dependencies(k).into_iter().rev() {
+                    if scheduled.insert(dep) {
+                        generated.push(dep);
+                        for state in [CompileState::Attr, CompileState::Flow, CompileState::Warn] {
+                            steps.push((dep, state, false));
+                        }
+                    }
+                    if generated.contains(&dep) && lowered.insert(dep) {
+                        steps.push((dep, CompileState::TransTypes, false));
+                    }
+                }
+                if lowered.insert(k) {
+                    steps.push((k, CompileState::TransTypes, false));
+                }
+            }
+            steps.extend(
+                generated
+                    .into_iter()
+                    .map(|k| (k, CompileState::Generate, false)),
+            );
+        }
+        Some(steps.into_iter())
+    }
+
     fn in_order(
         model: &'a merapi_model::Model,
         sources: &'a merapi_check::Sources,

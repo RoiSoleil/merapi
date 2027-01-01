@@ -46,6 +46,40 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn compile_policy_orders_phases_and_limits_output_after_errors() {
+    let Some(jdk) = jdk::latest() else { return };
+    for policy in ["simple", "byfile", "bytodo"] {
+        for body in [
+            "class A { class Inner {} } class C {}",
+            "class A {} class C { void f() { missing(); } }",
+        ] {
+            let work = tempfile::tempdir().unwrap();
+            let root = work.path();
+            std::fs::write(root.join("A.java"), body).unwrap();
+            std::fs::write(root.join("B.java"), "class B {}").unwrap();
+            compare_on(
+                &jdk,
+                root,
+                &[
+                    "-XDrawDiagnostics",
+                    "-XDverboseCompilePolicy",
+                    &format!("-XDcompilePolicy={policy}"),
+                    "A.java",
+                    "B.java",
+                ],
+            );
+            for file in ["A.class", "A$Inner.class", "C.class", "B.class"] {
+                assert_eq!(
+                    root.join("found").join(file).exists(),
+                    root.join("expected").join(file).exists(),
+                    "{policy} {body} {file}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn show_class_uses_the_host_compiler_image() {
     let work = tempfile::tempdir().unwrap();
     for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
