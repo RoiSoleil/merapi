@@ -1020,6 +1020,10 @@ impl Checker<'_> {
         };
         if let Some(o) = owner {
             self.complete_hierarchy(o);
+            if !self.sources.options.ecj.active && self.erroneous[o] {
+                self.erroneous[c] = true;
+                self.out.erroneous[c] = true;
+            }
         }
         for q in self.qualifier_classes(c) {
             self.complete_hierarchy(q);

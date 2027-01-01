@@ -46,6 +46,18 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn nested_cycle_checks_stop_at_an_erroneous_owner() {
+    compare_since(
+        21,
+        "class Main<T extends Main.Inner> extends Main {
+    class Inner extends Main.Inner {}
+}
+class Independent extends Independent {}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn misplaced_statements_are_attributed_in_a_block_scope() {
     compare_since(
         25,
