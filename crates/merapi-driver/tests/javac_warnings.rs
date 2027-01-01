@@ -46,6 +46,21 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn static_nested_subclasses_need_an_enclosing_super_instance() {
+    for sub in [
+        "static class C extends B {}",
+        "static class C extends B { C() { super(); } }",
+        "static class C extends B { C(Main m) { m.super(); } }",
+    ] {
+        compare_since(
+            21,
+            &format!("class Main {{ class B {{ {sub} }} }}"),
+            &["-XDrawDiagnostics"],
+        );
+    }
+}
+
+#[test]
 fn erroneous_switch_selectors_only_hide_enum_like_name_errors() {
     compare_since(
         21,

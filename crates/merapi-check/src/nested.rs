@@ -1342,7 +1342,18 @@ impl<'a> Attr<'a, '_> {
             }
         }
         if let Some(at) = at {
-            if let Some(early) = blocked {
+            if blocked.is_some()
+                && skip_this
+                && !self.syms().ecj
+                && self.cx.info.flags.contains(Flags::STATIC)
+            {
+                let shown = self.types().class_display(target);
+                self.error(
+                    messages::NO_ENCL_INSTANCE_IN_SCOPE,
+                    Span::new(at.file, merapi_span::TextRange::empty(pos)),
+                    &[shown],
+                );
+            } else if let Some(early) = blocked {
                 self.this_unavailable(early, at);
             } else {
                 let shown = self.types().class_display(target);
