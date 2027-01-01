@@ -2752,7 +2752,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         Expr::error(at.range.start())
     }
 
-    fn lambda_parameter_call(receiver: &ast::Expr) -> Option<SyntaxNode> {
+    fn lambda_parameter_site(&mut self, receiver: &ast::Expr) -> Option<SyntaxNode> {
         let ast::Expr::NameExpr(name) = crate::lambda::strip_parens(receiver) else {
             return None;
         };
@@ -2763,7 +2763,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             l.parameters().iter().any(|p| p.ty().is_none() && named(p))
         })?;
         let list = lambda.syntax().ancestors().find(|a| a.kind() == ARG_LIST)?;
-        list.parent().filter(|p| p.kind() == METHOD_CALL)
+        let call = ast::MethodCall::cast(list.parent()?)?;
+        if let Some(target) = call.receiver()
+            && let Resolved::Value(value) = self.call_receiver_qualifier(&target)
+            && crate::enter::missing_class(self.model(), &value.ty).is_some()
+        {
+            return Some(call.syntax().clone());
+        }
+        Some(lambda.syntax().clone())
     }
 
     #[cold]
@@ -2780,7 +2787,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let model = self.model();
         let node = mc.syntax();
-        let site = Self::lambda_parameter_call(&receiver).unwrap_or_else(|| node.clone());
+        let site = fork
+            .lambda_parameter_site(&receiver)
+            .unwrap_or_else(|| node.clone());
         let dots = site.children_with_tokens().filter(|e| e.kind() == DOT);
         let dot = dots.last().map(|d| d.text_range().start());
         let mut at = self.span_at(dot.unwrap_or(start(&site)), &site);

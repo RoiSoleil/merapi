@@ -348,6 +348,8 @@ const CALLS_WITH_MISSING_CLASSES: &[&str] = &[
     "Buf.list().stream().map(d -> d.toString()).toList();",
     "Object o = Buf.list().stream().map(d -> d.toString()).toList();",
     "Buf.call(\"a\", System.out::println);",
+    "Buf b = null; b.apply(x -> x.size());",
+    "Buf b = null; b.apply(\"a\", (x) -> x.size());",
     "Buf.one().size();",
     "Object o = Buf.one().size();",
     "Buf b = new Buf(); b.field.size();",
@@ -375,6 +377,9 @@ public Buf write(byte[] b) { return this; } public Buf write(Gone... b) { return
 public void fill(int[] a) {} public void fill(Gone[] a) {}
 public static List<Gone> list() { return null; } public static Gone one() { return null; }
 public static void call(Consumer<String> r) {} public static void call(String s, Consumer<Gone> c) {}
+public interface Callback<M> { M get(Gone value); }
+public <M> Optional<M> apply(Callback<M> f) { return null; }
+public <M> Optional<M> apply(String s, Callback<M> f) { return null; }
 }"#,
     );
     write(
