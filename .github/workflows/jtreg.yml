@@ -1,0 +1,62 @@
+name: jtreg
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  langtools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      OUT: ${{ github.workspace }}/jtreg-results
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '27'
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release -p merapi-driver --bin merapi
+      - uses: actions/checkout@v5
+        with:
+          repository: openjdk/jtreg
+          ref: 551e17adac0579859012c4c46318b8fa3cf2ff37
+          path: jtreg
+      - run: bash make/build.sh --jdk "$JAVA_HOME_17_X64"
+        working-directory: jtreg
+      - uses: actions/checkout@v5
+        with:
+          repository: openjdk/jdk
+          ref: 815ff4dc327fe17f2433c7d115a5a503af10f3c4
+          path: jdk
+          sparse-checkout: |
+            make/langtools
+            test/jtreg-ext
+            test/langtools
+            test/lib
+      - name: Compare JDK 27 langtools tests
+        shell: bash
+        env:
+          JTREG: ${{ github.workspace }}/jtreg/build/images/jtreg/bin/jtreg
+        run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          systemd-run --user --scope -q -p MemoryMax=2G -p MemorySwapMax=0 true
+          status=0
+          tests/jtreg-harness.sh target/release/merapi jdk/test/langtools/tools/javac > comparison.txt || status=$?
+          test "$status" -le 1
+          python3 tests/jtreg-report.py "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: jtreg-results
+          path: |
+            comparison.txt
+            jtreg-results/*.txt
+            jtreg-results/*.res
