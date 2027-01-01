@@ -555,7 +555,9 @@ impl Checker<'_> {
         self.out.erroneous[c] = true;
         self.acyclic[c] = true;
         if !self.sources.options.ecj.active {
-            let shown = self.display(c);
+            let (shown, at) = self
+                .object_cycle(c)
+                .unwrap_or_else(|| (self.display(c), at));
             let d = Diagnostic::error(messages::CYCLIC_INHERITANCE)
                 .arg(shown)
                 .at(at);
@@ -568,6 +570,25 @@ impl Checker<'_> {
             self.erroneous[y] = true;
             self.out.erroneous[y] = true;
         }
+    }
+
+    fn object_cycle(&self, c: usize) -> Option<(String, Span)> {
+        let class = &self.sources.classes()[c];
+        if class.id != self.model.object_class() {
+            return None;
+        }
+        let (ty, _, _) = self.attrib_edges(c).into_iter().next()?;
+        let ct = class_type(&ty)?;
+        let name = match self.resolve(&ct, c, &mut Vec::new()) {
+            Res::Binary(id) => self.sources.canonical_name(self.model, id),
+            Res::Class(i) => self.display(i),
+            _ => return None,
+        };
+        let pos = crate::enter::javac_type_pos(ty.syntax());
+        Some((
+            name,
+            node_span(self.sources.files[class.file].file, pos, ty.syntax()),
+        ))
     }
 
     fn qualified_cycle(&mut self, c: usize) {

@@ -46,6 +46,33 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn object_cycles_are_checked_at_the_explicit_base_type() {
+    let Some(jdk) = jdk::latest() else { return };
+    for base in [
+        "extends Throwable",
+        "implements Cloneable",
+        "extends java.lang.Exception",
+    ] {
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(
+            work.path().join("Object.java"),
+            format!("package java.lang; public class Object {base} {{}}"),
+        )
+        .unwrap();
+        compare_on(
+            &jdk,
+            work.path(),
+            &[
+                "--patch-module",
+                "java.base=.",
+                "-XDrawDiagnostics",
+                "Object.java",
+            ],
+        );
+    }
+}
+
+#[test]
 fn conflicting_named_imports_remain_ambiguous_at_use_sites() {
     compare_since(
         21,
