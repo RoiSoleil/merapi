@@ -481,7 +481,12 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         } else {
             deprecation && d.key == cm::HAS_BEEN_DEPRECATED
         };
-        let matches = |set: LintSet| set & bit != 0 || within && set & lint::WITHIN_DEPRECATED != 0;
+        let no_effect = d.key == merapi_check::lint_messages::DEPRECATED_ANNOTATION_HAS_NO_EFFECT;
+        let matches = |set: LintSet| {
+            set & bit != 0
+                || within && set & lint::WITHIN_DEPRECATED != 0
+                || no_effect && set & lint::DEPRECATED_RECORD_COMPONENT != 0
+        };
         let covered = ranges.iter().any(|(range, set)| {
             matches(*set)
                 && positions

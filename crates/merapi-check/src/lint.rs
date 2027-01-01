@@ -137,6 +137,7 @@ pub const INCUBATING: LintSet = 1 << 12;
 pub const PREVIEW: LintSet = 1 << 35;
 pub const IDENTITY: LintSet = 1 << 11;
 pub const WITHIN_DEPRECATED: LintSet = 1 << 63;
+pub const DEPRECATED_RECORD_COMPONENT: LintSet = 1 << 62;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DiagFlags {
@@ -310,7 +311,7 @@ pub fn suppression_ranges(green: &rowan::GreenNode) -> Vec<(merapi_span::TextRan
                 if let Some(parent) = parent
                     && let Some(parent_range) = parent_range
                 {
-                    let set = if matches!(
+                    let mut set = if matches!(
                         parent,
                         LOCAL_VAR_DECL
                             | PARAMETER
@@ -323,6 +324,9 @@ pub fn suppression_ranges(green: &rowan::GreenNode) -> Vec<(merapi_span::TextRan
                     } else {
                         crate::enter::green_suppressions_node(green)
                     };
+                    if parent == RECORD_COMPONENT && set & WITHIN_DEPRECATED != 0 {
+                        set |= DEPRECATED_RECORD_COMPONENT;
+                    }
                     if set != 0 {
                         out.push((parent_range, set));
                     }
