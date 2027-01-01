@@ -11433,6 +11433,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             let void = !v.is_error();
             if void && !self.syms().ecj {
                 let at = self.span_of(e.syntax());
+                if e.syntax()
+                    .ancestors()
+                    .skip(1)
+                    .find(|a| !matches!(a.kind(), CONDITIONAL_EXPR | PAREN_EXPR))
+                    .is_some_and(|a| a.kind() == ARG_LIST)
+                {
+                    self.error(messages::VOID_NOT_ALLOWED, at, &[]);
+                    return (Expr::error(v.pos), None);
+                }
                 let args = [self.display(&v.ty), self.display(target)];
                 self.error(messages::INCOMPATIBLE_IN_CONDITIONAL, at, &args);
                 return (Expr::error(v.pos), Some(from..self.diags.len()));

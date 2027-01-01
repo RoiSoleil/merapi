@@ -46,6 +46,23 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn conditional_void_arguments_use_the_invocation_check() {
+    compare_since(
+        21,
+        "class Main {
+    void v() {}
+    void take(int i) {}
+    void test(boolean b) {
+        take(b ? 1 : v());
+        System.out.println(b ? 1 : v());
+        int i = b ? 1 : v();
+    }
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn compile_policy_orders_phases_and_limits_output_after_errors() {
     let Some(jdk) = jdk::latest() else { return };
     for policy in ["simple", "byfile", "bytodo"] {
