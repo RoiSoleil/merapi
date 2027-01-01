@@ -12,7 +12,13 @@ fn shown(output: &Output) -> (bool, String) {
 fn compare_on(jdk: &Jdk, work: &Path, args: &[&str]) {
     let javac = Command::new(jdk.javac())
         .current_dir(work)
-        .args(["-d", "expected"])
+        .args([
+            "-J-Dstdout.encoding=UTF-8",
+            "-J-Dstderr.encoding=UTF-8",
+            "-J-Dfile.encoding=UTF-8",
+            "-d",
+            "expected",
+        ])
         .args(args)
         .output()
         .unwrap();
