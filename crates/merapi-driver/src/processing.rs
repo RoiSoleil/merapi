@@ -1309,7 +1309,13 @@ pub(crate) fn finish(
     reporter: &mut Reporter<'_, '_, '_>,
 ) -> Outcome {
     let proc_only = options.processing_only();
-    let result = match pending.wait_front() {
+    let (response, late) = if proc_only {
+        (pending.wait(), None)
+    } else {
+        let front = pending.wait_front();
+        (front, pending.has_rest().then_some(pending))
+    };
+    let result = match response {
         Ok(result) => result,
         Err(merapi_jvm::JvmError::Attach(_)) => return Outcome::Stop(ExitCode::Delegate),
         Err(error) => {
@@ -1436,7 +1442,7 @@ pub(crate) fn finish(
         rewritten: result.rewritten.into(),
         outputs: result.outputs.map(Box::new),
         report: Box::new(report),
-        late: pending.has_rest().then_some(pending),
+        late,
         warnings,
         enters: result.enters.into(),
     }

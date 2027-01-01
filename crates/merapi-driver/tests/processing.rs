@@ -40,6 +40,76 @@ fn check(output: &Output) {
 }
 
 #[test]
+fn proc_only_keeps_output_from_analysis_requested_by_a_processor() {
+    let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("A.java"), "class A {}").unwrap();
+    std::fs::write(
+        root.join("Observer.java"),
+        r#"import javax.annotation.processing.*;
+import javax.lang.model.*;
+import javax.lang.model.element.*;
+import com.sun.source.util.*;
+import com.sun.tools.javac.comp.CompileStates.CompileState;
+import com.sun.tools.javac.main.JavaCompiler;
+import com.sun.tools.javac.processing.JavacProcessingEnvironment;
+
+@SupportedAnnotationTypes("*")
+public class Observer extends AbstractProcessor {
+    public SourceVersion getSupportedSourceVersion() { return SourceVersion.latest(); }
+    public void init(ProcessingEnvironment env) {
+        super.init(env);
+        var context = ((JavacProcessingEnvironment) env).getContext();
+        JavaCompiler.instance(context).shouldStopPolicyIfNoError = CompileState.FLOW;
+        JavacTask.instance(env).addTaskListener(new TaskListener() {
+            public void finished(TaskEvent event) {
+                if (event.getKind() == TaskEvent.Kind.ANALYZE)
+                    System.out.println(event.getTypeElement());
+            }
+        });
+    }
+    public boolean process(java.util.Set<? extends TypeElement> types, RoundEnvironment round) {
+        return false;
+    }
+}"#,
+    )
+    .unwrap();
+    let mut compiler = Command::new(jdk.javac());
+    for package in ["comp", "main", "processing", "util"] {
+        compiler.arg(format!(
+            "--add-exports=jdk.compiler/com.sun.tools.javac.{package}=ALL-UNNAMED"
+        ));
+    }
+    check(
+        &compiler
+            .current_dir(root)
+            .arg("Observer.java")
+            .output()
+            .unwrap(),
+    );
+    let output = merapi(
+        root,
+        &jdk,
+        &[
+            "--mode=javac",
+            "-XDaccessInternalAPI",
+            "-proc:only",
+            "-processor",
+            "Observer",
+            "A.java",
+        ],
+    )
+    .output()
+    .unwrap();
+    check(&output);
+    assert_eq!(text(&output.stdout), "A\n");
+    assert!(!root.join("A.class").exists());
+}
+
+#[test]
 fn xprint_goes_to_stdout() {
     let Some((dir, processors, jdk)) = setup() else {
         return;
