@@ -8,6 +8,8 @@ use crate::messages;
 
 #[derive(Default)]
 pub struct Cycles {
+    pub qualifier_order: rustc_hash::FxHashMap<usize, (usize, usize)>,
+    pub inherited_interfaces: rustc_hash::FxHashMap<(usize, merapi_span::TextSize), ClassId>,
     pub cyclic: Vec<bool>,
     pub bad_supertype: Vec<bool>,
     pub erroneous: Vec<bool>,
@@ -568,7 +570,77 @@ impl Checker<'_> {
         }
     }
 
+    fn qualified_cycle(&mut self, c: usize) {
+        let Some(start) = self.seen.iter().position(|&i| i == c) else {
+            return;
+        };
+        let chain = &self.seen[start..];
+        if chain.len() < 2
+            || !chain.iter().enumerate().all(|(i, &class)| {
+                self.qualifier_classes(class)
+                    .contains(&chain[(i + 1) % chain.len()])
+            })
+        {
+            return;
+        }
+        let mut completed = rustc_hash::FxHashMap::<usize, Vec<Res>>::default();
+        for (rank, &class) in chain.iter().rev().enumerate() {
+            self.out.qualifier_order.insert(class, (c, rank));
+            let mut interfaces = Vec::new();
+            for (ty, interface, _) in self.attrib_edges(class) {
+                if !interface {
+                    continue;
+                }
+                let Some(ct) = class_type(&ty) else { continue };
+                let Some(q) = ct.qualifier() else { continue };
+                let Res::Class(owner) = self.resolve(&q, class, &mut Vec::new()) else {
+                    continue;
+                };
+                if !chain.contains(&owner) {
+                    continue;
+                }
+                let Some(name) = class_type_name(&ct) else {
+                    continue;
+                };
+                let mut bases = Vec::new();
+                if self.sources.options.javac < 28 || completed.contains_key(&owner) {
+                    bases.extend(
+                        self.appended[owner]
+                            .iter()
+                            .filter(|e| e.is_super && e.appended)
+                            .map(|e| &e.target),
+                    );
+                }
+                bases.extend(completed.get(&owner).into_iter().flatten());
+                let found = self
+                    .sources
+                    .member_classes_named(owner, Symbol::intern(&name))
+                    .map(|id| self.of(Some(id)))
+                    .or_else(|| {
+                        bases
+                            .into_iter()
+                            .find_map(|base| self.inherited(base, &name, &mut Vec::new()))
+                    });
+                if let Some(target) = found {
+                    if let Res::Class(i) = target
+                        && self.sources.classes()[i].is_interface
+                    {
+                        self.out.inherited_interfaces.insert(
+                            (class, ty.syntax().text_range().start()),
+                            self.sources.classes()[i].id,
+                        );
+                    }
+                    interfaces.push(target);
+                }
+            }
+            completed.insert(class, interfaces);
+        }
+    }
+
     fn note_cyclic(&mut self, c: usize) {
+        if !self.sources.options.ecj.active {
+            self.qualified_cycle(c);
+        }
         let class = &self.sources.classes()[c];
         if let Some(decl) = self.sources.decl(c) {
             let file = self.sources.files[class.file].file;
@@ -1584,6 +1656,8 @@ impl Sources {
             ecj_unit: 0,
             ecj_local: None,
             out: Cycles {
+                qualifier_order: Default::default(),
+                inherited_interfaces: Default::default(),
                 cyclic: vec![false; n],
                 bad_supertype: vec![false; n],
                 erroneous: vec![false; n],

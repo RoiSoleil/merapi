@@ -118,17 +118,25 @@ pub(crate) fn sort_entries(
         files: FxHashMap::default(),
     };
     let mut last = (0, false);
-    let mut timed: Vec<((usize, bool), Diagnostic)> = Vec::with_capacity(entries.len());
+    let mut timed: Vec<((usize, bool, usize), Diagnostic)> = Vec::with_capacity(entries.len());
     for (finished, d) in entries {
+        let mut rank = 0;
         let found = match finished {
             Some(file) => Some((times.finished[file], false)).filter(|t| t.0 != usize::MAX),
             None => places.find(&d).and_then(|place| {
+                if (place.cyclic || d.key == crate::messages::CANT_RESOLVE_TYPE)
+                    && let Some(class) = place.class
+                    && let Some(&(root, order)) = sources.cycles.get()?.qualifier_order.get(&class)
+                {
+                    rank = if place.cyclic { usize::MAX } else { order };
+                    return Some((times.hierarchies[root], false));
+                }
                 let repeated = || timed.iter().any(|(_, seen)| *seen == d);
                 time(sources, times, &place, repeated)
             }),
         };
         last = found.unwrap_or(last);
-        timed.push((last, d));
+        timed.push(((last.0, last.1, rank), d));
     }
     timed.sort_by_key(|(time, _)| *time);
     timed.into_iter().map(|(_, d)| d).collect()

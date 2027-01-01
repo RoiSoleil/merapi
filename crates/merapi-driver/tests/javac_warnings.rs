@@ -46,6 +46,20 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn cycles_through_inherited_interfaces_use_completed_supertypes() {
+    compare_since(
+        21,
+        "class Main {
+    static class A { interface B { interface D {} } }
+    static class C extends A implements Z.Y, Z.D {}
+    static class X { interface Y { interface W {} } }
+    static class Z extends X implements C.B, C.W {}
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn inner_enum_errors_in_local_classes_follow_member_errors() {
     compare_since(
         21,

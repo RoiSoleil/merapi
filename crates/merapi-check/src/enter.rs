@@ -546,7 +546,7 @@ pub struct Sources {
     by_node: OnceLock<FxHashMap<(usize, TextSize, merapi_syntax::SyntaxKind), usize>>,
     by_id: OnceLock<FxHashMap<ClassId, usize>>,
     by_name: OnceLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
-    cycles: OnceLock<crate::cycles::Cycles>,
+    pub(crate) cycles: OnceLock<crate::cycles::Cycles>,
     read_units: OnceLock<Vec<u32>>,
     dangling: OnceLock<crate::deferred::DanglingLints>,
     entered_times: OnceLock<FxHashMap<FileId, usize>>,
@@ -6324,7 +6324,20 @@ impl Sources {
                         .resolve_supertype_header(t, &mut header_diags)
                         .unwrap_or(Type::Error)
                 } else {
-                    scope.resolve_super_type(t, &mut header_diags)
+                    let ty = scope.resolve_super_type(t, &mut header_diags);
+                    if want_interface
+                        && matches!(ty, Type::Error)
+                        && let Some(&id) = self.cycles.get().and_then(|cycles| {
+                            cycles
+                                .inherited_interfaces
+                                .get(&(index, t.syntax().text_range().start()))
+                        })
+                    {
+                        header_diags.retain(|d| d.key != messages::CANT_RESOLVE_TYPE);
+                        Type::class(id)
+                    } else {
+                        ty
+                    }
                 };
                 let (ty, rest, deferred) = if base_pass {
                     let mut full = Vec::new();
@@ -9308,6 +9321,10 @@ impl Sources {
         let ordered = entries.len() < 2
             || self.options.ecj.active
             || !cycle_pending.is_empty()
+                && self
+                    .cycles
+                    .get()
+                    .is_none_or(|cycles| cycles.qualifier_order.is_empty())
             || entries.iter().any(unread);
         let mut thrown = Vec::new();
         for index in 0..self.classes().len() {
