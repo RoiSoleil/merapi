@@ -54,7 +54,7 @@ run() {
     "$JTREG" -jdk:"$JDK" "$@" -othervm -conc:"$JOBS" -timeoutFactor:4 \
         -w:"$OUT/$name/work" -r:"$OUT/$name/report" -v:summary "${TESTS[@]}" > "$OUT/$name.txt" 2>&1
     status=$?
-    grep -E '^(Passed|FAILED|Error): ' "$OUT/$name.txt" | sed -e 's/^\([A-Za-z]*\): \([^ ]*\).*/\1 \2/' | sort -k2 > "$OUT/$name.res"
+    awk '/^(Passed|FAILED|Error): / && !/^Error: Some tests failed or other problems occurred\.$/ { sub(/:$/, "", $1); print $1, $2 }' "$OUT/$name.txt" | sort -k2 > "$OUT/$name.res"
     if [ ! -s "$OUT/$name.res" ] || ! grep -q 'Results written to' "$OUT/$name.txt"; then
         echo "jtreg did not finish with $name (exit $status), see $OUT/$name.txt" >&2
         exit 1
