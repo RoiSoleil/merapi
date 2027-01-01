@@ -1128,6 +1128,7 @@ errors/lambda-ambiguous-target
 errors/lambda-constant-return-ambiguity
 errors/lambda-diamond-captured-arg
 errors/lambda-erroneous-params
+errors/lambda-errors
 errors/lambda-errors-in-failed-calls
 errors/lambda-final-field
 errors/lambda-flow
@@ -1196,6 +1197,7 @@ errors/module-import-not-read
 errors/module-import-star
 errors/module-in-another-file
 errors/mref-access
+errors/mref-capture-stable
 errors/mref-constructors
 errors/mref-exact-static-form
 errors/mref-get-class-receiver
@@ -1492,6 +1494,7 @@ errors/throw-type-var-checked
 errors/thrown-inference
 errors/throws-not-throwable
 errors/top-level-enum-record-modifiers
+errors/try-attr
 errors/try-resource-null
 errors/try-resource-parentheses
 errors/try-resources-expression
@@ -1607,6 +1610,7 @@ lints/dangling-doc-comments
 lints/dangling-doc-comments-order
 lints/dangling-interface-header
 lints/deprecated-enum-constants
+lints/deprecated-override
 lints/deprecated-override-generic-interface
 lints/deprecated-types
 lints/deprecation-method-type-var-shadow
@@ -1615,6 +1619,7 @@ lints/deprecation-qualifier-type-args
 lints/entered-warnings-order
 lints/exports
 lints/exports-method-type-variable
+lints/extraneous-semicolon-release17
 lints/find-boolean-numeric
 lints/find-diamond
 lints/find-diamond-release8
@@ -1646,6 +1651,9 @@ lints/nowarn
 lints/nowarn-removal
 lints/options-disabled
 lints/overloads
+lints/override-interfaces
+lints/override-unchecked-ret
+lints/overrides-varargs
 lints/path
 lints/path-manifest
 lints/path-order
@@ -1679,6 +1687,7 @@ lints/sun-proprietary-release
 lints/superclass-flow-order
 lints/suppress
 lints/suppress-notes
+lints/suppressed-implementation-checks
 lints/text-block-unicode-whitespace
 lints/text-blocks
 lints/this-escape
