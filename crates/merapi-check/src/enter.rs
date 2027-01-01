@@ -1477,6 +1477,7 @@ struct Discover<'a> {
     module: ModuleId,
     counters: FxHashMap<(Symbol, Symbol), u32>,
     diagnostics: &'a mut Vec<Diagnostic>,
+    local_static_errors: Vec<Span>,
     early: bool,
     value_classes: bool,
     late_super: bool,
@@ -1636,10 +1637,16 @@ impl Discover<'_> {
                     })
                 && !outer_is_interface;
             if in_inner && matches!(node.kind(), ENUM_DECL | RECORD_DECL) {
-                self.diagnostics.push(
-                    Diagnostic::error(messages::STATIC_DECLARATION_NOT_ALLOWED_IN_INNER_CLASSES)
+                if !self.ecj && self.inside_local(outer) {
+                    self.local_static_errors.push(decl_span);
+                } else {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            messages::STATIC_DECLARATION_NOT_ALLOWED_IN_INNER_CLASSES,
+                        )
                         .at(decl_span),
-                );
+                    );
+                }
             }
             let target = ModTarget::MemberClass {
                 enumeration: node.kind() == ENUM_DECL,
@@ -2238,6 +2245,7 @@ impl Sources {
             module: file.module,
             counters: FxHashMap::default(),
             diagnostics: &mut diagnostics,
+            local_static_errors: Vec::new(),
             early: false,
             value_classes: false,
             late_super: false,
@@ -2644,6 +2652,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     let mut pending: Vec<Pending> = Vec::new();
     let mut anon_next: FxHashMap<usize, u32> = FxHashMap::default();
     struct FileEnter {
+        local_static_errors: Vec<Span>,
         classes: Vec<SourceClass>,
         pending: Vec<Pending>,
         diagnostics: Vec<Diagnostic>,
@@ -2674,6 +2683,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             module: unit.module,
             counters: FxHashMap::default(),
             diagnostics: &mut local_diags,
+            local_static_errors: Vec::new(),
             early: false,
             value_classes: options.value_classes(),
             late_super: false,
@@ -2936,6 +2946,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         let classes_local = std::mem::take(&mut discover.classes);
         let pending_local = std::mem::take(&mut discover.pending);
         FileEnter {
+            local_static_errors: discover.local_static_errors,
             classes: classes_local,
             pending: pending_local,
             diagnostics: local_diags,
@@ -2979,6 +2990,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     }
     let mut package_info_seen: FxHashMap<(ModuleId, Symbol), PackageInfoState> =
         FxHashMap::default();
+    let mut local_static_errors = Vec::new();
     for ((file_index, unit), mut result) in units.into_iter().enumerate().zip(results) {
         if result
             .pending
@@ -2995,6 +3007,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             result = discover_file(file_index, &unit, seen, &explicit);
         }
         let FileEnter {
+            local_static_errors: local_errors,
             classes: mut classes_local,
             pending: mut pending_local,
             diagnostics: local_diags,
@@ -3004,6 +3017,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             deferred,
             package_info,
         } = result;
+        local_static_errors.extend(local_errors);
         let base = classes.len();
         let diag_base = diagnostics.len();
         let mut dup_diags: Vec<(usize, Diagnostic)> = Vec::new();
@@ -3149,6 +3163,11 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             scope: OnceLock::new(),
             implicit_class: OnceLock::new(),
         });
+    }
+    for at in local_static_errors {
+        diagnostics.push(
+            Diagnostic::error(messages::STATIC_DECLARATION_NOT_ALLOWED_IN_INNER_CLASSES).at(at),
+        );
     }
     let implicit = |c: &SourceClass| c.kind == NestKind::Top && c.node.kind == COMPILATION_UNIT;
     let implicit_classes = classes.iter().any(implicit);

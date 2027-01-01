@@ -46,6 +46,19 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn inner_enum_errors_in_local_classes_follow_member_errors() {
+    compare_since(
+        21,
+        "class Main {
+    void f() { class Local { enum E {} } }
+    Object o = new Object() { enum F {} };
+    class Inner { enum G {} }
+}",
+        &["--release", "15", "-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn rejected_enum_subclasses_resolve_hidden_constructor_parameters() {
     compare_since(
         21,
