@@ -3440,7 +3440,7 @@ fn attempt(
         };
         let probe_enclosing = options.ecj.is_none()
             && sources_db
-                .binary_flat_names
+                .probe_binary_dependencies
                 .load(std::sync::atomic::Ordering::Relaxed);
         let silent = !reporter.holds_warnings()
             && deferred_lints.is_empty()

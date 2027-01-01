@@ -580,7 +580,7 @@ pub struct Sources {
     pub anon_first_sites: parking_lot::Mutex<FxHashMap<ClassId, (usize, u32)>>,
     pub anon_next: FxHashMap<usize, u32>,
     pub(crate) resolved_calls: parking_lot::Mutex<crate::class_order::Calls>,
-    pub binary_flat_names: std::sync::atomic::AtomicBool,
+    pub probe_binary_dependencies: std::sync::atomic::AtomicBool,
     implicit_classes: bool,
     pub syms: Symtab,
     pub options: CheckOptions,
@@ -3193,7 +3193,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         anon_first_sites: parking_lot::Mutex::new(FxHashMap::default()),
         anon_next,
         resolved_calls: Default::default(),
-        binary_flat_names: std::sync::atomic::AtomicBool::new(false),
+        probe_binary_dependencies: std::sync::atomic::AtomicBool::new(false),
         syms: {
             let mut syms = Symtab::new(model, options.raw_diags, options.javac);
             syms.ecj = options.ecj.active;
@@ -12389,7 +12389,7 @@ impl TypeScope<'_> {
         }
         if info.flags.contains(Flags::STATIC) {
             self.sources
-                .binary_flat_names
+                .probe_binary_dependencies
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             return false;
         }

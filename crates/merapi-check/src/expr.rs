@@ -4504,6 +4504,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             let at = self.span_at(pos, node);
             return self.missing_result(class, at);
         }
+        if !ecj_active && !self.speculative && !self.constant_only && cand.owner != self.cx.class {
+            for (param, arg) in cand.params.iter().zip(&args) {
+                if let Some(class) = self.missing_value_class(param) {
+                    if !matches!(arg.ty, Type::Null) {
+                        return self.missing_result(class, at);
+                    }
+                    self.cx
+                        .sources
+                        .probe_binary_dependencies
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
         let decl_missing = if self.cx.sources.options.ecj.active {
             self.ecj_decl_missing_info(
                 &cand,

@@ -3096,6 +3096,30 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             return self.gen_expr_inner(e);
         };
         self.gen_expr_inner(e);
+        self.probe_expression(e, start);
+    }
+
+    #[cold]
+    fn probe_expression(&mut self, e: &Expr, start: usize) {
+        if let ExprKind::Invoke { param_types, .. } = &e.kind
+            && let Some(probe) = self.probe.as_mut()
+            && probe.found.is_none()
+            && let Some(flat) = param_types.iter().find_map(|ty| {
+                let Type::Class(c) = ty else { return None };
+                self.model
+                    .is_missing(c.class)
+                    .then(|| self.model.class_name(c.class))
+            })
+        {
+            let full = flat.as_str().replace('/', ".");
+            let owner = merapi_model::MissingOwner {
+                flat,
+                simple: full.rsplit('.').next().unwrap().to_owned(),
+                full,
+                bad_source: None,
+            };
+            probe.found = Some(((vec![owner], flat), Some(e.pos)));
+        }
         if !matches!(
             e.kind,
             ExprKind::StaticField { .. } | ExprKind::Field { .. } | ExprKind::Assign { .. }
