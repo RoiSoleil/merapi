@@ -1706,7 +1706,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 self.display(ty)
                             )
                         } else {
-                            "bad return type in lambda expression\n  missing return value".to_string()
+                            "bad return type in lambda expression\n  missing return value"
+                                .to_string()
                         };
                         let missing = match owner {
                             Some(l) => self.in_context(&l, &missing),
