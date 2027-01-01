@@ -51,6 +51,7 @@ fn compile_policy_orders_phases_and_limits_output_after_errors() {
     for policy in ["simple", "byfile", "bytodo"] {
         for body in [
             "class A { class Inner {} } class C {}",
+            "class A extends C {} class C extends B {}",
             "class A {} class C { void f() { missing(); } }",
         ] {
             let work = tempfile::tempdir().unwrap();

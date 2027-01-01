@@ -5009,22 +5009,31 @@ impl<'a> Schedule<'a> {
                     steps.push((k, state, by_file && i == 0 && state == CompileState::Attr));
                 }
             }
-            let mut lowered = FxHashSet::default();
             let mut generated = group.clone();
             for k in group {
-                for dep in self.dependencies(k).into_iter().rev() {
-                    if scheduled.insert(dep) {
-                        generated.push(dep);
+                let mut pending = vec![(k, false)];
+                while let Some((current, finish)) = pending.pop() {
+                    if finish {
+                        steps.push((current, CompileState::TransTypes, false));
+                        continue;
+                    }
+                    if current != k {
+                        if !scheduled.insert(current) {
+                            continue;
+                        }
+                        generated.push(current);
                         for state in [CompileState::Attr, CompileState::Flow, CompileState::Warn] {
-                            steps.push((dep, state, false));
+                            steps.push((current, state, false));
                         }
                     }
-                    if generated.contains(&dep) && lowered.insert(dep) {
-                        steps.push((dep, CompileState::TransTypes, false));
-                    }
-                }
-                if lowered.insert(k) {
-                    steps.push((k, CompileState::TransTypes, false));
+                    pending.push((current, true));
+                    pending.extend(
+                        self.dependencies(current)
+                            .into_iter()
+                            .rev()
+                            .filter(|dep| !scheduled.contains(dep))
+                            .map(|dep| (dep, false)),
+                    );
                 }
             }
             steps.extend(
