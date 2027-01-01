@@ -363,6 +363,39 @@ const CALLS_WITH_MISSING_CLASSES: &[&str] = &[
 ];
 
 #[test]
+fn concrete_binary_overloads_differing_only_in_return_type_are_ambiguous() {
+    let Some(jdk) = jdk::latest() else { return };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    write(
+        root,
+        "Lib.java",
+        "class Lib { void first() {} String other() { return null; } }",
+    );
+    let built = run(javac(&jdk).args(["-d", "lib", "Lib.java"]), root);
+    assert!(built.status.success(), "{}", stderr(&built));
+    let path = root.join("lib/Lib.class");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let offset = bytes.windows(5).position(|s| s == b"other").unwrap();
+    bytes[offset..offset + 5].copy_from_slice(b"first");
+    std::fs::write(path, bytes).unwrap();
+    write(
+        root,
+        "Use.java",
+        "class Use { void f(Lib lib) { lib.first(); } }",
+    );
+    let args = ["-cp", "lib", "-XDrawDiagnostics", "Use.java"];
+    let expected = run(javac(&jdk).args(args), root);
+    let actual = run(merapi(&jdk).args(args), root);
+    assert!(stderr(&expected).contains("compiler.err.ref.ambiguous"));
+    assert!(!actual.status.success());
+    assert_eq!(
+        stderr(&actual).replace("\r\n", "\n"),
+        stderr(&expected).replace("\r\n", "\n")
+    );
+}
+
+#[test]
 fn calls_with_missing_classes_match_javac() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

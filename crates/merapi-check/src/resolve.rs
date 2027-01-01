@@ -3378,7 +3378,11 @@ impl Attr<'_, '_> {
                     indices.iter().copied().find(|&i| {
                         if out[i].owner == id.class
                             && (out[i].flags.contains(Flags::CLASH)
-                                || info.flags.contains(Flags::CLASH))
+                                || info.flags.contains(Flags::CLASH)
+                                || (out[i].method != Some(id)
+                                    && !info.flags.contains(Flags::ABSTRACT)
+                                    && !out[i].flags.contains(Flags::ABSTRACT)
+                                    && crate::enter::is_binary_origin_class(model, id.class)))
                         {
                             return false;
                         }
