@@ -12497,7 +12497,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             let _ = self.value(&r);
             return Expr::error(pos);
         }
-        let value = self.value(&r);
+        let value = if self.syms().ecj {
+            self.value(&r)
+        } else {
+            self.expr(&r)
+        };
         if target.is_error() || value.is_error() {
             return self.failed_assignment(target.ty, pos);
         }
@@ -12512,6 +12516,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let symbol = bop.symbol();
         let ty = target.ty.clone();
+        if matches!(value.ty, Type::Void) && !self.syms().ecj {
+            self.bad_binary(symbol, &ty, &value.ty, pos, node);
+            return self.failed_assignment(ty, pos);
+        }
         let syms = self.syms();
         let value_ty = value.ty.clone();
         let value_constant = value.constant.clone();

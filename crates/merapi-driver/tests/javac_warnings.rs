@@ -46,6 +46,22 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn compound_assignment_checks_void_as_an_operator_operand() {
+    compare_since(
+        21,
+        "class Main {
+    void v() {}
+    void f(String s, int i) {
+        s += v();
+        i -= v();
+        String t = s + v();
+    }
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn cycles_through_inherited_interfaces_use_completed_supertypes() {
     compare_since(
         21,
