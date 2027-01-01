@@ -1298,9 +1298,7 @@ fn attempt(
     }
     let ends_before =
         |state| options.ecj.is_none() && options.should_stop.should_stop(state, false);
-    let host = requested
-        && !ends_before(CompileState::Process)
-        && (found || crate::processing::host_forced(options));
+    let host = requested && (found || crate::processing::host_forced(options));
     if found
         && implicit
         && !reporter

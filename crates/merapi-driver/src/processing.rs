@@ -1159,16 +1159,28 @@ pub(crate) fn report_skip(report: Report, reporter: &mut Reporter<'_, '_, '_>) {
 
 fn request(options: &Options, paths: &[PathBuf]) -> HostRequest {
     let mut host_options = options.host_options();
-    if options.plugins.is_empty() || options.processing_only() {
+    let before_processing = options.ecj.is_none()
+        && options
+            .should_stop
+            .should_stop(CompileState::Process, false);
+    if options.processing_only() || options.plugins.is_empty() && !before_processing {
         host_options.push("-proc:only".into());
     } else {
         if !options.processing_enabled() {
             host_options.push("-proc:none".into());
+        } else if before_processing && options.proc_mode_is("full") {
+            host_options.push("-proc:full".into());
         }
         host_options.push(format!(
             "-XDshould-stop.ifNoError={}",
             host_stop(options).name()
         ));
+        if before_processing {
+            host_options.push(format!(
+                "-XDshould-stop.ifError={}",
+                options.should_stop.if_error.name()
+            ));
+        }
         if !options
             .should_stop
             .should_stop(CompileState::Generate, false)

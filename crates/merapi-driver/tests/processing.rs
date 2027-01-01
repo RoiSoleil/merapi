@@ -76,6 +76,41 @@ fn xprint_writes_no_classes() {
 }
 
 #[test]
+fn doclint_and_processing_only_respect_javac_enter_policy() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    for (mode, generated) in [
+        ("-proc:full", false),
+        ("-proc:only", true),
+        ("-proc:none", false),
+    ] {
+        let out = dir.path().join(&mode[6..]);
+        let output = merapi(
+            dir.path(),
+            &jdk,
+            &["--mode=javac", "--should-stop=ifNoError=ENTER", "-Xdoclint"],
+        )
+        .args([mode, "-cp"])
+        .arg(&processors)
+        .arg("-d")
+        .arg(&out)
+        .arg("src/p/A.java")
+        .output()
+        .unwrap();
+        check(&output);
+        assert!(
+            output.stderr.is_empty(),
+            "{}: {}",
+            mode,
+            text(&output.stderr)
+        );
+        assert_eq!(out.join("p/AGen.java").is_file(), generated, "{mode}");
+        assert!(!out.join("p/A.class").exists(), "{mode}");
+    }
+}
+
+#[test]
 fn processing_options_are_checked_like_javac() {
     let Some((dir, _, jdk)) = setup() else {
         return;
