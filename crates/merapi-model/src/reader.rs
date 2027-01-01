@@ -519,6 +519,10 @@ impl SymbolCache {
         }
     }
 
+    fn cached(&self, index: u16) -> Option<Symbol> {
+        self.slots.get(index as usize).copied().flatten()
+    }
+
     #[inline]
     fn symbol(&mut self, cp: &ConstantPool<'_>, index: u16) -> std::result::Result<Symbol, String> {
         if let Some(Some(symbol)) = self.slots.get(index as usize).copied() {
@@ -641,15 +645,6 @@ impl<'m> Reader<'m> {
         self.symbols.symbol(cp, index)
     }
 
-    fn symbol_from(
-        &mut self,
-        cp: &ConstantPool<'_>,
-        index: u16,
-        s: JavaStr<'_>,
-    ) -> std::result::Result<Symbol, String> {
-        self.symbols.symbol_from(cp, index, s)
-    }
-
     fn utf8_constant<'a>(
         cp: &ConstantPool<'a>,
         file: &str,
@@ -661,6 +656,20 @@ impl<'m> Reader<'m> {
             Ok(_) | Err(_) => Err(unexpected_tag_detail(cp, file, index, detail)
                 .unwrap_or_else(|| bad_pool_index_detail(cp, file, index, detail))),
         }
+    }
+
+    fn symbol_constant(
+        &mut self,
+        cp: &ConstantPool<'_>,
+        file: &str,
+        index: u16,
+        detail: &mut Option<BadClassDetail>,
+    ) -> std::result::Result<Symbol, String> {
+        if let Some(symbol) = self.symbols.cached(index) {
+            return Ok(symbol);
+        }
+        let s = Reader::utf8_constant(cp, file, index, detail)?;
+        self.symbols.symbol_from(cp, index, s)
     }
 
     fn class_symbol(
@@ -1282,6 +1291,86 @@ fn constant_fits(ty: &Type, value: &ConstValue) -> bool {
     }
 }
 
+fn descriptor_field_shape(reader: &Reader<'_>, s: &str, at: &mut usize) -> Option<u8> {
+    let b = s.as_bytes();
+    let mut dims = 0usize;
+    while b.get(*at) == Some(&b'[') {
+        dims += 1;
+        *at += 1;
+    }
+    if dims > 255 {
+        return None;
+    }
+    let c = *b.get(*at)?;
+    let slot = if c == b'L' {
+        let start = *at + 1;
+        let mut end = start;
+        let mut empty = true;
+        let mut invalid = false;
+        while end < b.len() && b[end] != b';' {
+            let ch = b[end];
+            if ch == b'/' {
+                if empty {
+                    invalid = true;
+                }
+                empty = true;
+            } else {
+                if ch == b'.' || ch == b'[' {
+                    invalid = true;
+                }
+                empty = false;
+            }
+            end += 1;
+        }
+        if end >= b.len() || invalid || empty {
+            return None;
+        }
+        reader.class_ref(&s[start..end]);
+        *at = end + 1;
+        1
+    } else {
+        PrimitiveType::from_descriptor(c)?;
+        *at += 1;
+        1
+    };
+    if dims == 0 && matches!(c, b'J' | b'D') {
+        Some(2)
+    } else {
+        Some(slot)
+    }
+}
+
+fn ascii_utf8<'a>(cp: &ConstantPool<'a>, index: u16) -> Option<&'a [u8]> {
+    match cp.get(index) {
+        Ok(Constant::Utf8(s)) if plain_ascii(s.as_bytes()) => Some(s.as_bytes()),
+        _ => None,
+    }
+}
+
+fn method_descriptor_shape(reader: &Reader<'_>, s: &str) -> Option<bool> {
+    let b = s.as_bytes();
+    if b.first() != Some(&b'(') {
+        return None;
+    }
+    let mut i = 1;
+    let mut slots = 0usize;
+    while i < b.len() && b[i] != b')' {
+        slots += descriptor_field_shape(reader, s, &mut i)? as usize;
+    }
+    if b.get(i) != Some(&b')') || slots > 255 {
+        return None;
+    }
+    i += 1;
+    let ret_void = if b.get(i) == Some(&b'V') {
+        i += 1;
+        true
+    } else {
+        descriptor_field_shape(reader, s, &mut i)?;
+        false
+    };
+    (i == b.len()).then_some(ret_void)
+}
+
 fn class_file_basename(name: &str) -> String {
     format!("{}.class", name.rsplit('/').next().unwrap_or(name))
 }
@@ -1297,11 +1386,12 @@ fn bad_class_detail(detail: &mut Option<BadClassDetail>, text: String, raw: Stri
 
 fn bad_pool_index_detail(
     cp: &ConstantPool<'_>,
-    file: &str,
+    name: &str,
     index: u16,
     detail: &mut Option<BadClassDetail>,
 ) -> String {
     let len = cp.len();
+    let file = class_file_basename(name);
     bad_class_detail(
         detail,
         format!("bad constant pool index in {file}\nindex {index} is not within pool size {len}."),
@@ -1311,12 +1401,12 @@ fn bad_pool_index_detail(
 
 fn unexpected_tag_detail(
     cp: &ConstantPool<'_>,
-    file: &str,
+    name: &str,
     index: u16,
     detail: &mut Option<BadClassDetail>,
 ) -> Option<String> {
     let Some(tag) = cp.tag(index) else {
-        return Some(bad_pool_index_detail(cp, file, index, detail));
+        return Some(bad_pool_index_detail(cp, name, index, detail));
     };
     let offset = cp.entry_tag_offset(index).unwrap_or(0) + 1;
     Some(bad_class_detail(
@@ -1328,30 +1418,25 @@ fn unexpected_tag_detail(
 
 fn check_utf8_tag(
     cp: &ConstantPool<'_>,
-    file: &str,
+    name: &str,
     index: u16,
     detail: &mut Option<BadClassDetail>,
 ) -> Option<String> {
-    match cp.tag(index) {
-        Some(tag) if tag == merapi_classfile::tag::UTF8 => None,
-        _ => unexpected_tag_detail(cp, file, index, detail),
+    match cp.get(index) {
+        Ok(Constant::Utf8(_)) => None,
+        _ => unexpected_tag_detail(cp, name, index, detail),
     }
 }
 
 fn check_class_ref(
     cp: &ConstantPool<'_>,
-    file: &str,
+    name: &str,
     index: u16,
     detail: &mut Option<BadClassDetail>,
 ) -> Option<String> {
-    match cp.tag(index) {
-        Some(tag) if tag == merapi_classfile::tag::CLASS => match cp.get(index) {
-            Ok(Constant::Class { name }) => check_utf8_tag(cp, file, name, detail),
-            Ok(_) => unexpected_tag_detail(cp, file, index, detail),
-            Err(_) => Some(bad_pool_index_detail(cp, file, index, detail)),
-        },
-        Some(_) => unexpected_tag_detail(cp, file, index, detail),
-        None => Some(bad_pool_index_detail(cp, file, index, detail)),
+    match cp.get(index) {
+        Ok(Constant::Class { name: reference }) => check_utf8_tag(cp, name, reference, detail),
+        _ => unexpected_tag_detail(cp, name, index, detail),
     }
 }
 
@@ -1434,7 +1519,6 @@ fn read_class_inner(
         }
     };
     let cp = &cf.constant_pool;
-    let file = class_file_basename(name.as_str());
     let utf8 = Utf8::new(
         ecj,
         cf.major_version,
@@ -1465,16 +1549,16 @@ fn read_class_inner(
                 "(compiler.misc.module.info.definition.expected)".to_string(),
             ));
         }
-        if let Some(msg) = check_class_ref(cp, &file, cf.this_class, detail) {
+        if let Some(msg) = check_class_ref(cp, name.as_str(), cf.this_class, detail) {
             return Err(msg);
         }
         if cf.super_class != 0
-            && let Some(msg) = check_class_ref(cp, &file, cf.super_class, detail)
+            && let Some(msg) = check_class_ref(cp, name.as_str(), cf.super_class, detail)
         {
             return Err(msg);
         }
         for i in cf.interfaces.iter() {
-            if let Some(msg) = check_class_ref(cp, &file, i, detail) {
+            if let Some(msg) = check_class_ref(cp, name.as_str(), i, detail) {
                 return Err(msg);
             }
         }
@@ -1583,14 +1667,23 @@ fn read_class_inner(
     let mut method_param_summaries: Vec<crate::symbols::ParamAnnoSummaries> = Vec::new();
     let mut method_defaults: Vec<Option<Box<[Symbol]>>> = Vec::new();
     let mut class_identity = 0u64;
+    let mut attr_names: Vec<(u16, &[u8])> = Vec::new();
     for raw in cf.attributes.iter() {
         let attr_name = if ecj {
             None
+        } else if let Some(&(_, bytes)) = attr_names.iter().find(|(i, _)| *i == raw.name_index) {
+            Some(bytes)
+        } else if let Some(bytes) = ascii_utf8(cp, raw.name_index) {
+            attr_names.push((raw.name_index, bytes));
+            Some(bytes)
         } else {
-            Some(utf8.checked(cp, &file, raw.name_index, detail)?)
+            Some(
+                utf8.checked(cp, name.as_str(), raw.name_index, detail)?
+                    .as_bytes(),
+            )
         };
-        let attribute = match match &attr_name {
-            Some(name) => raw.decode_named(cp, name.as_bytes()),
+        let attribute = match match attr_name {
+            Some(name) => raw.decode_named(cp, name),
             None => raw.decode(cp),
         } {
             Ok(a) => a,
@@ -1844,15 +1937,13 @@ fn read_class_inner(
             }
             (fname, reader.symbol(cp, f.descriptor_index)?)
         } else {
-            let name = Reader::utf8_constant(cp, &file, f.name_index, detail)?;
-            let descriptor = Reader::utf8_constant(cp, &file, f.descriptor_index, detail)?;
-            let fname = reader.symbol_from(cp, f.name_index, name)?;
+            let fname = reader.symbol_constant(cp, name.as_str(), f.name_index, detail)?;
             if let Some(c) = collector.as_mut() {
                 c.begin_field(fname);
             }
             (
                 fname,
-                reader.symbol_from(cp, f.descriptor_index, descriptor)?,
+                reader.symbol_constant(cp, name.as_str(), f.descriptor_index, detail)?,
             )
         };
         let mut fflags = Flags::from_access(f.access_flags);
@@ -1865,11 +1956,20 @@ fn read_class_inner(
         for raw in f.attributes.iter() {
             let attr_name = if ecj {
                 None
+            } else if let Some(&(_, bytes)) = attr_names.iter().find(|(i, _)| *i == raw.name_index)
+            {
+                Some(bytes)
+            } else if let Some(bytes) = ascii_utf8(cp, raw.name_index) {
+                attr_names.push((raw.name_index, bytes));
+                Some(bytes)
             } else {
-                Some(utf8.checked(cp, &file, raw.name_index, detail)?)
+                Some(
+                    utf8.checked(cp, name.as_str(), raw.name_index, detail)?
+                        .as_bytes(),
+                )
             };
-            let attribute = match match &attr_name {
-                Some(name) => raw.decode_named(cp, name.as_bytes()),
+            let attribute = match match attr_name {
+                Some(name) => raw.decode_named(cp, name),
                 None => raw.decode(cp),
             } {
                 Ok(a) => a,
@@ -2080,32 +2180,10 @@ fn read_class_inner(
                 reader.symbol(cp, m.descriptor_index)?,
             )
         } else {
-            let name = Reader::utf8_constant(cp, &file, m.name_index, detail)?;
-            let descriptor = Reader::utf8_constant(cp, &file, m.descriptor_index, detail)?;
             (
-                reader.symbol_from(cp, m.name_index, name)?,
-                reader.symbol_from(cp, m.descriptor_index, descriptor)?,
+                reader.symbol_constant(cp, name.as_str(), m.name_index, detail)?,
+                reader.symbol_constant(cp, name.as_str(), m.descriptor_index, detail)?,
             )
-        };
-        let descriptor = if ecj {
-            None
-        } else {
-            match reader.descriptor_method(mdesc.as_str()) {
-                Ok((params, ret)) if mname.as_str() != "<init>" || matches!(ret, Type::Void) => {
-                    Some((params, ret))
-                }
-                _ => {
-                    let text = format!("method descriptor invalid for {}", mname.as_str());
-                    return Err(bad_class_detail(
-                        detail,
-                        text,
-                        format!(
-                            "(compiler.misc.method.descriptor.invalid: {})",
-                            mname.as_str()
-                        ),
-                    ));
-                }
-            }
         };
         let mut mflags = Flags::from_access(m.access_flags);
         let mut extra = AnnotationFlags::default();
@@ -2128,11 +2206,20 @@ fn read_class_inner(
         for raw in m.attributes.iter() {
             let attr_name = if ecj {
                 None
+            } else if let Some(&(_, bytes)) = attr_names.iter().find(|(i, _)| *i == raw.name_index)
+            {
+                Some(bytes)
+            } else if let Some(bytes) = ascii_utf8(cp, raw.name_index) {
+                attr_names.push((raw.name_index, bytes));
+                Some(bytes)
             } else {
-                Some(utf8.checked(cp, &file, raw.name_index, detail)?)
+                Some(
+                    utf8.checked(cp, name.as_str(), raw.name_index, detail)?
+                        .as_bytes(),
+                )
             };
-            let attribute = match match &attr_name {
-                Some(name) => raw.decode_named(cp, name.as_bytes()),
+            let attribute = match match attr_name {
+                Some(name) => raw.decode_named(cp, name),
                 None => raw.decode(cp),
             } {
                 Ok(a) => a,
@@ -2263,6 +2350,43 @@ fn read_class_inner(
         });
         let mut mtype_params = Vec::new();
         let mut signature_throws = false;
+        let descriptor = if ecj {
+            None
+        } else if msig.is_some() {
+            let invalid = match method_descriptor_shape(&reader, mdesc.as_str()) {
+                Some(ret_void) => mname.as_str() == "<init>" && !ret_void,
+                None => true,
+            };
+            if invalid {
+                let text = format!("method descriptor invalid for {}", mname.as_str());
+                return Err(bad_class_detail(
+                    detail,
+                    text,
+                    format!(
+                        "(compiler.misc.method.descriptor.invalid: {})",
+                        mname.as_str()
+                    ),
+                ));
+            }
+            None
+        } else {
+            match reader.descriptor_method(mdesc.as_str()) {
+                Ok((params, ret)) if mname.as_str() != "<init>" || matches!(ret, Type::Void) => {
+                    Some((params, ret))
+                }
+                _ => {
+                    let text = format!("method descriptor invalid for {}", mname.as_str());
+                    return Err(bad_class_detail(
+                        detail,
+                        text,
+                        format!(
+                            "(compiler.misc.method.descriptor.invalid: {})",
+                            mname.as_str()
+                        ),
+                    ));
+                }
+            }
+        };
         let (params, ret, throws) = match msig {
             Some(sig_index) => {
                 let s = reader.utf8.text(cp, sig_index)?;
