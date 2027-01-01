@@ -2814,6 +2814,7 @@ impl<'a> Attr<'a, '_> {
         let shown = match self.model().complete(class) {
             Ok(info)
                 if !self.syms().ecj
+                    && matches!(created, Type::Class(c) if c.outer.is_none())
                     && matches!(info.nesting, merapi_model::Nesting::Member { .. })
                     && !info.flags.intersects(Flags::STATIC | Flags::INTERFACE) =>
             {
@@ -3036,7 +3037,18 @@ impl<'a> Attr<'a, '_> {
         }
         let outer = self.member_outer(&q.ty, class);
         match ct.type_arguments() {
-            Some(a) if a.is_diamond() => (Type::class(class), true),
+            Some(a) if a.is_diamond() => {
+                let outer = outer.or_else(|| {
+                    self.cx
+                        .sources
+                        .has_outer_instance(self.model(), class)
+                        .then(|| q.ty.clone())
+                });
+                match outer {
+                    Some(o) => (Type::parameterized(class, Vec::new(), Some(o)), true),
+                    None => (Type::class(class), true),
+                }
+            }
             Some(a) => match if self.cx.sources.options.ecj.active {
                 self.scope.type_args_ecj_lenient(&a, diags)
             } else {

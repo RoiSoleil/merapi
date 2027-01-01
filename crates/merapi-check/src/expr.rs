@@ -8514,13 +8514,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                     if !self.cx.sources.options.ecj.active
                         && let Some(info) = cand.method.and_then(|m| self.model().method(m))
                     {
-                        let mut tvars: Vec<merapi_model::TypeVarId> = self
-                            .model()
-                            .complete(cand.owner)
-                            .map(|c| c.type_params.to_vec())
-                            .unwrap_or_default();
-                        tvars.extend(info.type_params.iter().copied());
-                        let tvars = crate::check::type_params_prefix(self.types(), &tvars);
+                        let tvars =
+                            crate::check::type_params_prefix(self.types(), &info.type_params);
                         desc = format!("{tvars}{desc}");
                     }
                     self.error(Self::access_error_key(cand.flags), at, &[desc, name]);
@@ -8541,11 +8536,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                             &info.params,
                             info.is_varargs(),
                         );
-                        let mut tvars: Vec<merapi_model::TypeVarId> = self
-                            .model()
-                            .complete(cand.owner)
-                            .map(|c| c.type_params.to_vec())
-                            .unwrap_or_default();
+                        let mut tvars: Vec<merapi_model::TypeVarId> = if diamond {
+                            self.model()
+                                .complete(cand.owner)
+                                .map(|c| c.type_params.to_vec())
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
                         tvars.extend(info.type_params.iter().copied());
                         let tvars = crate::check::type_params_prefix(self.types(), &tvars);
                         desc = format!("{tvars}{name}({params})");

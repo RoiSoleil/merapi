@@ -503,7 +503,16 @@ impl<'a> Analyzer<'a> {
                 break;
             }
             if merapi_syntax::ast::Expr::can_cast(parent.kind()) {
-                out = parent.text_range().start();
+                let qualified_this = merapi_syntax::ast::ThisExpr::cast(parent.clone())
+                    .filter(|t| t.qualifier().is_some())
+                    .and_then(|t| {
+                        t.syntax()
+                            .children_with_tokens()
+                            .find_map(|e| e.into_token())
+                            .filter(|tok| tok.kind() == merapi_syntax::SyntaxKind::DOT)
+                    })
+                    .map(|dot| dot.text_range().start());
+                out = qualified_this.unwrap_or_else(|| parent.text_range().start());
             }
         }
         out
