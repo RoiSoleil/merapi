@@ -46,6 +46,20 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn duplicate_fields_still_check_their_own_initializers() {
+    compare_since(
+        21,
+        "class Main {
+    String s = \"x\";
+    String s = missing;
+    static int i;
+    static String i = 1;
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn compound_assignment_checks_void_as_an_operator_operand() {
     compare_since(
         21,

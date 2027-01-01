@@ -4733,6 +4733,11 @@ pub fn attribute_with<'a>(
             .position(|m| *m == MethodSource::Declared { member })
     };
     let mut field_cursor = 0usize;
+    let duplicate_fields = !sources.options.ecj.active
+        && header
+            .diagnostics
+            .iter()
+            .any(|d| d.key == messages::ALREADY_DEFINED_FIELD);
     let mut enum_constants = Vec::new();
     fields.extend(crate::records::component_fields(&cx));
     if header.record.is_some() {
@@ -4889,6 +4894,36 @@ pub fn attribute_with<'a>(
                 if defers && field_start == field_cursor {
                     diagnostics.append(&mut validated);
                     diagnostics.extend(lints.drain());
+                }
+                if duplicate_fields {
+                    for decl in f.declarators() {
+                        let Some(name) = decl.name() else { continue };
+                        if !header.diagnostics.iter().any(|d| {
+                            d.key == messages::ALREADY_DEFINED_FIELD
+                                && d.primary
+                                    .as_ref()
+                                    .is_some_and(|p| p.span.range == name.text_range())
+                        }) {
+                            continue;
+                        }
+                        let (Some(init), Some(t)) = (decl.initializer(), f.ty()) else {
+                            continue;
+                        };
+                        let flags = crate::enter::member_modifiers(f.modifiers().as_ref()).0;
+                        let mut attr =
+                            Attr::new(&cx, info.is_interface() || flags.contains(Flags::STATIC));
+                        attr.in_ctor = true;
+                        attr.init_field = Some(None);
+                        attr.suppress |=
+                            crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
+                        let mut ty = attr.scope.resolve_type(&t, &mut Vec::new());
+                        for _ in 0..decl.dims() {
+                            ty = Type::array(ty);
+                        }
+                        attr.initializer(&init, &ty);
+                        attr.flush_type_annotations(0);
+                        diagnostics.extend(attr.diags);
+                    }
                 }
                 for fi in field_start..field_cursor {
                     let FieldSource { declarator, .. } = header.fields[fi];
