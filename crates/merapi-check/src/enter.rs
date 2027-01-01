@@ -341,6 +341,7 @@ pub struct FileData {
 #[derive(Default)]
 pub struct FileScope {
     pub single: FxHashMap<Symbol, ClassId>,
+    conflicting_single: Vec<(Symbol, ClassId)>,
     pub erroneous: Vec<Symbol>,
     pub rejected: Vec<(Symbol, Option<Diagnostic>)>,
     pub on_demand: Vec<Symbol>,
@@ -5071,6 +5072,9 @@ impl Sources {
                 self.options.ecj.active.then_some(written)
             };
             if let Some(c) = clash(&ordinary) {
+                if !is_static && !self.options.ecj.active {
+                    scope.conflicting_single.push((simple, class));
+                }
                 let (shown, at) = written().unwrap_or_else(|| (shown(c), at));
                 scope.diagnostics.push(
                     Diagnostic::error(messages::ALREADY_DEFINED_SINGLE_IMPORT)
@@ -12001,6 +12005,13 @@ impl TypeScope<'_> {
             );
         };
         if let Some(&c) = scope.single.get(&sym) {
+            if let Some(&(_, other)) = scope
+                .conflicting_single
+                .iter()
+                .find(|&&(n, id)| n == sym && id != c)
+            {
+                return Lookup::Ambiguous(c, other);
+            }
             if self.sources.options.record_uses
                 && !self.sources.files[self.file_index]
                     .classes

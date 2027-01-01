@@ -46,6 +46,20 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn conflicting_named_imports_remain_ambiguous_at_use_sites() {
+    compare_since(
+        21,
+        "import java.util.List;
+import java.awt.List;
+class Main {
+    List field;
+    void f() { new List(); }
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn erroneous_enclosing_types_suppress_unqualified_base_lookup_errors() {
     compare_since(
         21,

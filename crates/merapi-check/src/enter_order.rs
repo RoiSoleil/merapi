@@ -124,6 +124,12 @@ pub(crate) fn sort_entries(
         let found = match finished {
             Some(file) => Some((times.finished[file], false)).filter(|t| t.0 != usize::MAX),
             None => places.find(&d).and_then(|place| {
+                if d.key == crate::messages::ALREADY_DEFINED_SINGLE_IMPORT
+                    || d.key == crate::messages::ALREADY_DEFINED_STATIC_SINGLE_IMPORT
+                    || d.key == crate::messages::ALREADY_DEFINED_THIS_UNIT
+                {
+                    return Some((times.finished[place.file], false));
+                }
                 if (place.cyclic || d.key == crate::messages::CANT_RESOLVE_TYPE)
                     && let Some(class) = place.class
                     && let Some(&(root, order)) = sources.cycles.get()?.qualifier_order.get(&class)
