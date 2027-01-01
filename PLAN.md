@@ -241,6 +241,8 @@ A triage of 10 real projects (Apache Commons, Gson, Jsoup) found 3 silent miscom
 
 Preview features follow the selected JDK: [string templates](tests/fixtures/basic/preview21-string-templates) on 21–22, [primitive patterns](tests/fixtures/basic/preview27-primitive-patterns) on 23–27 (removed in 28, JDK-8397218). See `Feature::preview_in` in [features.rs](crates/merapi-check/src/features.rs).
 
+With `javac -XDshowClass=unknown.Foo`, JDK 27 `Main.showClass` passes a missing resource to `DigestInputStream` and crashes with `NullPointerException`. Merapi reports that the digest is unavailable and continues normal argument validation.
+
 Inference results of javac that depend on declaration or argument order are not emulated (user decision of 2026-12-14 on javac bugs):
 
 - `Infer.replaceTypeVarsInBounds` replaces the bounds of the fresh type variables one by one, in the order of the strongly connected component. When a variable comes before the one it is bounded by, `Types.glb` still sees the unreplaced bound of the latter, an intersection such as `Object & String & A`, in which `Types.asSuper` does not look for classes after the first component; the glb then fails and javac rejects the call. [uninferred-bound-order](tests/fixtures/errors/uninferred-bound-order) declares the same method twice with its type parameters in another order: javac 21 and 27 reject one call and accept the other. Merapi bounds the variables in dependency order and accepts both. With `<T extends Comparable<T>> T cmp(Supplier<T>)` and `<T> T any()`, the same failure rejects `n(of(() -> cmp(() -> any())))` for `n(Number)`, while javac accepts `n(of(() -> cmp(() -> null)))` and `n(cmp(() -> any()))`.

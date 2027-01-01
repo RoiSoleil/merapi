@@ -46,6 +46,19 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn show_class_uses_the_host_compiler_image() {
+    let work = tempfile::tempdir().unwrap();
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        compare_on(jdk, work.path(), &["-XDshowClass"]);
+        compare_on(
+            jdk,
+            work.path(),
+            &["-XDshowClass=com.sun.tools.javac.util.Log"],
+        );
+    }
+}
+
+#[test]
 fn where_clauses_show_the_annotations_javac_shows() {
     let source = "import java.lang.annotation.*;
 import java.util.*;

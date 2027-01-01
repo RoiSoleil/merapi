@@ -421,6 +421,11 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
     options.ecj = ecj_config;
     let mode = options.mode;
     print_information(&options.action, mode, early.out.stdout);
+    if mode == Mode::Javac
+        && let Some(name) = &options.show_class
+    {
+        show_class(name, early.out.stderr);
+    }
     if options.action != Action::Compile && (mode == Mode::Ecj || !options.has_inputs()) {
         return (ExitCode::Ok, mode);
     }
@@ -598,6 +603,25 @@ fn configure_hidden(options: &Options, emitter: &mut Emitter) {
             nopos: nopos.to_string(),
             class: class.to_string(),
         });
+    }
+}
+
+fn show_class(name: &str, out: &mut dyn Write) {
+    use sha2::{Digest, Sha256};
+
+    let _ = writeln!(out, "javac: show class: {name}");
+    let path = format!("{}.class", name.replace('.', "/"));
+    let digest = pipeline::find_java_home().and_then(|home| {
+        let image = merapi_jimage::JImage::open(home.join("lib/modules")).ok()?;
+        let location = image.find_resource("jdk.compiler", &path).ok()??;
+        let bytes = image.read(&location).ok()?;
+        Some(Sha256::digest(bytes))
+    });
+    if let Some(digest) = digest {
+        let _ = writeln!(out, "  jrt:/jdk.compiler/{path}");
+        let _ = writeln!(out, "  SHA-256 checksum: {digest:x}");
+    } else {
+        let _ = writeln!(out, "  cannot compute digest: class resource unavailable");
     }
 }
 

@@ -142,6 +142,7 @@ pub struct Options {
     pub boot_append: Vec<PathBuf>,
     pub plugins: Vec<Vec<String>>,
     pub fail_complete: Vec<String>,
+    pub show_class: Option<String>,
     pub string_concat_inline: bool,
     pub expect_keys: Option<Vec<String>>,
     pub annotated: bool,
@@ -881,6 +882,7 @@ pub(crate) fn parse_command_line(
         boot_append: Vec::new(),
         plugins: Vec::new(),
         fail_complete: Vec::new(),
+        show_class: None,
         string_concat_inline: false,
         expect_keys: None,
         annotated: false,
@@ -1134,6 +1136,12 @@ pub(crate) fn parse_command_line(
                 });
             } else if let Some(item) = arg.strip_prefix("-XDshould-stop.") {
                 stop.record(item);
+            } else if arg == "-XDshowClass" || arg.starts_with("-XDshowClass=") {
+                let name = match arg.split_once('=') {
+                    None | Some((_, "showClass")) => "com.sun.tools.javac.Main",
+                    Some((_, name)) => name,
+                };
+                options.show_class = Some(name.to_owned());
             } else if let Some(name) = arg.strip_prefix("-XDfailcomplete=") {
                 options.fail_complete.push(name.to_string());
             } else if let Some(mode) = arg.strip_prefix("-XDstringConcat=") {
