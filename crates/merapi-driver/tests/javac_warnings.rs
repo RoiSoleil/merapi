@@ -46,6 +46,22 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn erroneous_switch_selectors_only_hide_enum_like_name_errors() {
+    compare_since(
+        21,
+        "class Main {
+    static Object D;
+    void f() {
+        switch (u) { case X, Y -> {} }
+        switch (u) { case Main.D -> {} case Main.X -> {} }
+        switch (u) { case X -> {} case 1 -> {} }
+    }
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn object_cycles_are_checked_at_the_explicit_base_type() {
     let Some(jdk) = jdk::latest() else { return };
     for base in [

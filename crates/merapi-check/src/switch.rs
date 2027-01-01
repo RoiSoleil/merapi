@@ -799,6 +799,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         );
         let syms = self.syms();
         let seltype = selector.ty.clone();
+        let check_error_labels = !syms.ecj
+            && matches!(seltype, Type::Error)
+            && cases_ast.iter().filter_map(case_label_of).any(|label| {
+                label.labels().any(|item| {
+                    matches!(item, ast::CaseLabel::CaseConstant(cc)
+                    if cc.expr().is_some_and(|e| !matches!(e, ast::Expr::NameExpr(_))))
+                })
+            });
         let uncaptured = self.uncaptured_operand(&selector);
         let sel_prim = match &seltype {
             Type::Primitive(p) => Some(*p),
@@ -1017,7 +1025,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     }
                                 }
                             } else if kind == SelKind::Error {
-                                if seltype.is_primitive() && self.primitive_patterns_removed() {
+                                if check_error_labels {
+                                    let v = self.value(&e);
+                                    if !v.is_error()
+                                        && v.constant.is_none()
+                                        && self.enum_constant_of(&v).is_none()
+                                    {
+                                        self.error(
+                                            messages::STRING_CONST_REQ,
+                                            self.span_of(e.syntax()),
+                                            &[],
+                                        );
+                                    }
+                                } else if seltype.is_primitive()
+                                    && self.primitive_patterns_removed()
+                                {
                                     let v = self.value(&e);
                                     if !v.is_error() {
                                         let ty = v.ty.clone();
