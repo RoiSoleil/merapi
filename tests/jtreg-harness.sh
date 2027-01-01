@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -u
+set -uo pipefail
+export LC_ALL=C.UTF-8
 
 usage() {
     echo "usage: $0 <merapi binary> <test path>... " >&2
@@ -31,9 +32,19 @@ for tool in "$JDK"/bin/*; do
 done
 {
     echo '#!/usr/bin/env bash'
-    printf 'JAVA_HOME=%q exec systemd-run --user --scope -q -p MemoryMax=%q -p MemorySwapMax=0 timeout 120 %q --mode=javac "$@"\n' \
-        "$JDK" "${MERAPI_MEMORY_MAX:-2G}" "$MERAPI"
+    printf 'export JAVA_HOME=%q\n' "$JDK"
+    printf 'log=%q\n' "$OUT/invocations.txt"
+    cat <<'EOF'
+for arg in "$@"; do
+    case "$arg" in
+        -J-Dtest.name=*) printf '%s\n' "${arg#*=}" >> "$log"; break ;;
+    esac
+done
+EOF
+    printf 'exec systemd-run --user --scope -q -p MemoryMax=%q -p MemorySwapMax=0 timeout 120 %q --mode=javac "$@"\n' \
+        "${MERAPI_MEMORY_MAX:-2G}" "$MERAPI"
 } > "$COMPILE_JDK/bin/javac"
+: > "$OUT/invocations.txt"
 chmod +x "$COMPILE_JDK/bin/javac"
 
 run() {
@@ -44,8 +55,8 @@ run() {
         -w:"$OUT/$name/work" -r:"$OUT/$name/report" -v:summary "${TESTS[@]}" > "$OUT/$name.txt" 2>&1
     status=$?
     grep -E '^(Passed|FAILED|Error): ' "$OUT/$name.txt" | sed -e 's/^\([A-Za-z]*\): \([^ ]*\).*/\1 \2/' | sort -k2 > "$OUT/$name.res"
-    if [ ! -s "$OUT/$name.res" ]; then
-        echo "jtreg ran no test with $name (exit $status), see $OUT/$name.txt" >&2
+    if [ ! -s "$OUT/$name.res" ] || ! grep -q 'Results written to' "$OUT/$name.txt"; then
+        echo "jtreg did not finish with $name (exit $status), see $OUT/$name.txt" >&2
         exit 1
     fi
 }
