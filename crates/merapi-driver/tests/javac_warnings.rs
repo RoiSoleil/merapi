@@ -46,6 +46,23 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn nested_types_cannot_be_selected_from_values() {
+    compare_since(
+        21,
+        "class Main {
+    static class N { static int x; }
+    Main self() { return this; }
+    void test(Main a) {
+        new Main().N.x = 1;
+        a.N.x = 2;
+        self().N.x = 3;
+    }
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn conditional_void_arguments_use_the_invocation_check() {
     compare_since(
         21,

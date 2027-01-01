@@ -1363,6 +1363,14 @@ pub const TYPE_FOUND_REQ: MessageKey = MessageKey {
     raw: "compiler.err.type.found.req: {0:frag}, {1:frag}",
 };
 
+pub const EXPECTED_TYPE_OR_PACKAGE: MessageKey = MessageKey {
+    code: "M2252",
+    merapi: "unexpected type: class or package required, found `{0}`",
+    javac: "unexpected type\n  required: class,package\n  found:    {0}",
+    ecj: "Syntax error, insert \"Dimensions\" to complete ReferenceType",
+    raw: "compiler.err.unexpected.type: kindname.class,kindname.package, kindname.{0}",
+};
+
 pub const UNEXPECTED_KIND: MessageKey = MessageKey {
     code: "M2252",
     merapi: "unexpected type: {1} required, found `{0}`",

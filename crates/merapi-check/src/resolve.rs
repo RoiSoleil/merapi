@@ -2625,6 +2625,28 @@ impl Attr<'_, '_> {
                             );
                             return Resolved::Error;
                         }
+                        if allow_type {
+                            match self.selected_member_type(class, site_node, tok, at) {
+                                Ok(Some(_)) => {
+                                    let kind = match e.kind {
+                                        ExprKind::This
+                                        | ExprKind::Local(_)
+                                        | ExprKind::Captured { .. }
+                                        | ExprKind::Field { .. }
+                                        | ExprKind::StaticField { .. } => "variable",
+                                        _ => "value",
+                                    };
+                                    self.error(
+                                        messages::EXPECTED_TYPE_OR_PACKAGE,
+                                        self.span_of(site_node),
+                                        &[kind.to_string()],
+                                    );
+                                    return Resolved::Error;
+                                }
+                                Err(()) => return Resolved::Error,
+                                Ok(None) => {}
+                            }
+                        }
                         if this_or_super(site_node) {
                             self.error(
                                 messages::CANT_RESOLVE_VAR_NO_LOCATION,
