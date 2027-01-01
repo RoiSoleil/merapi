@@ -46,6 +46,18 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn erroneous_enclosing_types_suppress_unqualified_base_lookup_errors() {
+    compare_since(
+        21,
+        "class Main extends Main {
+    class Nested extends Missing {}
+    class Qualified extends p.Missing {}
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn duplicate_fields_still_check_their_own_initializers() {
     compare_since(
         21,

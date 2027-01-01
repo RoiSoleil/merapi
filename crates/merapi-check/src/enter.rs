@@ -16250,6 +16250,17 @@ impl TypeScope<'_> {
                     );
                     TypeOrPackage::Missing
                 }
+                Lookup::NotFound
+                    if self.header
+                        && !self.sources.options.ecj.active
+                        && self
+                            .class
+                            .and_then(|c| self.sources.class_index(c))
+                            .and_then(|i| self.sources.classes()[i].outer)
+                            .is_some_and(|outer| self.sources.class_erroneous(outer)) =>
+                {
+                    TypeOrPackage::Missing
+                }
                 _ => {
                     diagnostics.push(self.cant_resolve_unqualified(name.to_string(), name_span));
                     TypeOrPackage::Missing
