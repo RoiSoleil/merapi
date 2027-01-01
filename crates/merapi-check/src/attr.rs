@@ -5142,6 +5142,16 @@ pub fn attribute_with<'a>(
                 });
                 let body = match init.body() {
                     Some(b) => attr.block(&b),
+                    None if !sources.options.ecj.active => {
+                        for error in init.syntax().children().filter(|n| n.kind() == ERROR) {
+                            for stmt in error.children().filter_map(ast::Stmt::cast) {
+                                attr.stmt(&stmt);
+                            }
+                        }
+                        attr.flush_type_annotations(0);
+                        diagnostics.extend(attr.diags);
+                        continue;
+                    }
                     None => Block::default(),
                 };
                 attr.flush_type_annotations(0);

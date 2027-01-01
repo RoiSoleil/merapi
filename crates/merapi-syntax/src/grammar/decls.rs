@@ -1492,7 +1492,10 @@ fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
         let start = p.current_range();
         block_statement(p);
         p.push_error(start, messages::STATEMENT_NOT_EXPECTED, vec![]);
-        m.complete(p, ERROR);
+        let error = m.complete(p, ERROR);
+        if !p.ecj {
+            error.precede(p).complete(p, INITIALIZER);
+        }
         return;
     }
     let is_static = mods.is_some_and(|mods| mods.flags & modifier_flag(STATIC_KW) != 0);

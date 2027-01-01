@@ -46,6 +46,18 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn misplaced_statements_are_attributed_in_a_block_scope() {
+    compare_since(
+        25,
+        "class Main {
+    switch (0) { default: Missing m; }
+    if (true) { Missing m; }
+}",
+        &["-XDrawDiagnostics", "-XDshould-stop.at=FLOW"],
+    );
+}
+
+#[test]
 fn static_nested_subclasses_need_an_enclosing_super_instance() {
     for sub in [
         "static class C extends B {}",
