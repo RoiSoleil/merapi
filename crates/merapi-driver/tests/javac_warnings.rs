@@ -46,6 +46,18 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn rejected_enum_subclasses_resolve_hidden_constructor_parameters() {
+    compare_since(
+        21,
+        "class Main extends Enum { Main() {} }
+class Explicit extends Enum<Explicit> { Explicit() { super(); } }
+class Extra extends Enum<Extra> { Extra() { super(\"x\", 0); } }
+class Default extends Enum<Default> {}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn nested_types_cannot_be_selected_from_values() {
     compare_since(
         21,

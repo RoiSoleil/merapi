@@ -8443,6 +8443,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         cache_ctor: bool,
     ) -> (Expr, Type) {
         let identity_new = self.identity_new.take();
+        if self.select_super
+            && site != self.syms().object
+            && !self.syms().ecj
+            && !self.cx.info.flags.contains(Flags::ENUM)
+            && self.cx.info.superclass_id() == Some(site)
+            && self.model().class_name(site).as_str() == "java/lang/Enum"
+        {
+            let name = Expr::constant(Const::String(Arc::from([])), self.syms().string_type(), pos);
+            let ordinal = Expr::constant(Const::Int(0), Type::Primitive(PrimitiveType::Int), pos);
+            cargs.types.splice(
+                0..0,
+                [&name, &ordinal].map(|arg| merapi_types::ArgType::Standalone(arg.ty.clone())),
+            );
+            cargs.exprs.splice(0..0, [name, ordinal]);
+            cargs.poly.splice(0..0, [None, None]);
+        }
         let ecj_decl_ctor = self.ecj_decl_ctor.take();
         let ecj_missing_ctor = self.ecj_missing_ctor.take();
         let ecj_hidden_ctor =
