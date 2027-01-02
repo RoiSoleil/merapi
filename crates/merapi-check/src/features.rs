@@ -1103,6 +1103,14 @@ impl Scan {
                 }
             }
             RECORD_PATTERN => {
+                if ast::RecordPattern::cast(n.clone()).is_some_and(|p| p.ty().is_none())
+                    && n.children().any(|c| c.kind() == PATTERN_LIST)
+                {
+                    if n.parent().is_some_and(|p| p.kind() == INSTANCEOF_EXPR) {
+                        self.report(Feature::PatternSwitch, first_token_pos(n));
+                    }
+                    return;
+                }
                 let paren = n
                     .children()
                     .find(|c| c.kind() == PATTERN_LIST)
@@ -1387,6 +1395,16 @@ impl Scan {
             let next =
                 std::iter::successors(t.next_sibling_or_token(), |p| p.next_sibling_or_token())
                     .find(|p| !p.kind().is_trivia());
+            if !self.lang.ecj
+                && prev.as_ref().is_some_and(|p| {
+                    p.as_node()
+                        .and_then(|p| p.first_token())
+                        .is_some_and(|t| t.kind() == NULL_KW)
+                })
+                && let Some(next) = next.as_ref().filter(|p| p.kind() == DEFAULT_LABEL)
+            {
+                self.report(Feature::PatternSwitch, next.text_range().start());
+            }
             if !self.lang.ecj
                 && prev.is_some_and(|p| p.kind() == CASE_PATTERN)
                 && let Some(next) = next.filter(|p| p.kind() == CASE_PATTERN)

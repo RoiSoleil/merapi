@@ -153,6 +153,25 @@ class Main7 {
 }
 
 #[test]
+fn source17_reports_pattern_switch_for_parenthesized_patterns_and_null_default() {
+    compare_since(
+        21,
+        "class Main {
+    void test(Object o, Integer i) {
+        if (o instanceof (Integer d)) {}
+        switch (i) {
+            case (Integer d) -> {}
+        }
+        switch (i) {
+            case null, default -> {}
+        }
+    }
+}",
+        &["-source", "17", "-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn nested_record_patterns_allow_var_components() {
     let Some(jdk) = jdk::latest() else { return };
     let work = tempfile::tempdir().unwrap();

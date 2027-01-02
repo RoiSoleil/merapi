@@ -551,6 +551,10 @@ fn pattern_inner(p: &mut Parser<'_>) {
 }
 
 pub(crate) fn pattern_rest(p: &mut Parser<'_>, m: Marker, mods: PatternMods) {
+    if p.at(L_PAREN) && !p.ecj && p.source_level > 0 && p.source_level < 21 {
+        record_components(p, m);
+        return;
+    }
     if p.at(UNDERSCORE) && !p.nth_at(1, L_PAREN) && !p.nth_at(1, DOT) && !p.nth_at(1, LT) {
         p.bump(UNDERSCORE);
         m.complete(p, MATCH_ALL_PATTERN);
