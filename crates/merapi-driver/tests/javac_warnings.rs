@@ -114,6 +114,45 @@ fn qualified_super_calls_keep_attribution_order_after_errors() {
 }
 
 #[test]
+fn private_fields_in_captured_intersections_report_private_access() {
+    compare_since(
+        21,
+        "class Base { private int field; }
+interface Marker {}
+class Sub extends Base implements Marker {}
+class Main<W extends Sub & Marker, T extends W> {
+    W w;
+    T t;
+    static void test(Main<? extends Base, ? extends Marker> arg) {
+        Base b = arg.t.field;
+        b = arg.w.field;
+    }
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
+fn private_fields_on_captured_sites_follow_site_accessibility() {
+    compare_since(
+        21,
+        "import java.util.List;
+class Main7 {
+    static class Base7 { private int field; }
+    interface Marker7 {}
+    static class Holder7<W extends Base7 & Marker7, T extends W> { T t; }
+    static void test(Holder7<? extends Base7, ? extends Marker7> arg) {
+        Base7 b = arg.t.field;
+    }
+    static void plain(List<? extends Base7> l) {
+        int x = l.get(0).field;
+    }
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn var_is_not_allowed_in_explicit_type_positions() {
     compare_since(
         21,

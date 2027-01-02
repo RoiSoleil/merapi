@@ -1335,9 +1335,9 @@ impl Attr<'_, '_> {
             };
             let captured_site = accessible
                 && !self.cx.sources.options.ecj.active
-                && receiver
-                    .as_ref()
-                    .is_some_and(|r| matches!(r.ty, Type::Captured(_)));
+                && receiver.as_ref().is_some_and(|r| {
+                    matches!(r.ty, Type::Captured(_)) && !captured_upper_is_intersection(&r.ty)
+                });
             let key = if captured_site
                 || receiver
                     .as_ref()
@@ -6010,6 +6010,21 @@ fn private_hidden_by_site(site: &Type) -> bool {
         site,
         Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_)
     )
+}
+
+fn captured_upper_is_intersection(site: &Type) -> bool {
+    let Type::Captured(captured) = site else {
+        return false;
+    };
+    let mut current = captured.upper();
+    for _ in 0..64 {
+        match current {
+            Type::Captured(next) => current = next.upper(),
+            Type::Intersection(_) => return true,
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn ambiguity(cands: &[Cand], m1: usize, m2: usize) -> Pick {
