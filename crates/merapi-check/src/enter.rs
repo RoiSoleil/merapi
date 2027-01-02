@@ -352,7 +352,7 @@ pub struct FileScope {
     pub completed: Vec<ClassId>,
     pub qualifiers: Vec<ClassId>,
     pub star_order: Vec<(bool, usize)>,
-    pub module_packages: Vec<Symbol>,
+    pub module_packages: Vec<(ModuleId, Symbol)>,
     pub(crate) ecj_module_packages: Vec<Vec<(Symbol, bool)>>,
     pub ecj_module_imports: Vec<Option<TextSize>>,
     pub diagnostics: Vec<Diagnostic>,
@@ -4099,7 +4099,12 @@ impl Sources {
                     scope.ecj_module_packages.push(packages);
                     scope.ecj_module_imports.push(None);
                 }
-                false => scope.module_packages = module_exports(model, base, to),
+                false => {
+                    scope.module_packages = module_exports(model, base, to)
+                        .into_iter()
+                        .map(|p| (base, p))
+                        .collect()
+                }
             }
         }
         if let Some(pkg) = root.package()
@@ -4195,8 +4200,8 @@ impl Sources {
                             continue;
                         }
                         for p in module_exports(model, m, to) {
-                            if !scope.module_packages.contains(&p) {
-                                scope.module_packages.push(p);
+                            if !scope.module_packages.contains(&(m, p)) {
+                                scope.module_packages.push((m, p));
                             }
                         }
                     }
@@ -12181,8 +12186,13 @@ impl TypeScope<'_> {
             }
         }
         if found.is_none() {
-            for p in &scope.module_packages {
-                if let Some(c) = find_in_package(p.as_str()).filter(importable) {
+            for &(module, p) in &scope.module_packages {
+                let internal = format!("{p}/{name}");
+                if let Some(c) = self
+                    .model
+                    .find_class(module, &internal)
+                    .filter(|c| importable(c))
+                {
                     match found {
                         Some(prev) if prev != c => return Lookup::Ambiguous(c, prev),
                         _ => found = Some(c),

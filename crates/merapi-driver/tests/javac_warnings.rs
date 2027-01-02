@@ -92,6 +92,49 @@ fn failed_var_inference_does_not_duplicate_lambda_parameters() {
 }
 
 #[test]
+fn module_imports_expose_exported_packages_without_reading_module() {
+    let Some(jdk) = jdk::latest() else { return };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    for (path, text) in [
+        (
+            "lib/src/module-info.java",
+            "module lib { exports api; exports impl to use; }\n",
+        ),
+        ("lib/src/api/Api.java", "package api; public class Api {}\n"),
+        (
+            "lib/src/impl/Impl.java",
+            "package impl; public class Impl {}\n",
+        ),
+        (
+            "src/Test.java",
+            "package test; import module lib; class Test { Api a; Impl i; }\n",
+        ),
+    ] {
+        let target = root.join(path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, text).unwrap();
+    }
+    let built = Command::new(jdk.javac())
+        .current_dir(root)
+        .args([
+            "-d",
+            "libClasses",
+            "lib/src/module-info.java",
+            "lib/src/api/Api.java",
+            "lib/src/impl/Impl.java",
+        ])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", shown(&built).1);
+    compare_on(
+        &jdk,
+        root,
+        &["-p", "libClasses", "-XDrawDiagnostics", "src/Test.java"],
+    );
+}
+
+#[test]
 fn malformed_binary_annotation_targets_are_rejected_at_each_use() {
     let Some(jdk) = jdk::latest() else { return };
     let work = tempfile::tempdir().unwrap();
