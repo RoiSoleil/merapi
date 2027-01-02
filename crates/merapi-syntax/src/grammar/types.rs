@@ -744,15 +744,14 @@ fn scan_base_type(p: &Parser<'_>, n: usize) -> Option<usize> {
     let kind = p.nth(n);
     if kind.is_primitive_type() {
         n += 1;
-    } else if kind == IDENT || (kind == UNDERSCORE && (p.ecj || p.source_level < 9)) {
+    } else if matches!(kind, IDENT | UNDERSCORE) {
         n += 1;
         if p.nth_at(n, LT) {
             n = scan_type_arguments(p, n)?;
         }
         while p.nth_at(n, DOT) {
             let after = skip_annotations(p, n + 1);
-            let kind = p.nth(after);
-            if kind != IDENT && !(kind == UNDERSCORE && (p.ecj || p.source_level < 9)) {
+            if !matches!(p.nth(after), IDENT | UNDERSCORE) {
                 break;
             }
             n = after + 1;
