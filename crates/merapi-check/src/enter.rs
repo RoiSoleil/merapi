@@ -12610,6 +12610,32 @@ impl TypeScope<'_> {
             .type_ambiguity_error(self.model, &Self::qualified_type_name(ct), a, b, at)
     }
 
+    fn inherited_type_access_error(
+        &self,
+        here: ClassId,
+        ct: &ast::ClassType,
+        name: &str,
+        at: Span,
+    ) -> Option<Diagnostic> {
+        let name = Symbol::intern(name);
+        let mut enclosing = self.sources.outer_class(self.model, here);
+        let mut visited = FxHashSet::default();
+        while let Some(owner) = enclosing {
+            let mut superclass = self.sources.superclass_of(self.model, owner);
+            while let Some(parent) = superclass.filter(|&class| visited.insert(class)) {
+                if let Some(member) = self.sources.direct_member_type(self.model, parent, name)
+                    && let Some(error) =
+                        self.member_type_access_error(ct, parent, member, at, false)
+                {
+                    return Some(error);
+                }
+                superclass = self.sources.superclass_of(self.model, parent);
+            }
+            enclosing = self.sources.outer_class(self.model, owner);
+        }
+        None
+    }
+
     fn member_type_access_error(
         &self,
         ct: &ast::ClassType,
@@ -16285,7 +16311,16 @@ impl TypeScope<'_> {
                 {
                     TypeOrPackage::Missing
                 }
-                _ => {
+                missing => {
+                    if matches!(missing, Lookup::NotFound)
+                        && self.header
+                        && !self.sources.options.ecj.active
+                        && let Some(here) = self.class
+                        && let Some(d) = self.inherited_type_access_error(here, ct, name, name_span)
+                    {
+                        diagnostics.push(d);
+                        return TypeOrPackage::Missing;
+                    }
                     diagnostics.push(self.cant_resolve_unqualified(name.to_string(), name_span));
                     TypeOrPackage::Missing
                 }

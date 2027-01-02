@@ -46,6 +46,19 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn inaccessible_nested_base_types_report_the_declaring_class() {
+    compare_since(
+        21,
+        "class Base { private static class Hidden {} }
+class Main extends Base {
+    class Nested extends Hidden {}
+    class Unknown extends Missing {}
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn flow_reports_missing_close_on_an_invalid_resource_class() {
     let source = "class Main implements AutoCloseable {
     void f() { try (Main resource = null) {} }
