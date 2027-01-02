@@ -1878,11 +1878,22 @@ impl<'a> Attr<'a, '_> {
         } else {
             self.declared_type_annotations(&ast::Type::ClassType(ct.clone()));
         }
-        let inner_annos: Vec<_> = self
-            .collect_type_annos(node, &ast::Type::ClassType(ct.clone()), &created)
+        let mut anon_path = self.inner_path(&Type::class(self.cx.class));
+        anon_path.push((1u8, 0u8));
+        let collected = self.collect_type_annos(node, &ast::Type::ClassType(ct.clone()), &created);
+        let inner_only = collected
+            .iter()
+            .any(|(_, path, _)| !path.is_empty() && path.iter().all(|&(kind, _)| kind == 1));
+        let inner_annos: Vec<_> = collected
             .into_iter()
-            .filter(|(_, p, _)| p.is_empty())
-            .map(|(c, _, _)| (c, vec![(1u8, 0u8)], 0x44, 0))
+            .filter(|(_, path, _)| {
+                if inner_only {
+                    !path.is_empty() && path.iter().all(|&(kind, _)| kind == 1)
+                } else {
+                    path.is_empty()
+                }
+            })
+            .map(|(c, _, _)| (c, anon_path.clone(), 0x44, 0))
             .collect();
         let enclosing = qualifier.as_ref().and_then(|q| {
             let mt = self.types().mt?;
