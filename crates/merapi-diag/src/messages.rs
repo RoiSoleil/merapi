@@ -376,6 +376,22 @@ pub const NO_OUTPUT_DIR: MessageKey = MessageKey {
     raw: "compiler.err.no.output.dir",
 };
 
+pub const MULTI_MODULE_OUTDIR_CANNOT_BE_EXPLODED_MODULE: MessageKey = MessageKey {
+    code: "M0190",
+    merapi: "in multi-module mode, the output directory cannot be an exploded module: {0}",
+    javac: "in multi-module mode, the output directory cannot be an exploded module: {0}",
+    ecj: "in multi-module mode, the output directory cannot be an exploded module: {0}",
+    raw: "compiler.err.multi-module.outdir.cannot.be.exploded.module: {0}",
+};
+
+pub const OUTDIR_IS_IN_EXPLODED_MODULE: MessageKey = MessageKey {
+    code: "M0191",
+    merapi: "the output directory is within an exploded module: {0}",
+    javac: "the output directory is within an exploded module: {0}",
+    ecj: "the output directory is within an exploded module: {0}",
+    raw: "compiler.warn.outdir.is.in.exploded.module: {0}",
+};
+
 pub const BAD_NAME_FOR_OPTION: MessageKey = MessageKey {
     code: "M0115",
     merapi: "bad name `{1}` in the value of option `{0}`",

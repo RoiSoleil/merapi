@@ -316,6 +316,23 @@ pub fn setup(
     };
     let ecj = options.mode == merapi_diag::Mode::Ecj;
     let mut diagnostics = Vec::new();
+    if !ecj && let Some(out_dir) = options.output_dir.as_deref() {
+        if !m.module_source_path.is_empty() {
+            if merapi_model::exact_file(out_dir, "module-info.class").is_some() {
+                diagnostics.push(
+                    Diagnostic::error(messages::MULTI_MODULE_OUTDIR_CANNOT_BE_EXPLODED_MODULE)
+                        .arg(merapi_diag::display_path(out_dir)),
+                );
+            }
+        } else if let Some(parent) = out_dir.parent()
+            && merapi_model::exact_file(parent, "module-info.class").is_some()
+        {
+            diagnostics.push(
+                Diagnostic::warning(messages::OUTDIR_IS_IN_EXPLODED_MODULE)
+                    .arg(merapi_diag::display_path(out_dir)),
+            );
+        }
+    }
     if !ecj {
         diagnostics.extend(units.iter().filter_map(misnamed_module));
     }
