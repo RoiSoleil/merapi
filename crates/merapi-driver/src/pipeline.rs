@@ -2012,6 +2012,19 @@ fn attempt(
             model.set_max_class_major((44 + jdk) as u16);
             model.enable_read_tracking();
         }
+        let patch_only_dirs: Vec<PathBuf> = setup
+            .options
+            .patch
+            .iter()
+            .filter(|(name, _)| {
+                !setup
+                    .options
+                    .source_modules
+                    .iter()
+                    .any(|module| module.name == *name)
+            })
+            .flat_map(|(_, dirs)| dirs.iter().map(|dir| absolute(dir)))
+            .collect();
         let mut output_modules: FxHashMap<FileId, String> = FxHashMap::default();
         let output_segments: FxHashMap<&str, String> = setup
             .options
@@ -4184,6 +4197,17 @@ fn attempt(
             let destination = Some(destination.to_string());
             reporter.session.outputs.insert(file, destination);
         }
+        let patch_only_files: FxHashSet<FileId> = todo
+            .iter()
+            .filter(|unit| {
+                implicit.contains(&unit.file)
+                    && unit.name.as_str() != "module-info"
+                    && patch_only_dirs
+                        .iter()
+                        .any(|dir| absolute(sources.get(unit.file).path()).starts_with(dir))
+            })
+            .map(|unit| unit.file)
+            .collect();
         let mut results: Vec<_> = todo
             .par_iter()
             .with_max_len(LARGEST_BLOCK)
@@ -4223,12 +4247,13 @@ fn attempt(
                             name.as_str().rsplit('/').next().unwrap_or_default()
                         )),
                 };
+                let patch_only = patch_only_files.contains(&unit.file);
                 let written = bytes.map(|bytes| {
                     let bytes = match names {
                         Some(names) => crate::generation::renamed(bytes, names),
                         None => bytes,
                     };
-                    if no_output {
+                    if no_output || patch_only {
                         return Ok(None);
                     }
                     if intercepted.as_ref().is_some_and(|o| o.intercepts(&bytes)) {

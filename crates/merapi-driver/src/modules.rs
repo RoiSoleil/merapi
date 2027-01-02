@@ -584,7 +584,15 @@ pub fn setup(
         {
             info.version = version;
             diagnostics.extend(check_source_location(options, units, &patch_dirs, &info));
-            single_module(options, units, info, false, &mut out, &mut file_modules);
+            single_module(
+                options,
+                units,
+                info,
+                false,
+                &patch_dirs,
+                &mut out,
+                &mut file_modules,
+            );
         }
     } else if let Some(found) = (allowed && !ecj)
         .then(|| {
@@ -610,6 +618,7 @@ pub fn setup(
                     units,
                     info,
                     from_class,
+                    &patch_dirs,
                     &mut out,
                     &mut file_modules,
                 );
@@ -762,16 +771,25 @@ fn single_module(
     units: &[ParsedFile],
     info: ModuleInfo,
     info_from_class: bool,
+    patch_dirs: &[(String, PathBuf)],
     out: &mut ModuleOptions,
     file_modules: &mut [Option<String>],
 ) {
     let name = info.name.as_str().to_string();
+    let patched = |u: &ParsedFile| {
+        let path = absolute(&u.path);
+        patch_dirs
+            .iter()
+            .find(|(_, d)| path.starts_with(d))
+            .map(|(n, _)| n.clone())
+    };
     out.source_modules.push(SourceModule {
         name: name.clone(),
         info,
         source_dirs: options.source_path.clone().unwrap_or_default(),
         packages: units
             .iter()
+            .filter(|u| patched(u).is_none())
             .filter(|u| {
                 options.mode == merapi_diag::Mode::Ecj
                     || root(u).type_decls().next().is_some()
@@ -783,8 +801,8 @@ fn single_module(
         output: options.output_dir.clone(),
         info_from_class,
     });
-    for module in file_modules.iter_mut() {
-        *module = Some(name.clone());
+    for (i, unit) in units.iter().enumerate() {
+        file_modules[i] = Some(patched(unit).unwrap_or_else(|| name.clone()));
     }
 }
 
@@ -1220,7 +1238,10 @@ pub fn graph_diagnostics(
             out.push(Diagnostic::error(messages::MODULE_OPTION_NOT_FOUND).arg(missing.as_str()));
         }
     }
-    if options.mode != merapi_diag::Mode::Ecj {
+    let has_module_source = units.iter().any(|u| {
+        u.path.file_name().is_some_and(|n| n == "module-info.java") && root(u).module().is_some()
+    });
+    if options.mode != merapi_diag::Mode::Ecj && !has_module_source {
         let mut patched_missing: Vec<String> = Vec::new();
         for value in &options.modules.patch_module {
             let Some((name, dirs)) = value.split_once('=') else {
