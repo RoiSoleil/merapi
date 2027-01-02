@@ -496,7 +496,7 @@ pub(crate) fn decl_type_restriction(
     if existing.is_some() || !p.ecj {
         return existing;
     }
-    let scan = super::types::restricted_scan(p)?;
+    let scan = super::types::restricted_scan(p, false)?;
     Some((
         scan.name,
         scan.release,
@@ -4805,7 +4805,11 @@ fn formal_parameter(
     } else {
         None
     };
-    if parse_type(p).is_none() && p.ecj {
+    let previous_var_type_allowed = p.var_type_allowed;
+    p.var_type_allowed = ctx == ParamCtx::Lambda;
+    let parsed_type = parse_type(p);
+    p.var_type_allowed = previous_var_type_allowed;
+    if parsed_type.is_none() && p.ecj {
         m.complete(p, node);
         return (None, kind, None, UnnamedOutcome::default());
     }
@@ -6219,6 +6223,7 @@ pub(crate) fn variable_declarator(
 pub(crate) struct DeclaratorHead {
     unnamed: bool,
     pub(crate) dims: bool,
+    pub(crate) annotated_dims: bool,
     invalid_eq: bool,
 }
 
@@ -6281,10 +6286,12 @@ pub(crate) fn variable_declarator_head(p: &mut Parser<'_>, ctx: DeclaratorCtx) -
         ident_or_error(p);
     }
     let dims = at_dims(p);
+    let annotated_dims = p.at(AT) && dims;
     variable_dims(p);
     DeclaratorHead {
         unnamed,
         dims,
+        annotated_dims,
         invalid_eq,
     }
 }
@@ -6297,6 +6304,7 @@ fn force_var_array_restriction(p: &mut Parser<'_>, decl_type: DeclType, head: De
     if let Some((name, _, range)) = decl_type.restricted
         && name == "var"
         && (decl_type.array || head.dims)
+        && !(decl_type.annotated_dims || head.annotated_dims)
     {
         p.push_error_force_args(
             range,
@@ -6605,7 +6613,7 @@ pub(crate) fn variable_declarator_tail(
     {
         p.error_expected_here(&[EQ]);
     }
-    check_restricted_decl_type(p, decl_type, compound, head.dims);
+    check_restricted_decl_type(p, decl_type, compound, head.dims, head.annotated_dims);
     m.complete(p, VARIABLE_DECLARATOR);
 }
 
@@ -6614,6 +6622,7 @@ pub(crate) fn check_restricted_decl_type(
     decl_type: DeclType,
     compound: bool,
     declarator_dims: bool,
+    annotated_dims: bool,
 ) {
     let Some((name, release, range)) = decl_type.restricted else {
         return;
@@ -6624,7 +6633,10 @@ pub(crate) fn check_restricted_decl_type(
             messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE,
             vec![name.into(), release.into()],
         );
-    } else if (decl_type.array || declarator_dims) && !compound {
+    } else if (decl_type.array || declarator_dims)
+        && !compound
+        && !(decl_type.annotated_dims || annotated_dims)
+    {
         p.push_error(
             range,
             messages::RESTRICTED_TYPE_NOT_ALLOWED_ARRAY,

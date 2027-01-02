@@ -92,6 +92,24 @@ fn failed_var_inference_does_not_duplicate_lambda_parameters() {
 }
 
 #[test]
+fn var_is_not_allowed_in_explicit_type_positions() {
+    compare_since(
+        21,
+        "import java.util.List;
+class Main {
+    void test(Object o, List<? extends Object> l) {
+        boolean b = o instanceof var;
+        Object c = (var) o;
+        try {
+        } catch (var e) {
+        }
+    }
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn module_imports_expose_exported_packages_without_reading_module() {
     let Some(jdk) = jdk::latest() else { return };
     let work = tempfile::tempdir().unwrap();

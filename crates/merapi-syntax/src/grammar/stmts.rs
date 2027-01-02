@@ -889,7 +889,13 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
             let vd = p.start();
             let head = variable_declarator_head(p, DeclaratorCtx::ForInit);
             if p.at(COLON) {
-                super::decls::check_restricted_decl_type(p, decl_type, false, head.dims);
+                super::decls::check_restricted_decl_type(
+                    p,
+                    decl_type,
+                    false,
+                    head.dims,
+                    head.annotated_dims,
+                );
                 vd.complete(p, VARIABLE_DECLARATOR);
                 decl.complete(p, LOCAL_VAR_DECL);
                 init.abandon(p);

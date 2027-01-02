@@ -119,7 +119,7 @@ pub(crate) struct RestrictedScan {
     pub(crate) qualified: bool,
 }
 
-pub(crate) fn restricted_scan(p: &Parser<'_>) -> Option<RestrictedScan> {
+pub(crate) fn restricted_scan(p: &Parser<'_>, keep_var: bool) -> Option<RestrictedScan> {
     let mut n = skip_annotations(p, 0);
     let mut first = None;
     let mut last;
@@ -137,7 +137,7 @@ pub(crate) fn restricted_scan(p: &Parser<'_>) -> Option<RestrictedScan> {
         last = range;
         last_index = n;
         last_restricted =
-            super::decls::restricted_type_name(p, n).filter(|(name, _)| *name != "var");
+            super::decls::restricted_type_name(p, n).filter(|(name, _)| keep_var || *name != "var");
         let after = n + 1;
         if p.nth_at(after, LT) {
             return None;
@@ -166,7 +166,7 @@ pub(crate) fn restricted_here(p: &Parser<'_>) -> Option<Restricted> {
     if annotated_dims(p) {
         return None;
     }
-    let scan = restricted_scan(p)?;
+    let scan = restricted_scan(p, !p.var_type_allowed && !p.ecj)?;
     if scan.qualified && !p.ecj {
         return None;
     }
