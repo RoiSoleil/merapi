@@ -3662,6 +3662,10 @@ impl Model {
         !self.package_classes(package).is_empty()
     }
 
+    pub fn module_package_exists(&self, module: ModuleId, name: &str) -> bool {
+        self.package_exists(self.package_sym(module, Symbol::intern(name)))
+    }
+
     pub fn package_prefix_exists(&self, from: ModuleId, name: &str) -> bool {
         if self.package_exists(self.lookup_package(from, name)) {
             return true;

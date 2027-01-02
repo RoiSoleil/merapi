@@ -46,6 +46,38 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn class_names_do_not_clash_with_platform_packages() {
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(
+            work.path().join("util.java"),
+            "package java; import java.util.Set; class util { Set x; }",
+        )
+        .unwrap();
+        compare_on(jdk, work.path(), &["-XDrawDiagnostics", "util.java"]);
+    }
+}
+
+#[test]
+fn failed_named_imports_leave_their_symbol_erroneous() {
+    for jdk in jdk::discover().iter().filter(|jdk| jdk.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(work.path().join("p")).unwrap();
+        std::fs::write(work.path().join("p/A.java"), "package p; public class A {}").unwrap();
+        std::fs::write(
+            work.path().join("Main.java"),
+            "import p.A.Missing; class Main { Missing x; }",
+        )
+        .unwrap();
+        compare_on(
+            jdk,
+            work.path(),
+            &["-sourcepath", ".", "-XDrawDiagnostics", "Main.java"],
+        );
+    }
+}
+
+#[test]
 fn malformed_binary_annotation_targets_are_rejected_at_each_use() {
     let Some(jdk) = jdk::latest() else { return };
     let work = tempfile::tempdir().unwrap();

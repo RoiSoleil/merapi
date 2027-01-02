@@ -4631,6 +4631,11 @@ impl Sources {
                             )),
                         );
                     }
+                    if !self.options.ecj.active && !import.is_static() {
+                        scope
+                            .erroneous
+                            .push(Symbol::intern(&texts[class_segments - 1]));
+                    }
                     continue;
                 }
                 Err(None) => None,
@@ -5127,7 +5132,7 @@ impl Sources {
                     });
                     !in_sources && model.package_exists(model.lookup_package(file.module, &full))
                 } else {
-                    model.package_exists(model.lookup_package(file.module, &full))
+                    model.module_package_exists(file.module, &full)
                 };
                 let exists = self.files.iter().enumerate().any(|(k, f)| {
                     if f.module == file.module {
