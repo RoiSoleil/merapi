@@ -5405,6 +5405,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .and_then(|t| t.class_id().map(|c| (c, t)))
         };
         let Some((site, site_ty)) = site.filter(|_| is_this || !self.erroneous_superclass()) else {
+            if let Some(receiver) = mc.receiver() {
+                let _ = self.value(&receiver);
+            }
             self.in_prologue = prologue;
             return (Expr::error(pos), is_this);
         };
@@ -5496,6 +5499,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         let ecj = self.syms().ecj;
         let has_outer_instance = self.cx.sources.has_outer_instance(self.model(), site);
         let has_enclosing_type = self.cx.sources.outer_class(self.model(), site).is_some();
+        if !is_this && !ecj && mc.receiver().is_some() && !has_outer_instance {
+            let qualifier_at = mc
+                .receiver()
+                .map(|r| Span::new(self.cx.file, crate::unused::trimmed_range(r.syntax())));
+            let shown = self.types().class_symbol(site);
+            let at = qualifier_at.map_or(at, |s| {
+                Span::new(self.cx.file, TextRange::empty(s.range.end()))
+            });
+            self.error(messages::ILLEGAL_QUALIFIER_NOT_INNER, at, &[shown]);
+        }
         let qualifier = match mc.receiver() {
             Some(r) if !is_this => {
                 if ecj && !has_enclosing_type {
@@ -8321,7 +8334,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         if !sources.has_outer_instance(self.model(), site) {
-            if qualifier.is_some() {
+            if qualifier.is_some() && self.syms().ecj {
                 let (at, shown) = if self.syms().ecj {
                     let shown = crate::unused::Short(self.model()).raw_short(site);
                     (qualifier_at.unwrap_or(at), shown)

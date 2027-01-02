@@ -92,6 +92,28 @@ fn failed_var_inference_does_not_duplicate_lambda_parameters() {
 }
 
 #[test]
+fn qualified_super_calls_keep_attribution_order_after_errors() {
+    for source in [
+        "class Main extends Missing {
+    Main(int i) {
+        new Other() { Missing field; }.super();
+    }
+}",
+        "class Main {
+    Main(int i) {
+        new Other() { Missing field; }.super();
+    }
+}",
+    ] {
+        compare_since(
+            21,
+            source,
+            &["-XDshould-stop.at=FLOW", "-XDdev", "-XDrawDiagnostics"],
+        );
+    }
+}
+
+#[test]
 fn var_is_not_allowed_in_explicit_type_positions() {
     compare_since(
         21,
