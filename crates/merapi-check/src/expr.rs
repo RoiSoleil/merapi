@@ -9900,6 +9900,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             if components.is_empty() || typed_like_target {
                 v.ty = self.mref_capture(pos, crate::mref::CAPTURE_RESULT, &target);
+                if !self.syms().ecj && components.is_empty() && !cast_annos.is_empty() {
+                    let mut out = Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos);
+                    out.annos.extend(cast_annos);
+                    out.literal = true;
+                    return out;
+                }
                 attach_cast_annos(&mut v, cast_annos);
                 return v;
             }
