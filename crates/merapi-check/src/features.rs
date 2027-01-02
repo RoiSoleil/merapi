@@ -727,7 +727,21 @@ impl Scan {
 
     fn node_wanted(&self, g: &rowan::GreenNodeData, kind: merapi_syntax::SyntaxKind) -> bool {
         match kind {
-            VOID_TYPE => !self.lang.ecj,
+            VOID_TYPE => {
+                !self.lang.ecj
+                    && matches!(
+                        self.ancestor(1),
+                        Some(
+                            LOCAL_VAR_DECL
+                                | RECORD_COMPONENT
+                                | CATCH_PARAMETER
+                                | UNION_TYPE
+                                | WILDCARD_TYPE
+                                | TYPE_ARGUMENTS
+                                | TYPE_BOUND
+                        )
+                    )
+            }
             SWITCH_EXPR => self.check_switch_expr,
             IMPORT_DECL => self.check_module_import && has_token(g, MODULE_KW),
             TYPE_PATTERN if self.lang.ecj => {
@@ -989,9 +1003,9 @@ impl Scan {
 
     fn invalid_void_type(&mut self, n: &SyntaxNode) {
         let file = self.file;
-        let annotated = n.descendants().any(|d| d.kind() == ANNOTATION);
+        let annotated = n.children().any(|c| c.kind() == ANNOTATION);
         let void_at = n
-            .descendants_with_tokens()
+            .children_with_tokens()
             .filter_map(|e| e.into_token())
             .find(|t| t.kind() == VOID_KW)
             .map_or_else(|| n.text_range().start(), |t| t.text_range().start());
@@ -1032,10 +1046,6 @@ impl Scan {
     }
 
     fn check(&mut self, n: &SyntaxNode) {
-        if n.kind() == VOID_TYPE && !self.lang.ecj {
-            self.invalid_void_type(n);
-            return;
-        }
         if n.kind() == MODIFIERS && self.header_variable() && !self.lang.ecj {
             let flags = crate::enter::modifier_flags(ast::Modifiers::cast(n.clone()).as_ref()).0;
             let illegal = flags & 0xfff & !merapi_model::Flags::FINAL.0;
@@ -1104,6 +1114,7 @@ impl Scan {
             return;
         }
         match n.kind() {
+            VOID_TYPE => self.invalid_void_type(n),
             SWITCH_EXPR => {
                 if self.lang.ecj {
                     self.ecj_switch_feature(em::SWITCH_EXPRESSIONS_NOT_SUPPORTED, n);

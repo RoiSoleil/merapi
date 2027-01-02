@@ -4197,17 +4197,20 @@ fn attempt(
             let destination = Some(destination.to_string());
             reporter.session.outputs.insert(file, destination);
         }
-        let patch_only_files: FxHashSet<FileId> = todo
-            .iter()
-            .filter(|unit| {
-                implicit.contains(&unit.file)
-                    && unit.name.as_str() != "module-info"
-                    && patch_only_dirs
-                        .iter()
-                        .any(|dir| absolute(sources.get(unit.file).path()).starts_with(dir))
-            })
-            .map(|unit| unit.file)
-            .collect();
+        let patch_only_files: FxHashSet<FileId> = if patch_only_dirs.is_empty() {
+            FxHashSet::default()
+        } else {
+            todo.iter()
+                .filter(|unit| {
+                    implicit.contains(&unit.file)
+                        && unit.name.as_str() != "module-info"
+                        && patch_only_dirs
+                            .iter()
+                            .any(|dir| absolute(sources.get(unit.file).path()).starts_with(dir))
+                })
+                .map(|unit| unit.file)
+                .collect()
+        };
         let mut results: Vec<_> = todo
             .par_iter()
             .with_max_len(LARGEST_BLOCK)

@@ -3172,13 +3172,16 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     }
     let implicit = |c: &SourceClass| c.kind == NestKind::Top && c.node.kind == COMPILATION_UNIT;
     let implicit_classes = classes.iter().any(implicit);
-    let java_base_declared = files.iter().any(|f| {
-        if model.module_name(f.module).as_str() != "java.base" {
-            return false;
-        }
-        let root = ast::CompilationUnit::cast_root(SyntaxNode::new_root(f.green.clone()));
-        crate::modules::module_info_from_syntax(&root)
-            .is_some_and(|info| info.name.as_str() == "java.base")
+    let java_base = model.module("java.base");
+    let java_base_declared = java_base.is_some_and(|base| {
+        files.iter().any(|f| {
+            if f.module != base {
+                return false;
+            }
+            let root = ast::CompilationUnit::cast_root(SyntaxNode::new_root(f.green.clone()));
+            crate::modules::module_info_from_syntax(&root)
+                .is_some_and(|info| info.name.as_str() == "java.base")
+        })
     });
     let source_object = if java_base_declared {
         pending.iter().zip(&classes).find_map(|(p, c)| {

@@ -777,6 +777,9 @@ fn single_module(
 ) {
     let name = info.name.as_str().to_string();
     let patched = |u: &ParsedFile| {
+        if patch_dirs.is_empty() {
+            return None;
+        }
         let path = absolute(&u.path);
         patch_dirs
             .iter()
@@ -789,7 +792,7 @@ fn single_module(
         source_dirs: options.source_path.clone().unwrap_or_default(),
         packages: units
             .iter()
-            .filter(|u| patched(u).is_none())
+            .filter(|u| patch_dirs.is_empty() || patched(u).is_none())
             .filter(|u| {
                 options.mode == merapi_diag::Mode::Ecj
                     || root(u).type_decls().next().is_some()
@@ -801,8 +804,14 @@ fn single_module(
         output: options.output_dir.clone(),
         info_from_class,
     });
-    for (i, unit) in units.iter().enumerate() {
-        file_modules[i] = Some(patched(unit).unwrap_or_else(|| name.clone()));
+    if patch_dirs.is_empty() {
+        for module in file_modules.iter_mut() {
+            *module = Some(name.clone());
+        }
+    } else {
+        for (i, unit) in units.iter().enumerate() {
+            file_modules[i] = Some(patched(unit).unwrap_or_else(|| name.clone()));
+        }
     }
 }
 
