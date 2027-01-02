@@ -72,6 +72,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         uncaptured: bool,
         cases: &[Case],
         boolean_switch: bool,
+        selector_at: Option<merapi_span::Span>,
     ) -> (bool, Vec<String>) {
         let captured = match self.types().mt {
             Some(mt) if !self.syms().ecj && !uncaptured => mt.capture(seltype),
@@ -136,6 +137,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Pd::Record { .. } => false,
             });
             return (covered, Vec::new());
+        }
+        if !self.syms().ecj && self.permitted_completion_failure(seltype, selector_at) {
+            return (true, Vec::new());
         }
         let (covered, incomplete) = self.coverage(seltype, patterns.clone());
         if covered {
@@ -293,6 +297,36 @@ impl<'a, 'c> Attr<'a, 'c> {
             .complete(c)
             .map(|i| i.flags)
             .unwrap_or(Flags(0))
+    }
+
+    fn permitted_completion_failure(
+        &mut self,
+        seltype: &Type,
+        at: Option<merapi_span::Span>,
+    ) -> bool {
+        let mut todo = self.base_classes(seltype);
+        let mut seen = Vec::new();
+        while let Some(cur) = todo.pop() {
+            if seen.contains(&cur) {
+                continue;
+            }
+            seen.push(cur);
+            if !self.is_sealed_abstract(cur) {
+                continue;
+            }
+            for p in self.permitted(cur) {
+                if self.model().complete(p).is_err() || self.model().is_missing(p) {
+                    if let Some(at) = at {
+                        let mut d = crate::enter::missing_class_file(self.model(), p, at);
+                        d.lower = true;
+                        self.diags.push(d);
+                    }
+                    return true;
+                }
+                todo.push(p);
+            }
+        }
+        false
     }
 
     fn is_sealed_abstract(&self, c: ClassId) -> bool {

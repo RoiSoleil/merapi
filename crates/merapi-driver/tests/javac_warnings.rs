@@ -214,6 +214,64 @@ fn module_imports_expose_exported_packages_without_reading_module() {
 }
 
 #[test]
+fn exhaustiveness_reports_missing_permitted_subtypes_at_the_selector() {
+    let Some(jdk) = jdk::latest() else { return };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    for (path, text) in [
+        (
+            "lib-src/S.java",
+            "package lib; public sealed interface S permits A, B1, B2 {}",
+        ),
+        (
+            "lib-src/A.java",
+            "package lib; public final class A implements S {}",
+        ),
+        (
+            "lib-src/B1.java",
+            "package lib; final class B1 implements S {}",
+        ),
+        (
+            "lib-src/B2.java",
+            "package lib; final class B2 implements S, Runnable { public void run() {} }",
+        ),
+        (
+            "Test1.java",
+            "package test; import lib.*; class Test1 { void test(S obj) { int i = switch (obj) { case A a -> 0; }; Runnable r = () -> { obj = null; }; } }",
+        ),
+    ] {
+        let target = root.join(path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, text).unwrap();
+    }
+    let built = Command::new(jdk.javac())
+        .current_dir(root)
+        .args([
+            "-d",
+            "libClasses",
+            "lib-src/S.java",
+            "lib-src/A.java",
+            "lib-src/B1.java",
+            "lib-src/B2.java",
+        ])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", shown(&built).1);
+    std::fs::remove_file(root.join("libClasses/lib/B1.class")).unwrap();
+    std::fs::remove_file(root.join("libClasses/lib/B2.class")).unwrap();
+    compare_on(
+        &jdk,
+        root,
+        &[
+            "--class-path",
+            "libClasses",
+            "-XDrawDiagnostics",
+            "Test1.java",
+        ],
+    );
+}
+
+#[test]
 fn malformed_binary_annotation_targets_are_rejected_at_each_use() {
     let Some(jdk) = jdk::latest() else { return };
     let work = tempfile::tempdir().unwrap();

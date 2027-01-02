@@ -1432,7 +1432,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 false => {
                     let boolean = boolean_switch && !error_primitive;
-                    self.exhausts(&seltype, uncaptured, &cases, boolean)
+                    self.exhausts(&seltype, uncaptured, &cases, boolean, sel_at)
                 }
             };
             exhaustive = ok;

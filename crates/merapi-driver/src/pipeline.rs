@@ -3582,11 +3582,23 @@ fn attempt(
                     let file = sources_db.files[sources_db.classes()[i].file].file;
                     reporter.attributed(file, node.text_range());
                 }
-                let lower = std::mem::take(&mut lowered[k]);
+                let mut lower = std::mem::take(&mut lowered[k]);
                 if (options.ecj.is_some()
                     || !stop(CompileState::Flow, reporter.error_count() + pending_bad))
                     && let Some((flow, warn)) = flow
                 {
+                    if options.ecj.is_none() {
+                        let mut rest = Vec::with_capacity(lower.len());
+                        for d in lower {
+                            if d.lower && d.key == merapi_check::messages::CANT_ACCESS_MISSING_OUTER
+                            {
+                                reporter.emit(&[d]);
+                            } else {
+                                rest.push(d);
+                            }
+                        }
+                        lower = rest;
+                    }
                     if let Some((_, tainted)) = &use_index {
                         let kept: Vec<Diagnostic> = flow
                             .into_iter()
