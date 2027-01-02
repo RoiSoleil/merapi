@@ -2127,11 +2127,12 @@ fn attempt(
             && source_level < 9
             && !model
                 .package_exists(model.lookup_package(merapi_model::ModuleId::UNNAMED, "java/lang"));
-        if missing_boot_java_lang
-            || (system_option == Some("none")
-                && source_level >= 9
-                && model.module("java.base").is_none())
-        {
+        let missing_module_java_lang = system_option == Some("none")
+            && source_level >= 9
+            && model
+                .module("java.base")
+                .is_none_or(|module| model.find_class(module, "java/lang/Object").is_none());
+        if missing_boot_java_lang || missing_module_java_lang {
             reporter.emit(&[Diagnostic::error(messages::NO_JAVA_LANG)]);
             reporter.flush();
             reporter.emit(&drain_newer(&model, options));

@@ -3172,6 +3172,24 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     }
     let implicit = |c: &SourceClass| c.kind == NestKind::Top && c.node.kind == COMPILATION_UNIT;
     let implicit_classes = classes.iter().any(implicit);
+    let java_base_declared = files.iter().any(|f| {
+        if model.module_name(f.module).as_str() != "java.base" {
+            return false;
+        }
+        let root = ast::CompilationUnit::cast_root(SyntaxNode::new_root(f.green.clone()));
+        crate::modules::module_info_from_syntax(&root)
+            .is_some_and(|info| info.name.as_str() == "java.base")
+    });
+    let source_object = if java_base_declared {
+        pending.iter().zip(&classes).find_map(|(p, c)| {
+            let module = files[c.file].module;
+            (p.internal.as_str() == "java/lang/Object"
+                && model.module_name(module).as_str() == "java.base")
+                .then(|| model.enter_class(module, &p.internal))
+        })
+    } else {
+        None
+    };
     let sources = Arc::new(Sources {
         implicit_classes,
         generation: SOURCES_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
@@ -3216,6 +3234,9 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         probe_binary_dependencies: std::sync::atomic::AtomicBool::new(false),
         syms: {
             let mut syms = Symtab::new(model, options.raw_diags, options.javac);
+            if let Some(object) = source_object {
+                syms.object = object;
+            }
             syms.ecj = options.ecj.active;
             syms.where_clauses = options.formatter_where;
             syms.names = !options.ecj.active
