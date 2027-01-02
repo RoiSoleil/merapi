@@ -14260,6 +14260,19 @@ impl TypeScope<'_> {
         let _pos_guard =
             ResolvePosGuard::new(self.file_index, u32::from(ct.syntax().text_range().start()));
         let token = green_name_tok(ct.syntax());
+        if !self.sources.options.ecj.active
+            && self.sources.options.source >= 10
+            && ct.qualifier().is_none()
+            && let Some(tok) = token.as_ref().filter(|tok| tok.as_str() == "var")
+            && matches!(self.lookup_type("var", ct.syntax()), Lookup::Found(_))
+        {
+            diagnostics.push(
+                Diagnostic::error(messages::ILLEGAL_REF_TO_RESTRICTED_TYPE)
+                    .arg("var")
+                    .at(node_span(self.file_id(), tok.range.start(), ct.syntax())),
+            );
+            return (Type::Error, false);
+        }
         let resolved = self.resolve_generic_class_inner(ct, token.as_ref(), diagnostics, denied);
         if !self.sources.options.ecj.active
             && let Some(class) = resolved.0.class_id()

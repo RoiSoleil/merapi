@@ -1927,6 +1927,18 @@ impl Attr<'_, '_> {
         }
         if allow_type {
             match self.scope.lookup_type(&name, node) {
+                Lookup::Found(_)
+                    if name == "var"
+                        && !self.syms().ecj
+                        && self.cx.sources.options.source >= 10 =>
+                {
+                    self.error(
+                        messages::ILLEGAL_REF_TO_RESTRICTED_TYPE,
+                        at,
+                        &[name.to_string()],
+                    );
+                    return Resolved::Error;
+                }
                 Lookup::Found(c)
                     if !self.cx.sources.options.ecj.active
                         && !self.constant_only
