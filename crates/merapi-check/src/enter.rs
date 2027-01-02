@@ -752,7 +752,7 @@ fn ecj_module_type(
     }
 }
 
-fn module_exports(model: &Model, root: ModuleId, to: Symbol) -> Vec<Symbol> {
+fn module_exports(model: &Model, root: ModuleId, to: Symbol) -> Vec<(ModuleId, Symbol)> {
     let mut out = Vec::new();
     let mut seen = vec![root];
     let mut todo = vec![root];
@@ -761,8 +761,8 @@ fn module_exports(model: &Model, root: ModuleId, to: Symbol) -> Vec<Symbol> {
             continue;
         };
         for e in info.exports.iter() {
-            if is_exported_to(e, to) && !out.contains(&e.package) {
-                out.push(e.package);
+            if is_exported_to(e, to) && !out.iter().any(|&(_, p)| p == e.package) {
+                out.push((m, e.package));
             }
         }
         for r in info.requires.iter() {
@@ -4099,12 +4099,7 @@ impl Sources {
                     scope.ecj_module_packages.push(packages);
                     scope.ecj_module_imports.push(None);
                 }
-                false => {
-                    scope.module_packages = module_exports(model, base, to)
-                        .into_iter()
-                        .map(|p| (base, p))
-                        .collect()
-                }
+                false => scope.module_packages = module_exports(model, base, to),
             }
         }
         if let Some(pkg) = root.package()
@@ -4199,9 +4194,9 @@ impl Sources {
                         if self.options.ecj.active {
                             continue;
                         }
-                        for p in module_exports(model, m, to) {
-                            if !scope.module_packages.contains(&(m, p)) {
-                                scope.module_packages.push((m, p));
+                        for (owner, p) in module_exports(model, m, to) {
+                            if !scope.module_packages.iter().any(|&(_, q)| q == p) {
+                                scope.module_packages.push((owner, p));
                             }
                         }
                     }
