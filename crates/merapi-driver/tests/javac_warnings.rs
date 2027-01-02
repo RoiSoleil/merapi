@@ -46,6 +46,15 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn flow_reports_missing_close_on_an_invalid_resource_class() {
+    let source = "class Main implements AutoCloseable {
+    void f() { try (Main resource = null) {} }
+}";
+    compare_since(21, source, &["-XDrawDiagnostics"]);
+    compare_since(21, source, &["-XDrawDiagnostics", "--should-stop=at=FLOW"]);
+}
+
+#[test]
 fn object_has_no_super_constructor() {
     let Some(jdk) = jdk::latest() else { return };
     let work = tempfile::tempdir().unwrap();

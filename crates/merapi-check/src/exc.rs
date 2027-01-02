@@ -502,6 +502,9 @@ impl<'u, 't> Exc<'u, 't> {
             self.expr(&r.init);
         }
         for r in &t.resources {
+            if let Some(error) = &r.close_error {
+                self.diagnostics.push((**error).clone());
+            }
             let kind = if self.types.syms.ecj {
                 Kind::ImplicitClose(
                     r.close_name.to_string(),

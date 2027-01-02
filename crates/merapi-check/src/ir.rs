@@ -784,6 +784,7 @@ pub struct Resource {
     pub close: MemberRef,
     pub close_kind: InvokeKind,
     pub close_thrown: Box<[Type]>,
+    pub close_error: Option<Box<merapi_diag::Diagnostic>>,
     pub non_null: bool,
     pub primary: LocalId,
     pub suppressed: LocalId,

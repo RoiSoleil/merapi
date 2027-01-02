@@ -1,3 +1,4 @@
+use merapi_diag::Diagnostic;
 use merapi_model::Type;
 use merapi_span::{Symbol, TextSize};
 use merapi_syntax::SyntaxKind::*;
@@ -365,7 +366,21 @@ impl Attr<'_, '_> {
                     let target = Type::class(self.syms().auto_closeable);
                     self.locals[var.index()].ty = target;
                 }
-                let (close_kind, close, close_thrown) = match self.close_method(&ty, pos) {
+                let resolved_close = self.close_method(&ty, pos);
+                let close_error = if closeable && resolved_close.is_none() && !self.syms().ecj {
+                    self.types().erasure(&ty).class_id().map(|class| {
+                        Box::new(
+                            Diagnostic::error(messages::CANT_RESOLVE_METHOD)
+                                .arg("close")
+                                .arg("")
+                                .arg(self.cx.sources.location(self.model(), class))
+                                .at(self.span_at(start(node), node)),
+                        )
+                    })
+                } else {
+                    None
+                };
+                let (close_kind, close, close_thrown) = match resolved_close {
                     Some(c) if closeable => c,
                     Some((_, _, thrown)) => (
                         InvokeKind::Interface,
@@ -401,6 +416,7 @@ impl Attr<'_, '_> {
                     close,
                     close_kind,
                     close_thrown,
+                    close_error,
                     non_null,
                     primary,
                     suppressed,
