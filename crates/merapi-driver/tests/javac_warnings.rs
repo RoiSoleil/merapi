@@ -96,6 +96,21 @@ fn outer_var_record_pattern_is_rejected_before_nested_patterns() {
 }
 
 #[test]
+fn repeated_canonical_type_arguments_share_the_first_bound_error() {
+    compare_since(
+        21,
+        "class Main<T> {
+    static class G<X extends Number, Y> {}
+    G<Object, java.lang.Object> same;
+    G<T, T> variable;
+    G<Object[], Object[]> arrays;
+    G<java.util.List<String>, java.util.List<String>> parameterized;
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn nested_cycle_checks_stop_at_an_erroneous_owner() {
     compare_since(
         21,

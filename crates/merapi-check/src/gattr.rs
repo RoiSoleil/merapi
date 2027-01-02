@@ -2730,7 +2730,32 @@ impl Attr<'_, '_> {
                                     mt.first_erroneous_capture(ty, &bounds)
                                 })
                         };
-                        if let Some(i) = bad {
+                        let shared = !self.syms().ecj
+                            && bad.is_some_and(|first| match &c.args[first] {
+                                Type::TypeVar(_) => true,
+                                Type::Class(class) => {
+                                    class.args.is_empty()
+                                        && class.outer.is_none()
+                                        && !self.types().is_generic(class.class)
+                                }
+                                _ => false,
+                            });
+                        let annotated = |i: usize| {
+                            nodes[i]
+                                .syntax()
+                                .descendants()
+                                .any(|n| n.kind() == merapi_syntax::SyntaxKind::ANNOTATION)
+                        };
+                        let bad = bad.into_iter().flat_map(|first| {
+                            (0..params.len()).filter(move |&i| {
+                                i == first
+                                    || shared
+                                        && c.args[i] == c.args[first]
+                                        && !annotated(first)
+                                        && !annotated(i)
+                            })
+                        });
+                        for i in bad {
                             let (n, a) = (&nodes[i], &c.args[i]);
                             let mut at = match self.syms().ecj {
                                 true => self.span_at(start(n.syntax()), n.syntax()),
