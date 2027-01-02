@@ -2808,7 +2808,7 @@ pub(crate) fn member_rest(
         m.complete(p, ERROR);
     }
     let is_record = ctx.kind == BodyKind::Record;
-    if p.at(IDENT) && p.nth_at(1, L_PAREN) && !ctx.is_interface() {
+    if matches!(p.current(), IDENT | UNDERSCORE) && p.nth_at(1, L_PAREN) && !ctx.is_interface() {
         let matches_class = match (ctx.kind, ctx.name) {
             (BodyKind::TopLevel, _) => false,
             (_, Some(name)) => names_equal(p.nth_text(0), name),
@@ -2860,7 +2860,7 @@ pub(crate) fn member_rest(
                 p.error_here_args(messages::INVALID_METH_DECL_RET_TYPE_REQ, vec![]);
             }
         }
-        p.bump(IDENT);
+        p.bump_any();
         let abandon = method_declarator_rest(p, true, ctx.kind, member_prev, anonymous_body);
         m.complete(
             p,
