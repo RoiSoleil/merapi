@@ -153,6 +153,27 @@ class Main7 {
 }
 
 #[test]
+fn nested_record_patterns_allow_var_components() {
+    let Some(jdk) = jdk::latest() else { return };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(
+        work.path().join("Main.java"),
+        "class Main {
+    record P(int a) {}
+    record Q(Object b, P p) {}
+    int f(Object o) {
+        return switch (o) {
+            case Q(var b, P(int a)) -> a;
+            default -> 0;
+        };
+    }
+}",
+    )
+    .unwrap();
+    compare_on(&jdk, work.path(), &["-XDrawDiagnostics", "Main.java"]);
+}
+
+#[test]
 fn var_is_not_allowed_in_explicit_type_positions() {
     compare_since(
         21,

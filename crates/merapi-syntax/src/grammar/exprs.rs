@@ -461,8 +461,6 @@ fn instanceof_rhs(p: &mut Parser<'_>) {
     let m = p.start();
     let mods = pattern_modifiers(p);
     let type_range = p.current_range();
-    let restricted_record =
-        !p.ecj && !p.source_below(10) && p.nth_text(0) == "var" && p.nth_at(1, L_PAREN);
     let (ty, annotations) = parse_type_collecting(p);
     if ty.is_none() {
         m.abandon(p);
@@ -474,16 +472,7 @@ fn instanceof_rhs(p: &mut Parser<'_>) {
             p.bump_any();
             m.complete(p, TYPE_PATTERN);
         }
-        L_PAREN => {
-            if restricted_record {
-                p.push_error(
-                    type_range,
-                    messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE,
-                    vec!["var".into(), "10".into()],
-                );
-            }
-            record_pattern_rest(p, m, mods, annotations);
-        }
+        L_PAREN => record_pattern_rest(p, m, mods, annotations),
         _ => {
             if p.ecj && mods.flags != 0 {
                 let end = p.prev_range().end();
@@ -653,6 +642,8 @@ fn record_components(p: &mut Parser<'_>, m: Marker) {
     let list = p.start();
     p.bump(L_PAREN);
     if !p.at(R_PAREN) {
+        let previous = p.var_type_allowed;
+        p.var_type_allowed = true;
         loop {
             let start = p.position();
             pattern(p);
@@ -660,6 +651,7 @@ fn record_components(p: &mut Parser<'_>, m: Marker) {
                 break;
             }
         }
+        p.var_type_allowed = previous;
     }
     p.expect(R_PAREN);
     list.complete(p, PATTERN_LIST);
