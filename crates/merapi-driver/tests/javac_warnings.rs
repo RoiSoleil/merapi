@@ -153,6 +153,33 @@ class Main7 {
 }
 
 #[test]
+fn invalid_void_types_report_the_same_positions_as_javac() {
+    let Some(jdk) = jdk::latest() else { return };
+    for body in [
+        "void param(@Ann void p) {}",
+        "void local() { @Ann void l; }",
+        "void catches() { try {} catch (@Ann void e) {} }",
+        "void union() { try {} catch (Exception | @Ann void e) {} }",
+        "void typearg() { List<@Ann void> field; }",
+        "void wildcard() { List<? extends @Ann void> field; }",
+        "<T extends @Ann void> void bound() {}",
+        "record R(@Ann void v) {}",
+    ] {
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(
+            work.path().join("Main.java"),
+            format!(
+                "import java.lang.annotation.*;
+import java.util.List;
+class Main {{ {body} }}
+@Target(ElementType.TYPE_USE) @interface Ann {{}}"
+            ),
+        )
+        .unwrap();
+        compare_on(&jdk, work.path(), &["-XDrawDiagnostics", "Main.java"]);
+    }
+}
+#[test]
 fn source17_reports_pattern_switch_for_parenthesized_patterns_and_null_default() {
     compare_since(
         21,

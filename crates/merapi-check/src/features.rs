@@ -727,6 +727,7 @@ impl Scan {
 
     fn node_wanted(&self, g: &rowan::GreenNodeData, kind: merapi_syntax::SyntaxKind) -> bool {
         match kind {
+            VOID_TYPE => !self.lang.ecj,
             SWITCH_EXPR => self.check_switch_expr,
             IMPORT_DECL => self.check_module_import && has_token(g, MODULE_KW),
             TYPE_PATTERN if self.lang.ecj => {
@@ -986,7 +987,55 @@ impl Scan {
         }
     }
 
+    fn invalid_void_type(&mut self, n: &SyntaxNode) {
+        let file = self.file;
+        let annotated = n.descendants().any(|d| d.kind() == ANNOTATION);
+        let void_at = n
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| t.kind() == VOID_KW)
+            .map_or_else(|| n.text_range().start(), |t| t.text_range().start());
+        let start = if annotated {
+            n.text_range().start()
+        } else {
+            void_at
+        };
+        let Some(parent) = n.parent() else {
+            return;
+        };
+        let at = |pos: TextSize| Span::new(file, TextRange::empty(pos));
+        let illegal = |pos: TextSize| {
+            Diagnostic::error(merapi_syntax::messages::ILLEGAL_START_OF_TYPE).at(at(pos))
+        };
+        let void_not = |pos: TextSize| Diagnostic::error(messages::VOID_NOT_ALLOWED).at(at(pos));
+        match parent.kind() {
+            LOCAL_VAR_DECL | RECORD_COMPONENT => self.out.push(void_not(void_at)),
+            CATCH_PARAMETER => self.out.push(void_not(void_at)),
+            UNION_TYPE => self.out.push(illegal(start)),
+            WILDCARD_TYPE => {
+                let question = parent
+                    .descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == QUESTION)
+                    .map_or_else(|| parent.text_range().start(), |t| t.text_range().start());
+                self.out.push(illegal(question));
+                self.out.push(void_not(void_at));
+            }
+            TYPE_ARGUMENTS | TYPE_BOUND => {
+                self.out.push(illegal(start));
+                if annotated {
+                    self.out.push(void_not(void_at));
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn check(&mut self, n: &SyntaxNode) {
+        if n.kind() == VOID_TYPE && !self.lang.ecj {
+            self.invalid_void_type(n);
+            return;
+        }
         if n.kind() == MODIFIERS && self.header_variable() && !self.lang.ecj {
             let flags = crate::enter::modifier_flags(ast::Modifiers::cast(n.clone()).as_ref()).0;
             let illegal = flags & 0xfff & !merapi_model::Flags::FINAL.0;
