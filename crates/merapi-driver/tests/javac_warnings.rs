@@ -78,6 +78,20 @@ fn failed_named_imports_leave_their_symbol_erroneous() {
 }
 
 #[test]
+fn failed_var_inference_does_not_duplicate_lambda_parameters() {
+    compare_since(
+        21,
+        "class Main {
+    void test() {
+        var x;
+        java.util.function.Consumer<Integer> c = x -> { x.toString(); };
+    }
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn malformed_binary_annotation_targets_are_rejected_at_each_use() {
     let Some(jdk) = jdk::latest() else { return };
     let work = tempfile::tempdir().unwrap();

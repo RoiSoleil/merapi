@@ -887,7 +887,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if let Some(at) = at
             && !unnamed
+            && !matches!(ty, Type::Error)
             && let Some(existing) = self.lookup_local(name)
+            && !matches!(self.locals[existing.index()].ty, Type::Error)
         {
             let outside_lambda = self
                 .lambda_start
