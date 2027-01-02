@@ -83,6 +83,19 @@ fn interfaces_inherit_only_public_object_methods() {
 }
 
 #[test]
+fn outer_var_record_pattern_is_rejected_before_nested_patterns() {
+    compare_since(
+        21,
+        "class Main {
+    record R(Object value) {}
+    boolean f(Object o) { return o instanceof R(var(int x)); }
+    boolean g(Object o) { return o instanceof var(int x); }
+}",
+        &["-XDrawDiagnostics", "-XDshould-stop.at=FLOW"],
+    );
+}
+
+#[test]
 fn nested_cycle_checks_stop_at_an_erroneous_owner() {
     compare_since(
         21,

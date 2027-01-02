@@ -1616,7 +1616,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut inferred = false;
         let ty = match rp.ty() {
             Some(ast::Type::ClassType(c)) if is_var(&c) => {
-                self.error(messages::DECONSTRUCTION_PATTERN_VAR_NOT_ALLOWED, at, &[]);
+                if self.syms().ecj
+                    || self.cx.sources.options.source < 10
+                    || !node.parent().is_some_and(|p| p.kind() == INSTANCEOF_EXPR)
+                {
+                    self.error(messages::DECONSTRUCTION_PATTERN_VAR_NOT_ALLOWED, at, &[]);
+                }
                 Type::Error
             }
             Some(t) => {
