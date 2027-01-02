@@ -16678,14 +16678,28 @@ impl TypeScope<'_> {
                                 east: None,
                             }
                         });
-                        if let Some(d) = crate::modules::invisible_package(
+                        let invisible = crate::modules::invisible_package(
                             self.model,
                             file_data.module,
                             &package,
                             package_at,
                             true,
                             ecj_site,
-                        ) {
+                        );
+                        let unread_missing = !self.sources.options.ecj.active
+                            && matches!(
+                                self.model.package_access(file_data.module, &package),
+                                Some(merapi_model::PackageAccess::DoesNotRead(owner))
+                                    if owner != merapi_model::ModuleId::UNNAMED
+                                        && self.model.find_class(owner, &internal).is_none()
+                            );
+                        if unread_missing {
+                            diagnostics.push(
+                                Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
+                                    .arg(p)
+                                    .at(package_at),
+                            );
+                        } else if let Some(d) = invisible {
                             diagnostics.push(d);
                         } else if self.sources.options.ecj.active {
                             if let Some((name, at)) = self.ecj_missing_type(ct) {
