@@ -46,6 +46,40 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn malformed_binary_annotation_targets_are_rejected_at_each_use() {
+    let Some(jdk) = jdk::latest() else { return };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::write(
+        root.join("A.java"),
+        "import java.lang.annotation.*;
+@Target({ElementType.FIELD, ElementType.TYPE_PARAMETER}) @interface A {}",
+    )
+    .unwrap();
+    let built = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(["-d", "lib", "A.java"])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", shown(&built).1);
+    let annotation = root.join("lib/A.class");
+    let mut bytes = std::fs::read(&annotation).unwrap();
+    let offset = bytes.windows(5).position(|name| name == b"FIELD").unwrap();
+    bytes[offset..offset + 5].copy_from_slice(b"WRONG");
+    std::fs::write(annotation, bytes).unwrap();
+    std::fs::write(
+        root.join("Main.java"),
+        "class Main { @A int value; class Inner<@A T> {} }",
+    )
+    .unwrap();
+    compare_on(
+        &jdk,
+        root,
+        &["-cp", "lib", "-nowarn", "-XDrawDiagnostics", "Main.java"],
+    );
+}
+
+#[test]
 fn inaccessible_nested_base_types_report_the_declaring_class() {
     compare_since(
         21,

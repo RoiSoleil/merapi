@@ -319,6 +319,26 @@ impl TargetSet<'_> {
     }
 }
 
+fn unknown_target(targets: &[Symbol]) -> Option<Symbol> {
+    targets.iter().copied().find(|t| {
+        !matches!(
+            t.as_str(),
+            "TYPE"
+                | "FIELD"
+                | "METHOD"
+                | "PARAMETER"
+                | "CONSTRUCTOR"
+                | "LOCAL_VARIABLE"
+                | "ANNOTATION_TYPE"
+                | "PACKAGE"
+                | "TYPE_PARAMETER"
+                | "TYPE_USE"
+                | "MODULE"
+                | "RECORD_COMPONENT"
+        )
+    })
+}
+
 fn target_set<'a>(cx: &ClassCx<'a>, c: ClassId) -> TargetSet<'a> {
     match targets(cx, c) {
         Some(t) => TargetSet::Explicit(t),
@@ -2050,6 +2070,20 @@ impl Attr<'_, '_> {
             let Some(compound) = compound else {
                 continue;
             };
+            let names = target_set(self.cx, compound.ty);
+            if !self.syms().ecj
+                && let TargetSet::Explicit(targets) = &names
+                && let Some(target) = unknown_target(targets)
+            {
+                let at = self.span_at(pos, a.syntax());
+                let shown = self.display(&Type::class(compound.ty));
+                self.validation_error(
+                    messages::UNKNOWN_ANNOTATION_TARGET,
+                    at,
+                    &[shown, target.to_string()],
+                );
+                continue;
+            }
             let on_result =
                 parameters_end.is_some_and(|end| end <= a.syntax().text_range().start());
             if on_result
@@ -2057,7 +2091,6 @@ impl Attr<'_, '_> {
             {
                 continue;
             }
-            let names = target_set(self.cx, compound.ty);
             if self.syms().ecj
                 && kind == DeclKind::EnumConstant
                 && names.any(|t| t == "TYPE_USE")
@@ -3232,6 +3265,18 @@ impl Attr<'_, '_> {
     ) -> Option<(Compound, bool)> {
         let c = self.compound(a, None)?;
         let found = targets(self.cx, c.ty);
+        if !self.syms().ecj
+            && let Some(target) = found.and_then(unknown_target)
+        {
+            let at = self.span_at(start(a.syntax()), a.syntax());
+            let shown = self.display(&Type::class(c.ty));
+            self.validation_error(
+                messages::UNKNOWN_ANNOTATION_TARGET,
+                at,
+                &[shown, target.to_string()],
+            );
+            return Some((c, false));
+        }
         let ok = match found {
             Some(t) => t.iter().any(|n| {
                 n.as_str() == "TYPE_USE" || (type_param && n.as_str() == "TYPE_PARAMETER")

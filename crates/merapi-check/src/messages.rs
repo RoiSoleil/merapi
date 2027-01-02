@@ -2435,6 +2435,14 @@ pub const ANNOTATION_MISSING_DEFAULT_VALUE_1: MessageKey = MessageKey {
     raw: "compiler.err.annotation.missing.default.value.1: {0}, {1}",
 };
 
+pub const UNKNOWN_ANNOTATION_TARGET: MessageKey = MessageKey {
+    code: "M2268",
+    merapi: "annotation @{0} has an unknown attribute named '{1}'",
+    javac: "annotation @{0} has an unknown attribute named '{1}'",
+    ecj: "annotation @{0} has an unknown attribute named '{1}'",
+    raw: "compiler.err.annotation.unrecognized.attribute.name: {0}, {1}",
+};
+
 pub const ANNOTATION_TYPE_NOT_APPLICABLE: MessageKey = MessageKey {
     code: "M2615",
     merapi: "annotation interface not applicable to this kind of declaration",
