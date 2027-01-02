@@ -3326,6 +3326,13 @@ impl Attr<'_, '_> {
             let Some(info) = model.method(id) else {
                 continue;
             };
+            if site_iface
+                && id.class == self.syms().object
+                && !self.cx.sources.options.ecj.active
+                && !info.flags.contains(Flags::PUBLIC)
+            {
+                continue;
+            }
             if let Some((abstract_ok, default_ok)) = &lookup
                 && idx >= first_iface
                 && !abstract_ok.contains(&id.class)

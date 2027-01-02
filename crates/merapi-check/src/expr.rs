@@ -5389,6 +5389,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             let _ = self.value(&r);
         }
         let cargs = self.call_args(mc.args());
+        if !is_this && !self.syms().ecj && self.cx.class == self.syms().object {
+            let shown = self.display(&self.cx.this_type);
+            self.error(messages::NO_SUPERCLASS, at, &[shown]);
+            self.in_prologue = prologue;
+            return (Expr::error(pos), false);
+        }
         let site = if is_this {
             Some((self.cx.class, self.cx.this_type.clone()))
         } else {

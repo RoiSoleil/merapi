@@ -1731,6 +1731,14 @@ pub const ANON_CLASS_IMPL_INTF_NO_QUAL: MessageKey = MessageKey {
     raw: "compiler.err.anon.class.impl.intf.no.qual.for.new",
 };
 
+pub const NO_SUPERCLASS: MessageKey = MessageKey {
+    code: "M2642",
+    merapi: "{0} has no superclass",
+    javac: "{0} has no superclass.",
+    ecj: "{0} has no superclass",
+    raw: "compiler.err.no.superclass: {0}",
+};
+
 pub const ENCL_CLASS_REQUIRED: MessageKey = MessageKey {
     code: "M2268",
     merapi: "an enclosing instance that contains `{0}` is required",

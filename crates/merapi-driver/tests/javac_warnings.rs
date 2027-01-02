@@ -46,6 +46,43 @@ fn compare_since(since: u32, source: &str, args: &[&str]) {
 }
 
 #[test]
+fn object_has_no_super_constructor() {
+    let Some(jdk) = jdk::latest() else { return };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(
+        work.path().join("Object.java"),
+        "package java.lang; class Object { Object() { super(); } }",
+    )
+    .unwrap();
+    compare_on(
+        &jdk,
+        work.path(),
+        &[
+            "--patch-module",
+            "java.base=.",
+            "-XDrawDiagnostics",
+            "Object.java",
+        ],
+    );
+}
+
+#[test]
+fn interfaces_inherit_only_public_object_methods() {
+    compare_since(
+        21,
+        "interface Main {
+    class Nested {
+        int f(Main m) throws Throwable {
+            m.finalize();
+            return m.hashCode();
+        }
+    }
+}",
+        &["-XDrawDiagnostics"],
+    );
+}
+
+#[test]
 fn nested_cycle_checks_stop_at_an_erroneous_owner() {
     compare_since(
         21,
