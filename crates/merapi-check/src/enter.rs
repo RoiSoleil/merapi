@@ -4896,7 +4896,23 @@ impl Sources {
                 );
                 continue;
             }
-            if class_segments >= 2 && (self.options.ecj.active || !is_bad_class_file(model, class))
+            if !self.options.ecj.active
+                && class_segments >= 2
+                && matches!(model.source(class), ClassSource::Missing)
+                && member_owner(model, class).is_some()
+            {
+                let at = span(fid, dot_pos(class_segments - 2), import_end);
+                scope.diagnostics.push(missing_class_file(model, class, at));
+                if !import.is_static() {
+                    scope
+                        .erroneous
+                        .push(Symbol::intern(&texts[class_segments - 1]));
+                }
+                continue;
+            }
+            if class_segments >= 2
+                && (self.options.ecj.active || !is_bad_class_file(model, class))
+                && !matches!(model.source(class), ClassSource::Missing)
             {
                 let canonical = self.canonical_name(model, class);
                 if canonical != texts[..class_segments].join(".") {
@@ -5004,13 +5020,47 @@ impl Sources {
                 }
             }
             if import.is_static() {
+                let start = import.syntax().text_range().start();
+                let import_at = span(fid, start, import_end);
                 if import.is_on_demand() {
+                    if !self.options.ecj.active
+                        && let Ok(info) = model.complete(class)
+                    {
+                        for &member_class in &info.member_classes {
+                            if !(is_bad_class_file(model, member_class)
+                                || matches!(model.source(member_class), ClassSource::Missing))
+                            {
+                                continue;
+                            }
+                            let simple = model
+                                .class_name(member_class)
+                                .as_str()
+                                .rsplit('$')
+                                .next()
+                                .map(Symbol::intern)
+                                .unwrap_or(Symbol::intern(""));
+                            if !self.field_uses_type(file_index, simple.as_str()) {
+                                if is_bad_class_file(model, member_class) {
+                                    if let Some(d) = bad_class_file(model, member_class, import_at)
+                                    {
+                                        scope.diagnostics.push(d);
+                                    }
+                                } else {
+                                    scope.diagnostics.push(missing_class_file(
+                                        model,
+                                        member_class,
+                                        import_at,
+                                    ));
+                                }
+                                scope.erroneous.push(simple);
+                            }
+                        }
+                    }
                     if !self.options.ecj.active && is_binary_class(model, class) {
-                        let start = import.syntax().text_range().start();
                         scope.diagnostics.extend(missing_lookup_access(
                             model,
                             &imported_supertypes_missing(model, class),
-                            span(fid, start, import_end),
+                            import_at,
                         ));
                     }
                     scope.star_order.push((true, scope.static_on_demand.len()));
@@ -5019,26 +5069,43 @@ impl Sources {
                     let member = Symbol::intern(&texts[texts.len() - 1]);
                     scope.static_single.push((class, member));
                     scope.static_by_name.entry(member).or_default().push(class);
-                    let start = import.syntax().text_range().start();
-                    scope.static_single_at.push(span(fid, start, import_end));
+                    scope.static_single_at.push(import_at);
                     let static_type = |c: ClassId| {
                         self.static_member_type(model, c)
                             && self.import_accessible(model, c, file.package, file.module)
                     };
-                    let types =
-                        match self.checked_member_type(model, class, member, true, &static_type) {
+                    let member_type =
+                        self.checked_member_type(model, class, member, true, &static_type);
+                    if let MemberType::Found(t) = member_type
+                        && !static_type(t)
+                        && (is_bad_class_file(model, t)
+                            || matches!(model.source(t), ClassSource::Missing))
+                    {
+                        if !self.options.ecj.active
+                            && self.field_uses_type(file_index, member.as_str())
+                        {
+                            imported.push((true, t, member, import_at, import.clone()));
+                        } else if !self.options.ecj.active {
+                            if is_bad_class_file(model, t) {
+                                if let Some(d) = bad_class_file(model, t, import_at) {
+                                    scope.diagnostics.push(d);
+                                }
+                            } else {
+                                scope
+                                    .diagnostics
+                                    .push(missing_class_file(model, t, import_at));
+                            }
+                            scope.erroneous.push(member);
+                        }
+                    } else {
+                        let types = match member_type {
                             MemberType::NotFound => [None, None],
                             MemberType::Found(t) => [Some(t).filter(|&t| static_type(t)), None],
                             MemberType::Ambiguous(a, b) => [Some(a), Some(b)],
                         };
-                    for t in types.into_iter().flatten() {
-                        imported.push((
-                            true,
-                            t,
-                            member,
-                            span(fid, start, import_end),
-                            import.clone(),
-                        ));
+                        for t in types.into_iter().flatten() {
+                            imported.push((true, t, member, import_at, import.clone()));
+                        }
                     }
                 }
             } else {
@@ -5473,6 +5540,18 @@ impl Sources {
         }
     }
 
+    fn field_uses_type(&self, file_index: usize, name: &str) -> bool {
+        let root = SyntaxNode::new_root(self.files[file_index].green.clone());
+        root.descendants()
+            .filter(|n| n.kind() == FIELD_DECL)
+            .any(|field| {
+                field.children().filter_map(ast::Type::cast).any(|ty| {
+                    let text = ty.syntax().text().to_string();
+                    text.trim() == name
+                })
+            })
+    }
+
     fn flat_import_name(&self, model: &Model, class: ClassId, name: &str) -> bool {
         name.contains('$') && match self.class_index(class) {
             Some(i) => self.classes()[i].kind != NestKind::Top,
@@ -5863,10 +5942,12 @@ impl Sources {
             .zip(info.member_names.iter())
             .filter(|(_, n)| **n == Some(name))
             .any(|(c, _)| {
-                self.static_member_type(model, *c)
-                    && self.import_accessible(model, *c, package, module)
-                    && (current == origin
-                        || model.complete(*c).is_ok_and(|i| member(i.flags, false)))
+                is_bad_class_file(model, *c)
+                    || matches!(model.source(*c), ClassSource::Missing)
+                    || (self.static_member_type(model, *c)
+                        && self.import_accessible(model, *c, package, module)
+                        && (current == origin
+                            || model.complete(*c).is_ok_and(|i| member(i.flags, false))))
             });
         if fields || methods || types {
             return true;
@@ -12048,13 +12129,15 @@ impl TypeScope<'_> {
         {
             match self.static_imported_type(owner, sym) {
                 MemberType::Found(c)
-                    if self.sources.static_member_type(self.model, c)
+                    if (self.sources.static_member_type(self.model, c)
                         && self.sources.import_accessible(
                             self.model,
                             c,
                             self.sources.files[self.file_index].package,
                             self.sources.files[self.file_index].module,
-                        ) =>
+                        ))
+                        || is_bad_class_file(self.model, c)
+                        || matches!(self.model.source(c), ClassSource::Missing) =>
                 {
                     used(crate::unused::ImportUse::Static(owner, Some(sym)));
                     return Lookup::Found(c);
@@ -12111,7 +12194,11 @@ impl TypeScope<'_> {
                 packages_only = false;
                 match self.static_imported_type(scope.static_on_demand[i], sym) {
                     MemberType::Ambiguous(a, b) => return Self::ambiguous_import(a, b, node),
-                    MemberType::Found(c) if self.sources.static_member_type(self.model, c) => {
+                    MemberType::Found(c)
+                        if self.sources.static_member_type(self.model, c)
+                            || is_bad_class_file(self.model, c)
+                            || matches!(self.model.source(c), ClassSource::Missing) =>
+                    {
                         Some(c)
                     }
                     _ => None,
@@ -12124,12 +12211,14 @@ impl TypeScope<'_> {
                         self.sources
                             .find_member_type(self.model, owner, name)
                             .filter(|&c| {
-                                self.model
-                                    .class_name(c)
-                                    .as_str()
-                                    .strip_prefix(self.model.class_name(owner).as_str())
-                                    .and_then(|rest| rest.strip_prefix('$'))
-                                    == Some(name)
+                                !matches!(self.model.source(c), ClassSource::Missing)
+                                    && self
+                                        .model
+                                        .class_name(c)
+                                        .as_str()
+                                        .strip_prefix(self.model.class_name(owner).as_str())
+                                        .and_then(|rest| rest.strip_prefix('$'))
+                                        == Some(name)
                             })
                     }
                     None => find_in_package(p.as_str()),
